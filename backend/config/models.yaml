@@ -1,0 +1,144 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Provider / model / voice definitions for Conversa Ai.
+#
+# This is the SINGLE place to swap models.  The service factory (services.py)
+# reads this file and builds the correct Pipecat service object.
+#
+#   - Changing a model or voice here requires NO code changes.
+#   - Every provider below is a cloud API — nothing is downloaded or run locally.
+#   - Model IDs verified against Pipecat 1.12 + provider docs on 2026-10-05.
+#
+# Default stack = free for now:
+#   STT  Deepgram Flux STT   $200 signup credit, no card. Transcription + end-of-
+#                            turn detection in one model (<300 ms median EOT).
+#   LLM  gpt-oss-120b        Ollama Cloud free tier via the local Ollama app
+#                            (already signed in). ~0.6 s first token, tool calling.
+#   TTS  Deepgram Flux TTS   same key + credit as STT. Streams LLM tokens directly
+#                            (no sentence buffering) and keeps prosody across turns.
+#
+# Paid upgrades when a client signs: LLM → anthropic (Claude Haiku 4.5),
+# TTS → cartesia (Sonic). Switch with LLM_PROVIDER / TTS_PROVIDER in .env.
+# ──────────────────────────────────────────────────────────────────────────────
+
+# ── STT ───────────────────────────────────────────────────────────────────────
+stt:
+  default: deepgram_flux
+  providers:
+    deepgram_flux:
+      # DeepgramFluxSTTService (v2/listen). Owns turn detection, so the bot
+      # uses ExternalUserTurnStrategies with it.
+      model: flux-general-en
+      # End-of-turn confidence. Lower = snappier, higher = fewer cut-offs.
+      eot_threshold: 0.7
+      # Speculative end-of-turn: the LLM starts generating early and the
+      # result is discarded if the caller keeps talking. Saves ~150–250 ms.
+      eager_eot_threshold: 0.5
+      eot_timeout_ms: 3000
+      keyterm:
+        - appointment
+        - reschedule
+        - prescription
+        - refill
+        - copay
+        - telehealth
+        - lisinopril
+        - metformin
+        - atorvastatin
+
+    deepgram:
+      # DeepgramSTTService (Nova-3 Medical) + Pipecat Smart Turn v3.
+      model: nova-3-medical
+      language: en-US
+
+    sarvam:
+      # India preset: Saaras v4 auto-detects Hindi / English / Hinglish (code-mixed).
+      # Free signup credit at https://dashboard.sarvam.ai
+      model: saaras:v4
+
+    mock:
+      fake_delay_ms: 250
+      interim_count: 3
+      canned_phrases:
+        - "Hi, I'd like to book an appointment please."
+        - "It's Jordan Lee, date of birth March third, 1988."
+        - "Just my annual physical. Something next week in the morning would be great."
+        - "Yes, the first one works."
+        - "No, that's everything. Thank you!"
+
+# ── LLM ───────────────────────────────────────────────────────────────────────
+llm:
+  default: ollama
+  providers:
+    ollama:
+      # OLLamaLLMService → local Ollama app → Ollama Cloud (free tier).
+      # Requires the Ollama app running and `ollama signin` (already done).
+      # For a server deploy, use OLLAMA_HOST=https://ollama.com + OLLAMA_API_KEY.
+      model: gpt-oss:120b-cloud
+      max_tokens: 400
+      reasoning_effort: low
+
+    groq:
+      # GroqLLMService — free tier (no card), 30 req/min, 1,000 req/day.
+      model: openai/gpt-oss-120b
+      max_tokens: 400
+      reasoning_effort: low
+
+    anthropic:
+      # Paid: Claude Haiku 4.5 ($1 / $5 per MTok). Prompt caching on.
+      model: claude-haiku-4-5
+      max_tokens: 400
+      enable_prompt_caching: true
+      temperature: 0.4
+
+    anthropic_sonnet:
+      model: claude-sonnet-5-5
+      max_tokens: 400
+      enable_prompt_caching: true
+      thinking: between_tools
+
+    openai:
+      model: gpt-4.1
+      max_tokens: 400
+
+    google:
+      model: gemini-3.6-flash
+      max_tokens: 400
+
+    mock:
+      fake_ttfb_ms: 350
+      tokens_per_second: 45
+
+# ── TTS ───────────────────────────────────────────────────────────────────────
+tts:
+  default: deepgram_flux
+  providers:
+    deepgram_flux:
+      # DeepgramFluxTTSService (v2/speak), same Deepgram key as STT.
+      voice: flux-heather-en
+      speed: 1.0
+
+    deepgram:
+      # DeepgramTTSService — Aura-2 (cheaper per character).
+      voice: aura-2-thalia-en
+
+    cartesia:
+      # Paid upgrade: Sonic 3.6, voice "Katie".
+      voice_id: "f786b574-daa5-4673-aa0c-cbe3e8534c02"
+      model: sonic-3.6
+      language: en
+      speed: 1.0
+
+    elevenlabs:
+      voice_id: "21m00Tcm4TlvDq8ikWAM"
+      model: eleven_flash_v2_5
+
+    sarvam:
+      # India preset: Bulbul v3 Indian-accent voices (default voice).
+      model: bulbul:v3
+      language: en-IN
+
+    mock:
+      fake_ttfb_ms: 90
+      chunk_duration_ms: 20
+      sample_rate: 24000
+      channels: 1

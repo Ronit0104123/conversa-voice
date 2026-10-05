@@ -1,0 +1,55 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Application-level caps and feature flags for Conversa Ai.
+#
+# These are usage limits, NOT dollar limits.
+# ALSO set spend limits in each provider's dashboard:
+#   Anthropic: https://console.anthropic.com/settings/limits
+#   Deepgram:  https://console.deepgram.com/
+#   Cartesia:  https://play.cartesia.ai/
+# ──────────────────────────────────────────────────────────────────────────────
+
+# ── Provider mode ─────────────────────────────────────────────────────────────
+# Overridden by PROVIDER_MODE env var.
+# Values: mock | live | auto
+#   auto = per service, use live when that provider's API key is set, else mock.
+provider_mode: auto
+
+# Per-service override (optional). If set, overrides provider_mode for that service.
+# Values: mock | live | auto | (absent = follow provider_mode)
+stt_mode: null
+llm_mode: null
+tts_mode: null
+
+# ── Usage caps (enforced server-side) ─────────────────────────────────────────
+caps:
+  max_session_minutes: 10        # hard stop after this many minutes per session
+  max_tokens_per_turn: 400       # max LLM completion tokens per turn
+  # How long the caller can stay silent before the agent checks in; the call
+  # ends after the second unanswered check-in.
+  user_idle_secs: 12
+
+# ── Pipeline tuning ───────────────────────────────────────────────────────────
+pipeline:
+  # Silero VAD stop_secs. Pipecat's Smart Turn model decides end-of-turn; VAD
+  # just needs to notice short pauses quickly.
+  vad_stop_secs: 0.2
+
+# ── Metrics & persistence ─────────────────────────────────────────────────────
+metrics:
+  enable_metrics: true
+  enable_usage_metrics: true
+  # SQLite file path (relative to backend/). Use Postgres in production.
+  db_path: "data/conversa.db"
+
+# ── Feature flags ─────────────────────────────────────────────────────────────
+features:
+  # Callers can interrupt the agent mid-sentence (natural conversation).
+  barge_in: true
+  # Scheduling / refill / transfer tools (app/agent/tools.py).
+  tool_calling: true
+  # Agent greets the caller as soon as the call connects.
+  greet_on_connect: true
+
+# ── Logging ───────────────────────────────────────────────────────────────────
+logging:
+  level: INFO          # DEBUG | INFO | WARNING | ERROR

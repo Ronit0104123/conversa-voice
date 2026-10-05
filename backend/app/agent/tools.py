@@ -1,0 +1,408 @@
+"""
+Conversa Ai — tools the front-desk agent can call.
+
+Pipecat builds each tool's JSON schema from the function signature and the
+Google-style docstring, so the docstrings below ARE the tool descriptions the
+LLM sees. Keep them precise.
+
+Safety rails live here, not just in the prompt:
+  - Nothing patient-specific is read or changed until verify_patient succeeds.
+  - book/reschedule only accept slot_ids this call actually offered.
+  - Results sent to the browser are sanitized action cards (no DOB, no meds).
+"""
+from __future__ import annotations
+
+from datetime import date
+from typing import Any, Dict, Optional
+
+import structlog
+from pipecat.adapters.schemas.direct_function import tool_options
+from pipecat.frames.frames import EndWorkerFrame, FunctionCallResultProperties, TTSSpeakFrame
+from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
+from pipecat.services.llm_service import FunctionCallParams
+
+from app.agent.state import CallState
+from app.clinic import scheduler
+from app.config import get_clinic_config
+from app.core.store import SessionRepo, TranscriptRepo
+
+logger = structlog.get_logger(__name__)
+
+VISIT_TYPES = "annual_physical, follow_up, sick_visit, new_patient, telehealth, vaccination"
+
+
+# ── helpers ───────────────────────────────────────────────────────────────────
+
+def _state(params: FunctionCallParams) -> CallState:
+    return params.app_resources
+
+
+def _parse_date(value: str, field: str) -> date:
+    try:
+        return date.fromisoformat(value.strip())
+    except (ValueError, AttributeError):
+        raise ValueError(f"{field} must be YYYY-MM-DD, got {value!r}")
+
+
+async def _action(
+    params: FunctionCallParams,
+    kind: str,
+    title: str,
+    detail: str = "",
+    outcome: Optional[str] = None,
+) -> None:
+    """Log a sanitized action card: DB transcript + live card in the web UI."""
+    state = _state(params)
+    card = {"type": "action", "kind": kind, "title": title, "detail": detail}
+    state.actions.append(card)
+    await TranscriptRepo.add(state.session_id, "tool", title, data=card)
+    if outcome:
+        await SessionRepo.set_outcome(state.session_id, outcome)
+    if params.pipeline_worker is not None:
+        await params.pipeline_worker.queue_frames([RTVIServerMessageFrame(data=card)])
+
+
+def _user_turns(params: FunctionCallParams) -> int:
+    """How many caller messages are in the conversation so far."""
+    try:
+        return sum(1 for m in params.context.get_messages() if m.get("role") == "user")
+    except Exception:
+        return 0
+
+
+def _awaiting_choice(params: FunctionCallParams, slot_id: str) -> Optional[Dict[str, Any]]:
+    """Consent guard: a slot can only be booked after the caller has spoken since it was offered."""
+    offered = _state(params).offered_slots.get(slot_id)
+    if offered is None:
+        return {"error": "unknown_slot", "instruction": "Only use a slot_id returned by check_availability on this call."}
+    if _user_turns(params) <= offered.get("offered_at_turn", -1):
+        return {
+            "error": "caller_has_not_chosen",
+            "instruction": "Do not book yet. Offer these times to the caller in one short sentence and wait for their answer.",
+        }
+    return None
+
+
+def _need_verification() -> Dict[str, Any]:
+    return {
+        "error": "not_verified",
+        "instruction": "Verify the caller first: ask for their full name and date of birth, then call verify_patient.",
+    }
+
+
+# ── identity ──────────────────────────────────────────────────────────────────
+
+async def verify_patient(params: FunctionCallParams, first_name: str, last_name: str, date_of_birth: str):
+    """Look up an existing patient by name and date of birth. Required before reading or changing any appointment, refill or record.
+
+    Args:
+        first_name: Caller's first name as they said it.
+        last_name: Caller's last name. If the caller spelled it, use the spelling.
+        date_of_birth: Date of birth in YYYY-MM-DD format.
+    """
+    state = _state(params)
+    try:
+        dob = _parse_date(date_of_birth, "date_of_birth")
+    except ValueError as e:
+        await params.result_callback({"error": str(e)})
+        return
+
+    patient = await scheduler.find_patient(last_name, dob, first_name)
+    if not patient:
+        await _action(params, "verify", "Patient not found", "Offered to register as new")
+        await params.result_callback(
+            {
+                "found": False,
+                "instruction": (
+                    "No match. Ask the caller to spell their last name and confirm the date of birth. "
+                    "If it still does not match, offer to register them as a new patient."
+                ),
+            }
+        )
+        return
+
+    state.patient_id = patient.id
+    state.patient_first_name = patient.first_name
+    clinic = get_clinic_config()
+    pcp = clinic.provider_by_id(patient.primary_provider_id or "")
+    upcoming = await scheduler.upcoming_for_patient(patient.id)
+    await _action(params, "verify", "Identity verified", f"{patient.first_name} {patient.last_name[0]}.")
+    await params.result_callback(
+        {
+            "found": True,
+            "first_name": patient.first_name,
+            "insurance_on_file": patient.insurance,
+            "primary_provider": pcp.name if pcp else None,
+            "primary_provider_id": pcp.id if pcp else None,
+            "active_medications": patient.medications or [],
+            "upcoming_appointments": [
+                {
+                    "appointment_id": a.id,
+                    "when": scheduler.spoken_datetime(a.starts_at),
+                    "provider": (clinic.provider_by_id(a.provider_id) or pcp).name,
+                    "visit_type": a.visit_type,
+                }
+                for a in upcoming
+            ],
+        }
+    )
+
+
+async def register_new_patient(
+    params: FunctionCallParams,
+    first_name: str,
+    last_name: str,
+    date_of_birth: str,
+    phone_number: str,
+    insurance: str = "",
+):
+    """Create a chart for a new patient so they can be booked. Only use after verify_patient found no match and the caller confirmed they are new.
+
+    Args:
+        first_name: Patient's first name.
+        last_name: Patient's last name (spelled if the caller spelled it).
+        date_of_birth: Date of birth in YYYY-MM-DD format.
+        phone_number: Best callback number, digits only.
+        insurance: Insurance carrier name, or "self-pay". Empty if unknown.
+    """
+    state = _state(params)
+    try:
+        dob = _parse_date(date_of_birth, "date_of_birth")
+    except ValueError as e:
+        await params.result_callback({"error": str(e)})
+        return
+    patient = await scheduler.create_patient(first_name, last_name, dob, phone_number, insurance or None)
+    state.patient_id = patient.id
+    state.patient_first_name = patient.first_name
+    await _action(params, "verify", "New patient registered", f"{patient.first_name} {patient.last_name[0]}.")
+    await params.result_callback(
+        {"registered": True, "first_name": patient.first_name, "note": get_clinic_config().new_patient_notes}
+    )
+
+
+# ── scheduling ────────────────────────────────────────────────────────────────
+
+async def check_availability(
+    params: FunctionCallParams,
+    visit_type: str,
+    earliest_date: str = "",
+    latest_date: str = "",
+    time_of_day: str = "any",
+    provider_id: str = "",
+):
+    """Find open appointment slots. Returns up to two options; offer both to the caller.
+
+    Args:
+        visit_type: One of annual_physical, follow_up, sick_visit, new_patient, telehealth, vaccination.
+        earliest_date: First acceptable date, YYYY-MM-DD. Empty means today.
+        latest_date: Last acceptable date, YYYY-MM-DD. Empty means two weeks after earliest_date.
+        time_of_day: "morning", "afternoon" or "any".
+        provider_id: A provider id from the clinic directory if the caller asked for someone specific, else empty.
+    """
+    state = _state(params)
+    clinic = get_clinic_config()
+    if visit_type not in clinic.visit_types:
+        await params.result_callback({"error": f"visit_type must be one of: {VISIT_TYPES}"})
+        return
+    try:
+        earliest = _parse_date(earliest_date, "earliest_date") if earliest_date else None
+        latest = _parse_date(latest_date, "latest_date") if latest_date else None
+    except ValueError as e:
+        await params.result_callback({"error": str(e)})
+        return
+
+    slots = await scheduler.find_slots(
+        visit_type=visit_type,
+        provider_id=provider_id or None,
+        earliest=earliest,
+        latest=latest,
+        time_of_day=time_of_day if time_of_day in ("morning", "afternoon") else "any",
+        limit=2,
+    )
+    if not slots:
+        await _action(params, "search", "No openings in that window", visit_type.replace("_", " "))
+        await params.result_callback(
+            {"slots": [], "instruction": "Nothing open in that window. Offer to widen the dates or try another provider."}
+        )
+        return
+
+    offered = [s.to_dict() for s in slots]
+    turn = _user_turns(params)
+    for s in offered:
+        state.offered_slots[s["slot_id"]] = {**s, "visit_type": visit_type, "offered_at_turn": turn}
+    await _action(
+        params,
+        "search",
+        f"Found {len(offered)} openings",
+        " · ".join(s.starts_at.strftime("%a %b %-d, %-I:%M %p") for s in slots),
+    )
+    await params.result_callback({"slots": offered})
+
+
+async def book_appointment(params: FunctionCallParams, slot_id: str, visit_type: str, reason: str):
+    """Book one of the slots returned by check_availability, after the caller has explicitly agreed to it.
+
+    Args:
+        slot_id: The exact slot_id from check_availability.
+        visit_type: The visit type used in check_availability.
+        reason: Short reason for the visit in the caller's words (no diagnoses).
+    """
+    state = _state(params)
+    if not state.verified:
+        await params.result_callback(_need_verification())
+        return
+    if problem := _awaiting_choice(params, slot_id):
+        await params.result_callback(problem)
+        return
+    provider_id, starts_at = scheduler.parse_slot_id(slot_id)
+    if not await scheduler.is_slot_open(provider_id, starts_at):
+        await params.result_callback(
+            {"error": "slot_taken", "instruction": "That time was just taken. Apologize and run check_availability again."}
+        )
+        return
+
+    appt = await scheduler.book(
+        patient_id=state.patient_id,
+        provider_id=provider_id,
+        starts_at=starts_at,
+        visit_type=visit_type,
+        reason=reason,
+        session_id=state.session_id,
+    )
+    provider = get_clinic_config().provider_by_id(provider_id)
+    when = scheduler.spoken_datetime(starts_at)
+    await _action(params, "booked", "Appointment booked", f"{when} · {provider.name}", outcome="booked")
+    await params.result_callback(
+        {
+            "booked": True,
+            "appointment_id": appt.id,
+            "when": when,
+            "provider": provider.name,
+            "confirmation": "A text confirmation with intake forms goes to the number on file.",
+        }
+    )
+
+
+async def cancel_appointment(params: FunctionCallParams, appointment_id: str):
+    """Cancel one of the verified caller's upcoming appointments, after they confirm which one.
+
+    Args:
+        appointment_id: appointment_id from verify_patient's upcoming_appointments.
+    """
+    state = _state(params)
+    if not state.verified:
+        await params.result_callback(_need_verification())
+        return
+    owned = {a.id for a in await scheduler.upcoming_for_patient(state.patient_id)}
+    if appointment_id not in owned:
+        await params.result_callback({"error": "not_found", "instruction": "Read back their upcoming appointments and ask which one."})
+        return
+    appt = await scheduler.cancel(appointment_id)
+    when = scheduler.spoken_datetime(appt.starts_at)
+    await _action(params, "cancelled", "Appointment cancelled", when, outcome="cancelled")
+    await params.result_callback({"cancelled": True, "when": when})
+
+
+async def reschedule_appointment(params: FunctionCallParams, appointment_id: str, new_slot_id: str):
+    """Move an existing appointment to a new slot from check_availability, after the caller agrees.
+
+    Args:
+        appointment_id: appointment_id from verify_patient's upcoming_appointments.
+        new_slot_id: The exact slot_id from check_availability.
+    """
+    state = _state(params)
+    if not state.verified:
+        await params.result_callback(_need_verification())
+        return
+    owned = {a.id for a in await scheduler.upcoming_for_patient(state.patient_id)}
+    if appointment_id not in owned:
+        await params.result_callback({"error": "not_found", "instruction": "Read back their upcoming appointments and ask which one."})
+        return
+    if problem := _awaiting_choice(params, new_slot_id):
+        await params.result_callback(problem)
+        return
+    provider_id, starts_at = scheduler.parse_slot_id(new_slot_id)
+    if not await scheduler.is_slot_open(provider_id, starts_at):
+        await params.result_callback({"error": "slot_taken", "instruction": "That time was just taken. Offer another."})
+        return
+    await scheduler.move(appointment_id, provider_id, starts_at)
+    provider = get_clinic_config().provider_by_id(provider_id)
+    when = scheduler.spoken_datetime(starts_at)
+    await _action(params, "rescheduled", "Appointment moved", f"{when} · {provider.name}", outcome="rescheduled")
+    await params.result_callback({"rescheduled": True, "when": when, "provider": provider.name})
+
+
+# ── refills & escalation ──────────────────────────────────────────────────────
+
+async def request_prescription_refill(params: FunctionCallParams, medication: str, pharmacy: str):
+    """Send a refill request to the patient's provider for review. Never promise approval.
+
+    Args:
+        medication: Medication name and strength as the caller said it.
+        pharmacy: Pharmacy name and location (e.g. "Walgreens on University Ave").
+    """
+    state = _state(params)
+    if not state.verified:
+        await params.result_callback(_need_verification())
+        return
+    await _action(params, "refill", "Refill request sent", f"{medication} → {pharmacy}", outcome="refill")
+    await params.result_callback(
+        {
+            "submitted": True,
+            "turnaround": "Providers review refill requests within two business days; the pharmacy will notify the patient.",
+        }
+    )
+
+
+async def transfer_to_staff(params: FunctionCallParams, department: str, reason: str, urgent: bool = False):
+    """Hand the call to a human. Use for clinical questions, symptoms that need a nurse, billing disputes, records requests, or whenever the caller asks for a person.
+
+    Args:
+        department: One of "clinical", "billing", "records", "general".
+        reason: One-line summary for the staff member (no more PHI than needed).
+        urgent: True when the caller describes symptoms that should be assessed today.
+    """
+    clinic = get_clinic_config()
+    dest = clinic.escalation.get(department, clinic.escalation.get("general", "front desk"))
+    await _action(
+        params,
+        "transfer",
+        f"Warm transfer → {dest}",
+        ("URGENT · " if urgent else "") + reason,
+        outcome="transferred",
+    )
+    await params.result_callback(
+        {
+            "transferring": True,
+            "destination": dest,
+            "instruction": f"Tell the caller you're connecting them to the {dest} now and that you've passed along a summary so they won't need to repeat themselves.",
+        }
+    )
+
+
+@tool_options(cancel_on_interruption=False)
+async def end_call(params: FunctionCallParams, farewell: str):
+    """End the call after the caller confirms they need nothing else.
+
+    Args:
+        farewell: A short, warm goodbye to speak before hanging up.
+    """
+    state = _state(params)
+    state.ending = True
+    await _action(params, "end", "Call wrapped up", "")
+    await params.result_callback({"ended": True}, properties=FunctionCallResultProperties(run_llm=False))
+    await params.llm.push_frame(TTSSpeakFrame(farewell))
+    await params.llm.push_frame(EndWorkerFrame(reason="call completed"))
+
+
+ALL_TOOLS = [
+    verify_patient,
+    register_new_patient,
+    check_availability,
+    book_appointment,
+    reschedule_appointment,
+    cancel_appointment,
+    request_prescription_refill,
+    transfer_to_staff,
+    end_call,
+]

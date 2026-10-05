@@ -1,0 +1,47 @@
+.PHONY: setup dev backend frontend keys check-keys test smoke lint build phone
+
+# One-time install of backend (uv) and frontend (npm) dependencies.
+setup:
+	cd backend && uv sync
+	cd frontend && npm install
+	@test -f .env || cp .env.example .env
+	@echo "\n✓ Installed. Next: 'make keys' (optional, for live models) then 'make dev'."
+
+# Run voice backend (:7860) and website (:3000) together. Ctrl-C stops both.
+dev:
+	@echo "→ Website  http://localhost:3000\n→ Dashboard http://localhost:3000/dashboard\n→ API      http://localhost:7860/api/config\n"
+	@trap 'kill 0' INT TERM; \
+	(cd backend && uv run python -m app.server) & \
+	(cd frontend && npm run dev -- -p 3000) & \
+	wait
+
+backend:
+	cd backend && uv run python -m app.server
+
+frontend:
+	cd frontend && npm run dev -- -p 3000
+
+# Prompt for, verify and save provider API keys into .env
+keys:
+	cd backend && uv run python scripts/setup_keys.py
+
+check-keys:
+	cd backend && uv run python scripts/setup_keys.py --check
+
+# Real phone number via Twilio (see docs/ARCHITECTURE.md → Phone calls)
+phone:
+	@test -n "$(HOST)" || (echo "usage: make phone HOST=your-subdomain.ngrok.app" && exit 1)
+	cd backend && uv run python -m app.server -t twilio -x $(HOST)
+
+test:
+	cd backend && uv run pytest -q
+
+# Live checks against the running server: every endpoint + a real WebRTC call
+smoke:
+	cd backend && uv run python scripts/smoke_test.py
+
+lint:
+	cd frontend && npx eslint src && npx tsc --noEmit
+
+build:
+	cd frontend && npm run build

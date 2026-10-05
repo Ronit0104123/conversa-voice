@@ -1,0 +1,75 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# The practice the voice agent answers for.
+#
+# Everything the agent is allowed to say about the clinic comes from here — it
+# is rendered into the (cached) system prompt and used by the scheduling tools.
+# Replace with a real practice's details when onboarding a customer.
+# This demo practice is fictional.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: Harbor Family Medicine
+agent_name: Ava
+timezone: America/Los_Angeles
+phone: "(415) 555-0142"
+address: "1200 Embarcadero Road, Suite 300, Palo Alto, CA 94301"
+parking: "Free parking in the garage under the building; take the elevator to the third floor."
+
+hours:
+  monday: "8:00 AM – 6:00 PM"
+  tuesday: "8:00 AM – 6:00 PM"
+  wednesday: "8:00 AM – 6:00 PM"
+  thursday: "8:00 AM – 7:00 PM"
+  friday: "8:00 AM – 5:00 PM"
+  saturday: "9:00 AM – 1:00 PM (urgent visits only)"
+  sunday: "Closed"
+
+after_hours: >
+  For urgent issues after hours, the on-call physician can be reached through
+  the main number. For emergencies, call 911.
+
+insurance_accepted:
+  - Aetna
+  - Blue Shield of California
+  - Anthem Blue Cross
+  - Cigna
+  - UnitedHealthcare
+  - Medicare
+  - Medi-Cal (new patients by referral)
+
+self_pay: "Self-pay office visits are $165; we offer a 20% discount when paid at the visit."
+
+new_patient_notes: >
+  New patients should arrive 15 minutes early with a photo ID and insurance
+  card. Intake forms are texted after booking.
+
+providers:
+  - id: dr-patel
+    name: Dr. Anika Patel
+    title: MD, Family Medicine
+    specialties: [primary care, annual physical, chronic care, women's health]
+    days: [monday, tuesday, wednesday, thursday]
+  - id: dr-okafor
+    name: Dr. Daniel Okafor
+    title: MD, Internal Medicine
+    specialties: [primary care, annual physical, diabetes, hypertension]
+    days: [monday, wednesday, thursday, friday]
+  - id: np-reyes
+    name: Maria Reyes
+    title: NP, Family Nurse Practitioner
+    specialties: [sick visit, urgent, pediatrics, vaccinations, telehealth]
+    days: [tuesday, wednesday, thursday, friday, saturday]
+
+visit_types:
+  annual_physical: { label: "Annual physical", minutes: 40 }
+  follow_up: { label: "Follow-up visit", minutes: 20 }
+  sick_visit: { label: "Sick visit", minutes: 20 }
+  new_patient: { label: "New patient visit", minutes: 40 }
+  telehealth: { label: "Telehealth visit", minutes: 20 }
+  vaccination: { label: "Vaccination", minutes: 15 }
+
+# Escalation routing for transfer_to_staff
+escalation:
+  clinical: "nurse triage line"
+  billing: "billing office"
+  records: "medical records"
+  general: "front desk"

@@ -1,0 +1,55 @@
+[project]
+name = "conversa-ai-backend"
+version = "0.1.0"
+description = "Conversa Ai — real-time voice AI agent backend using Pipecat"
+requires-python = ">=3.11"
+dependencies = [
+    # Pipecat core + extras needed for Stage 1
+    # Pin the exact version so imports stay stable.
+    # Run `uv lock --upgrade-package pipecat-ai` to bump later.
+    "pipecat-ai[webrtc,silero,deepgram,cartesia,openai,anthropic,groq,sarvam,runner]>=1.12.0",
+    # Web framework for the FastAPI session/settings/history API
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+    # SQLite async persistence (aiosqlite is the async driver)
+    "sqlalchemy[asyncio]>=2.0.0",
+    "aiosqlite>=0.20.0",
+    # Config / env
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0",
+    # Typing extras used throughout
+    "pydantic>=2.0.0",
+    # Structured JSON logging
+    "structlog>=24.0.0",
+    # HTTP client for warmup / health checks
+    "httpx>=0.27.0",
+    "email-validator>=2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.14.0",
+    "anyio>=4.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.uv]
+dev-dependencies = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.14.0",
+    "anyio>=4.0.0",
+]

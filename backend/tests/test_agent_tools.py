@@ -1,0 +1,100 @@
+"""Tool handlers enforce the safety rails without relying on the LLM."""
+from types import SimpleNamespace
+
+import pytest
+
+from app.agent import tools
+from app.agent.state import CallState
+from app.core.store import SessionRepo, init_db
+
+
+class FakeContext:
+    def __init__(self):
+        self.messages = []
+
+    def get_messages(self):
+        return self.messages
+
+    def caller_says(self, text):
+        self.messages.append({"role": "user", "content": text})
+
+
+def make_params(state: CallState):
+    results = []
+
+    async def result_callback(result, properties=None):
+        results.append(result)
+
+    params = SimpleNamespace(
+        app_resources=state, result_callback=result_callback, pipeline_worker=None, llm=None, context=FakeContext()
+    )
+    return params, results
+
+
+@pytest.fixture
+async def state():
+    await init_db()
+    s = CallState(session_id="test-session")
+    await SessionRepo.create(s.session_id)
+    return s
+
+
+async def test_booking_requires_verification(state):
+    params, results = make_params(state)
+    await tools.book_appointment(params, slot_id="dr-patel|2030-01-01T09:00", visit_type="follow_up", reason="x")
+    assert results[-1]["error"] == "not_verified"
+
+
+async def test_verify_unknown_patient(state):
+    params, results = make_params(state)
+    await tools.verify_patient(params, "Nobody", "Here", "1990-01-01")
+    assert results[-1]["found"] is False
+    assert not state.verified
+
+
+async def test_bad_date_is_reported_not_raised(state):
+    params, results = make_params(state)
+    await tools.verify_patient(params, "Jordan", "Lee", "March 3rd")
+    assert "error" in results[-1]
+
+
+async def test_full_booking_flow(state):
+    params, results = make_params(state)
+    await tools.verify_patient(params, "Jordan", "lee", "1988-03-03")
+    assert results[-1]["found"] is True and state.verified
+
+    await tools.check_availability(params, visit_type="annual_physical", time_of_day="morning")
+    slots = results[-1]["slots"]
+    assert slots and all(s["starts_at"][11:13] < "12" for s in slots)
+
+    # Consent guard: can't book in the same turn the slots were offered.
+    await tools.book_appointment(params, slot_id=slots[0]["slot_id"], visit_type="annual_physical", reason="physical")
+    assert results[-1]["error"] == "caller_has_not_chosen"
+    params.context.caller_says("The first one works.")
+
+    # Can't book a slot the agent never offered.
+    await tools.book_appointment(params, slot_id="dr-patel|2031-01-07T09:00", visit_type="annual_physical", reason="physical")
+    assert results[-1]["error"] == "unknown_slot"
+
+    slot = slots[0]
+    await tools.book_appointment(params, slot_id=slot["slot_id"], visit_type="annual_physical", reason="physical")
+    assert results[-1]["booked"] is True
+
+    # Same slot can't be double-booked.
+    await tools.book_appointment(params, slot_id=slot["slot_id"], visit_type="annual_physical", reason="physical")
+    assert results[-1]["error"] == "slot_taken"
+
+    session = await SessionRepo.get(state.session_id)
+    assert session.outcome == "booked"
+    assert any(a["kind"] == "booked" for a in state.actions)
+
+
+async def test_cancel_only_own_appointments(state):
+    params, results = make_params(state)
+    await tools.verify_patient(params, "Priya", "Shah", "1975-11-21")
+    upcoming = results[-1]["upcoming_appointments"]
+    assert upcoming
+    await tools.cancel_appointment(params, appointment_id="someone-elses")
+    assert results[-1]["error"] == "not_found"
+    await tools.cancel_appointment(params, appointment_id=upcoming[0]["appointment_id"])
+    assert results[-1]["cancelled"] is True
