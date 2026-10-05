@@ -38,16 +38,15 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.turns.user_mute.always_user_mute_strategy import AlwaysUserMuteStrategy
 from pipecat.turns.user_mute.function_call_user_mute_strategy import FunctionCallUserMuteStrategy
-from pipecat.turns.user_mute.mute_until_first_bot_complete_user_mute_strategy import (
-    MuteUntilFirstBotCompleteUserMuteStrategy,
-)
 from pipecat.workers.runner import WorkerRunner
 
 from app.agent.prompts import build_greeting, build_system_prompt
+from app.agent.sanitizer import SpeechSanitizer
 from app.agent.state import CallState
 from app.agent.tools import ALL_TOOLS
 from app.config import get_app_config, stack_summary
-from app.core.store import SessionRepo, TranscriptRepo, init_db
+from app.core.store import SessionRepo, TranscriptRepo, init_db, warm_pool
+from app.core.writer import CallWriter
 from app.observers.metrics import setup_observers
 from app.services import build_services
 
@@ -69,9 +68,9 @@ TRANSPORT_PARAMS = {
 class TypedInputLogger(FrameProcessor):
     """Persist caller messages typed in the web widget (RTVI send-text) to the transcript."""
 
-    def __init__(self, session_id: str, **kwargs):
+    def __init__(self, state: CallState, **kwargs):
         super().__init__(**kwargs)
-        self._session_id = session_id
+        self._state = state
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -79,7 +78,9 @@ class TypedInputLogger(FrameProcessor):
             for m in frame.messages:
                 content = m.get("content") if isinstance(m, dict) else None
                 if m.get("role") == "user" and isinstance(content, str) and content.strip():
-                    await TranscriptRepo.add(self._session_id, "user", content.strip(), data={"typed": True})
+                    await self._state.write(
+                        TranscriptRepo.add, self._state.session_id, "user", content.strip(), data={"typed": True}
+                    )
         await self.push_frame(frame, direction)
 
 
@@ -115,7 +116,10 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     system_prompt = build_system_prompt()
     svc = build_services(system_prompt)
 
-    await SessionRepo.create(
+    # Ordered background writes: the call never waits on a database round trip.
+    state.writer = CallWriter()
+    state.writer.submit(
+        SessionRepo.create,
         state.session_id,
         channel=state.channel,
         caller=state.caller_number,
@@ -132,19 +136,19 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     if svc.llm_is_mock:
 
         async def log_mock_action(card: dict) -> None:
-            await TranscriptRepo.add(state.session_id, "tool", card["title"], data={"type": "action", **card})
+            await state.write(TranscriptRepo.add, state.session_id, "tool", card["title"], data={"type": "action", **card})
             if card["kind"] in ("booked", "rescheduled", "cancelled", "refill"):
-                await SessionRepo.set_outcome(state.session_id, card["kind"])
+                await state.write(SessionRepo.set_outcome, state.session_id, card["kind"])
 
         svc.llm.on_action = log_mock_action
 
     tools = ALL_TOOLS if app_cfg.feature("tool_calling", True) and not svc.llm_is_mock else None
     context = LLMContext(tools=tools) if tools else LLMContext()
 
+    # Callers may talk over the greeting (it's natural, and muting it dropped their
+    # first sentence); only mute while a tool is mid-flight.
     mute_strategies = (
-        [MuteUntilFirstBotCompleteUserMuteStrategy(), FunctionCallUserMuteStrategy()]
-        if app_cfg.feature("barge_in", True)
-        else [AlwaysUserMuteStrategy()]
+        [FunctionCallUserMuteStrategy()] if app_cfg.feature("barge_in", True) else [AlwaysUserMuteStrategy()]
     )
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
@@ -162,9 +166,10 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
         [
             transport.input(),
             svc.stt,
-            TypedInputLogger(state.session_id),
+            TypedInputLogger(state),
             user_aggregator,
             svc.llm,
+            SpeechSanitizer(),  # never speak leaked tool-call JSON / junk tokens
             svc.tts,
             transport.output(),
             assistant_aggregator,
@@ -191,11 +196,8 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     setup_observers(
         worker,
         state.session_id,
-        {
-            "stt": svc.stt_name,
-            "llm": _pricing_provider(svc.llm_name),
-            "tts": svc.tts_name,
-        },
+        {"stt": svc.stt_name, "llm": _pricing_provider(svc.llm_name), "tts": svc.tts_name},
+        state.writer,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -204,13 +206,13 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     @user_aggregator.event_handler("on_user_turn_stopped")
     async def on_user_turn_stopped(_agg, _strategy, message) -> None:
         if message.content:
-            await TranscriptRepo.add(state.session_id, "user", message.content)
+            await state.write(TranscriptRepo.add, state.session_id, "user", message.content)
 
     @assistant_aggregator.event_handler("on_assistant_turn_stopped")
     async def on_assistant_turn_stopped(_agg, message) -> None:
         if message.content:
-            await TranscriptRepo.add(
-                state.session_id, "assistant", message.content, interrupted=message.interrupted
+            await state.write(
+                TranscriptRepo.add, state.session_id, "assistant", message.content, interrupted=message.interrupted
             )
 
     # ── caller went quiet ─────────────────────────────────────────────────────
@@ -270,6 +272,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     async def on_client_connected(_transport, _client) -> None:
         logger.info("call.connected", session_id=state.session_id, channel=state.channel)
         asyncio.create_task(_warm_llm(svc.llm_name, svc.llm_model, system_prompt))
+        asyncio.create_task(warm_pool())
         if app_cfg.feature("greet_on_connect", True):
             # Fixed greeting: no LLM round trip, so the caller hears Ava immediately.
             await worker.queue_frames([TTSSpeakFrame(build_greeting())])
@@ -283,6 +286,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
         await runner.run()
     finally:
         cap_task.cancel()
+        await state.writer.close()  # flush every queued write first
         await SessionRepo.end(state.session_id)
         logger.info("call.ended", session_id=state.session_id)
 

@@ -47,6 +47,7 @@ async def test_booking_requires_verification(state):
 
 async def test_verify_unknown_patient(state):
     params, results = make_params(state)
+    params.context.caller_says("Nobody Here, 1990")
     await tools.verify_patient(params, "Nobody", "Here", "1990-01-01")
     assert results[-1]["found"] is False
     assert not state.verified
@@ -54,12 +55,21 @@ async def test_verify_unknown_patient(state):
 
 async def test_bad_date_is_reported_not_raised(state):
     params, results = make_params(state)
+    params.context.caller_says("Jordan Lee")
     await tools.verify_patient(params, "Jordan", "Lee", "March 3rd")
     assert "error" in results[-1]
 
 
+async def test_invented_name_is_rejected(state):
+    params, results = make_params(state)
+    params.context.caller_says("Okay, uh, my name is")
+    await tools.verify_patient(params, "John", "Doe", "2004-04-01")
+    assert results[-1]["error"] == "name_not_heard"
+
+
 async def test_full_booking_flow(state):
     params, results = make_params(state)
+    params.context.caller_says("It's Jordan Lee, born March 3rd 1988")
     await tools.verify_patient(params, "Jordan", "lee", "1988-03-03")
     assert results[-1]["found"] is True and state.verified
 
@@ -91,6 +101,7 @@ async def test_full_booking_flow(state):
 
 async def test_cancel_only_own_appointments(state):
     params, results = make_params(state)
+    params.context.caller_says("Priya Shah, November 21 1975")
     await tools.verify_patient(params, "Priya", "Shah", "1975-11-21")
     upcoming = results[-1]["upcoming_appointments"]
     assert upcoming

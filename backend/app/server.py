@@ -10,6 +10,8 @@ media streams at /ws) with the REST API mounted at /api/*.
 from __future__ import annotations
 
 import logging
+import os
+import sys
 
 import structlog
 from pipecat.runner.run import app as runner_app
@@ -23,7 +25,23 @@ runner_app.include_router(router)
 
 
 def main() -> None:
-    level = getattr(logging, str(get_app_config().logging.get("level", "INFO")).upper(), logging.INFO)
+    level_name = str(os.getenv("LOG_LEVEL") or get_app_config().logging.get("level", "INFO")).upper()
+    level = getattr(logging, level_name, logging.INFO)
+    # Pipecat logs through loguru at DEBUG by default, printing the whole prompt on
+    # every turn; that much console I/O can stall the audio loop and cause choppy voice.
+    from loguru import logger as loguru_logger
+
+    # The Pipecat runner re-adds its own DEBUG handler at startup; keep our level.
+    _add = loguru_logger.add
+
+    def _add_at_our_level(sink, *args, **kwargs):
+        if kwargs.get("level") in ("DEBUG", "TRACE") and level_name not in ("DEBUG", "TRACE"):
+            kwargs["level"] = level_name
+        return _add(sink, *args, **kwargs)
+
+    loguru_logger.add = _add_at_our_level
+    loguru_logger.remove()
+    loguru_logger.add(sys.stderr, level=level_name)
     structlog.configure(
         processors=[
             structlog.processors.add_log_level,

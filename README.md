@@ -19,9 +19,9 @@ make keys      # paste your free Deepgram key (verified live) — optional extra
 make dev       # open http://localhost:3000  (use localhost, not the network IP)
 ```
 
-The LLM already works for free through the Ollama app (`ollama signin`). Until a
-Deepgram key is added, speech is simulated and you can **type** to the real
-assistant in the call widget. Nothing is downloaded or run locally.
+The LLM works for free through the Ollama app (`ollama signin`). Add a free Sarvam
+key (or Deepgram) for voice; without one, speech is simulated and you can **type**
+to the real assistant in the call widget. Nothing is downloaded or run locally.
 
 **Try it:** press **Start a call** and say *"I'd like to book my annual physical,
 I'm Jordan Lee, born March 3rd, 1988."* Other demo patients: Marcus Johnson
@@ -30,25 +30,25 @@ I'm Jordan Lee, born March 3rd, 1988."* Other demo patients: Marcus Johnson
 
 ## The stack: free for now, all cloud
 
-| Layer | Default (free) | Paid upgrade | India preset |
-|---|---|---|---|
-| Speech-to-text + turn-taking | Deepgram **Flux** ($200 credit, no card) | — | Sarvam Saaras v4 (Hindi/English/Hinglish) |
-| LLM | **gpt-oss-120b** on Ollama Cloud (no key) · or Groq free tier | Claude Haiku 4.5 | — |
-| Text-to-speech | Deepgram **Flux TTS** (same key) | Cartesia Sonic | Sarvam Bulbul v3 |
+| Layer | Default (free) | Fallback / upgrade |
+|---|---|---|
+| Speech-to-text | **Sarvam Saaras** (servers in India, Hindi/English/Hinglish) | Deepgram Flux if no Sarvam key |
+| LLM | **gpt-oss-120b** on Ollama Cloud (no key) | **Groq paid tier**: ~3x faster, ≈₹1/call (`LLM_PROVIDER=groq`) |
+| Text-to-speech | **Sarvam Bulbul v3**, voice "priya" | Deepgram Flux TTS, Cartesia |
+| Database | **PostgreSQL** (Neon) | any Postgres via `DATABASE_URL` |
 
 Switch any layer with `STT_PROVIDER` / `LLM_PROVIDER` / `TTS_PROVIDER` in `.env`.
 
-**Measured latency** (free stack, real calls, 2026-10-05):
+**Measured on real spoken calls from India (2026-10-06)**, caller's last word → Ava's voice:
 
-| Stage | Median |
+| Setup | Median |
 |---|---|
-| Greeting after connect | 0.35–1.1 s |
-| Caller finishes → Ava speaks (simple question) | 0.86–1.27 s |
-| …turns that use a tool (look up / book) | 1.6–2.2 s |
-| LLM first token / TTS first audio | 0.6 s / 0.09 s |
+| Deepgram Flux + Ollama (before) | 3.7 s |
+| Sarvam + Ollama + instant tool confirmations (now) | **2.6 s** |
+| + paid Groq LLM (expected) | ~1.3–1.5 s |
 
-With real Flux STT, add about 0.26 s for end-of-turn, partly hidden by eager end-of-turn.
-Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Remaining time is the free LLM (~1–1.5 s per turn). Groq's *free* tier can't run calls
+(8k tokens/min ≈ 2 requests); Cerebras no longer has a free tier.
 
 ## What's in the box
 
@@ -61,7 +61,7 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - **PHI minimisation**: the browser gets function *names* only, plus sanitised
   action cards; list APIs show initials.
 - **Observability**: per-turn latency (STT/LLM/TTS TTFB, voice-to-voice),
-  token usage and cost estimates, and full transcripts in SQLite → `/dashboard`.
+  token usage and cost estimates, and full transcripts in PostgreSQL → `/dashboard`.
 - **Demo-request capture**: the landing-page form posts to `POST /api/leads`.
 
 ## Commands
@@ -80,6 +80,8 @@ Details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - `backend/config/clinic.yaml`: the practice (hours, providers, insurance, visit types)
 - `backend/config/models.yaml`: providers, models, voices
 - `backend/config/app.yaml`: caps, feature flags, provider mode
+- `.env` → `DATABASE_URL`: PostgreSQL (e.g. a free [Neon](https://neon.tech) database). Tables are
+  created and demo data seeded on first start. Unset = local SQLite file (dev fallback only).
 - `frontend/.env.local`: `NEXT_PUBLIC_API_URL` if the backend isn't on `localhost:7860`
 
 Before handling real patient data, work through [docs/HIPAA.md](docs/HIPAA.md).

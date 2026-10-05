@@ -55,9 +55,9 @@ async def _action(
     state = _state(params)
     card = {"type": "action", "kind": kind, "title": title, "detail": detail}
     state.actions.append(card)
-    await TranscriptRepo.add(state.session_id, "tool", title, data=card)
+    await state.write(TranscriptRepo.add, state.session_id, "tool", title, data=card)
     if outcome:
-        await SessionRepo.set_outcome(state.session_id, outcome)
+        await state.write(SessionRepo.set_outcome, state.session_id, outcome)
     if params.pipeline_worker is not None:
         await params.pipeline_worker.queue_frames([RTVIServerMessageFrame(data=card)])
 
@@ -83,6 +83,45 @@ def _awaiting_choice(params: FunctionCallParams, slot_id: str) -> Optional[Dict[
     return None
 
 
+def _caller_said(params: FunctionCallParams, *names: str) -> bool:
+    """Guard against invented identities: the name must appear in what the caller said."""
+    try:
+        heard = " ".join(
+            str(m.get("content", "")) for m in params.context.get_messages() if m.get("role") == "user"
+        ).lower()
+    except Exception:
+        return True  # no context available (unit tests without one) → don't block
+    heard = heard.replace("-", " ")
+    return all(n.strip().lower().replace("-", " ") in heard for n in names if n and n.strip())
+
+
+def _caller_speaks_english(params: FunctionCallParams) -> bool:
+    """False if the caller's latest message contains Devanagari (Hindi): let the LLM reply."""
+    try:
+        last = next(
+            (str(m.get("content", "")) for m in reversed(params.context.get_messages()) if m.get("role") == "user"),
+            "",
+        )
+    except Exception:
+        return True
+    return not any("\u0900" <= ch <= "\u097f" for ch in last)
+
+
+async def _reply(params: FunctionCallParams, result: Dict[str, Any], say: str) -> None:
+    """Finish a tool call by speaking a fixed confirmation immediately.
+
+    Skips the second LLM round trip after a tool (0.7–1.5 s on the free model)
+    and keeps dates/times worded consistently. Falls back to letting the LLM
+    phrase the reply when there's no live pipeline (unit tests) or the caller
+    is speaking Hindi.
+    """
+    if params.llm is None or not _caller_speaks_english(params):
+        await params.result_callback(result)
+        return
+    await params.result_callback({**result, "already_said": say}, properties=FunctionCallResultProperties(run_llm=False))
+    await params.llm.push_frame(TTSSpeakFrame(say))
+
+
 def _need_verification() -> Dict[str, Any]:
     return {
         "error": "not_verified",
@@ -101,6 +140,14 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
         date_of_birth: Date of birth in YYYY-MM-DD format.
     """
     state = _state(params)
+    if not _caller_said(params, last_name):
+        await params.result_callback(
+            {
+                "error": "name_not_heard",
+                "instruction": "The caller hasn't said this name. Ask for their first and last name; never guess or use placeholders.",
+            }
+        )
+        return
     try:
         dob = _parse_date(date_of_birth, "date_of_birth")
     except ValueError as e:
@@ -236,7 +283,19 @@ async def check_availability(
         f"Found {len(offered)} openings",
         " · ".join(s.starts_at.strftime("%a %b %-d, %-I:%M %p") for s in slots),
     )
-    await params.result_callback({"slots": offered})
+    if len(slots) == 1:
+        say = f"I have {slots[0].to_dict()['spoken']} with {slots[0].provider_name}. Does that work for you?"
+    elif slots[0].provider_name == slots[1].provider_name:
+        say = (
+            f"I have {offered[0]['spoken']} or {offered[1]['spoken']}, both with {slots[0].provider_name}. "
+            "Which works better?"
+        )
+    else:
+        say = (
+            f"I have {offered[0]['spoken']} with {slots[0].provider_name}, or {offered[1]['spoken']} "
+            f"with {slots[1].provider_name}. Which works better?"
+        )
+    await _reply(params, {"slots": offered}, say)
 
 
 async def book_appointment(params: FunctionCallParams, slot_id: str, visit_type: str, reason: str):
@@ -272,14 +331,10 @@ async def book_appointment(params: FunctionCallParams, slot_id: str, visit_type:
     provider = get_clinic_config().provider_by_id(provider_id)
     when = scheduler.spoken_datetime(starts_at)
     await _action(params, "booked", "Appointment booked", f"{when} · {provider.name}", outcome="booked")
-    await params.result_callback(
-        {
-            "booked": True,
-            "appointment_id": appt.id,
-            "when": when,
-            "provider": provider.name,
-            "confirmation": "A text confirmation with intake forms goes to the number on file.",
-        }
+    await _reply(
+        params,
+        {"booked": True, "appointment_id": appt.id, "when": when, "provider": provider.name},
+        f"You're all set for {when} with {provider.name}. Is there anything else I can help you with?",
     )
 
 
@@ -300,7 +355,11 @@ async def cancel_appointment(params: FunctionCallParams, appointment_id: str):
     appt = await scheduler.cancel(appointment_id)
     when = scheduler.spoken_datetime(appt.starts_at)
     await _action(params, "cancelled", "Appointment cancelled", when, outcome="cancelled")
-    await params.result_callback({"cancelled": True, "when": when})
+    await _reply(
+        params,
+        {"cancelled": True, "when": when},
+        f"Your appointment on {when} is cancelled. Would you like to book a new time?",
+    )
 
 
 async def reschedule_appointment(params: FunctionCallParams, appointment_id: str, new_slot_id: str):
@@ -329,7 +388,11 @@ async def reschedule_appointment(params: FunctionCallParams, appointment_id: str
     provider = get_clinic_config().provider_by_id(provider_id)
     when = scheduler.spoken_datetime(starts_at)
     await _action(params, "rescheduled", "Appointment moved", f"{when} · {provider.name}", outcome="rescheduled")
-    await params.result_callback({"rescheduled": True, "when": when, "provider": provider.name})
+    await _reply(
+        params,
+        {"rescheduled": True, "when": when, "provider": provider.name},
+        f"Done. Your appointment is now {when} with {provider.name}. Is there anything else I can help with?",
+    )
 
 
 # ── refills & escalation ──────────────────────────────────────────────────────
@@ -346,11 +409,11 @@ async def request_prescription_refill(params: FunctionCallParams, medication: st
         await params.result_callback(_need_verification())
         return
     await _action(params, "refill", "Refill request sent", f"{medication} → {pharmacy}", outcome="refill")
-    await params.result_callback(
-        {
-            "submitted": True,
-            "turnaround": "Providers review refill requests within two business days; the pharmacy will notify the patient.",
-        }
+    await _reply(
+        params,
+        {"submitted": True, "turnaround": "reviewed within two business days"},
+        f"I've sent the refill request for {medication} to {pharmacy}. Your provider usually reviews it "
+        "within two business days, and the pharmacy will let you know. Anything else?",
     )
 
 

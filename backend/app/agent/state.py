@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+if TYPE_CHECKING:
+    from app.core.writer import CallWriter
 
 
 @dataclass
@@ -17,6 +20,15 @@ class CallState:
     offered_slots: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     actions: List[Dict[str, Any]] = field(default_factory=list)
     ending: bool = False
+    # Background, ordered DB writer for this call (None in unit tests → writes are awaited).
+    writer: Optional["CallWriter"] = None
+
+    async def write(self, fn, *args, **kwargs) -> None:
+        """Queue a logging write, or run it inline when there's no writer."""
+        if self.writer is not None:
+            self.writer.submit(fn, *args, **kwargs)
+        else:
+            await fn(*args, **kwargs)
 
     @property
     def verified(self) -> bool:

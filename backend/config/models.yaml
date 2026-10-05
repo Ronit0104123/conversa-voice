@@ -22,18 +22,23 @@
 
 # ── STT ───────────────────────────────────────────────────────────────────────
 stt:
-  default: deepgram_flux
+  # India-first: Sarvam (servers in India: ~120 ms vs ~500–1,200 ms to Deepgram's US
+  # endpoint from India; Hindi / Hinglish / Indian accents). Falls back to Deepgram
+  # Flux when no Sarvam key is set. Measured 2026-10-06.
+  default: sarvam
+  fallback: [deepgram_flux]
   providers:
     deepgram_flux:
       # DeepgramFluxSTTService (v2/listen). Owns turn detection, so the bot
       # uses ExternalUserTurnStrategies with it.
       model: flux-general-en
       # End-of-turn confidence. Lower = snappier, higher = fewer cut-offs.
+      # 0.8 = more patient: callers pause while recalling names and dates of birth.
       eot_threshold: 0.7
       # Speculative end-of-turn: the LLM starts generating early and the
       # result is discarded if the caller keeps talking. Saves ~150–250 ms.
       eager_eot_threshold: 0.5
-      eot_timeout_ms: 3000
+      eot_timeout_ms: 5000
       keyterm:
         - appointment
         - reschedule
@@ -67,6 +72,10 @@ stt:
 
 # ── LLM ───────────────────────────────────────────────────────────────────────
 llm:
+  # Free default: gpt-oss-120b on Ollama Cloud (no per-minute token cap hit in testing).
+  # Groq is faster, but its FREE tier allows only ~8k tokens/minute (about 2 requests
+  # of our ~3.3k-token prompt), so it can't sustain a call. On Groq's paid tier
+  # (~$0.15/M input tokens, roughly ₹1 per call) set LLM_PROVIDER=groq.
   default: ollama
   providers:
     ollama:
@@ -78,7 +87,7 @@ llm:
       reasoning_effort: low
 
     groq:
-      # GroqLLMService — free tier (no card), 30 req/min, 1,000 req/day.
+      # GroqLLMService. Free tier: 8k tokens/min → too low for calls; use paid tier.
       model: openai/gpt-oss-120b
       max_tokens: 400
       reasoning_effort: low
@@ -110,12 +119,14 @@ llm:
 
 # ── TTS ───────────────────────────────────────────────────────────────────────
 tts:
-  default: deepgram_flux
+  default: sarvam
+  fallback: [deepgram_flux]
   providers:
     deepgram_flux:
       # DeepgramFluxTTSService (v2/speak), same Deepgram key as STT.
       voice: flux-heather-en
       speed: 1.0
+      aggregation: sentence   # smooth speech; "token" = lowest latency but can sound choppy
 
     deepgram:
       # DeepgramTTSService — Aura-2 (cheaper per character).
@@ -133,9 +144,10 @@ tts:
       model: eleven_flash_v2_5
 
     sarvam:
-      # India preset: Bulbul v3 Indian-accent voices (default voice).
+      # Bulbul v3, Indian-English voice "priya" (female). Others: ritu, neha, pooja.
       model: bulbul:v3
       language: en-IN
+      voice: priya
 
     mock:
       fake_ttfb_ms: 90

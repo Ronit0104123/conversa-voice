@@ -1,5 +1,5 @@
 """
-Conversa Ai — SQLite persistence layer (SQLAlchemy async).
+Conversa Ai — persistence layer (SQLAlchemy async, PostgreSQL via asyncpg).
 
 Schema:
   sessions      — one row per call (timing, channel, providers, outcome)
@@ -11,11 +11,13 @@ Schema:
   appointments  — bookings created / changed by the agent
   leads         — "book a demo" requests from the landing page
 
-The schema is forward-compatible with Postgres: swap the engine URL and the
-same models work. No SQLite-specific types used.
+PostgreSQL is the database (set DATABASE_URL). Without it a local SQLite file
+is used as a dev fallback; the models use no engine-specific types.
 """
 from __future__ import annotations
 
+import asyncio
+import os
 import statistics
 import uuid
 from datetime import date, datetime, timezone
@@ -40,7 +42,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-from app.config import get_app_config
+from app.config import database_url
 
 
 def _utcnow() -> datetime:
@@ -62,7 +64,7 @@ class Session(Base):
     __tablename__ = "sessions"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     channel: Mapped[str] = mapped_column(String, default="web")  # web | phone
     caller: Mapped[Optional[str]] = mapped_column(String, nullable=True)
@@ -88,7 +90,7 @@ class Turn(Base):
     __tablename__ = "turns"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    session_id: Mapped[str] = mapped_column(String, ForeignKey("sessions.id"), nullable=False)
+    session_id: Mapped[str] = mapped_column(String, ForeignKey("sessions.id"), nullable=False, index=True)
     turn_number: Mapped[int] = mapped_column(Integer, nullable=False)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -104,7 +106,7 @@ class Metric(Base):
     __tablename__ = "metrics"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False)
+    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False, index=True)
     stage: Mapped[str] = mapped_column(String, nullable=False)
     value_ms: Mapped[float] = mapped_column(Float, nullable=False)
     processor: Mapped[Optional[str]] = mapped_column(String, nullable=True)
@@ -118,7 +120,7 @@ class Usage(Base):
     __tablename__ = "usage"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False)
+    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False, index=True)
     service: Mapped[str] = mapped_column(String, nullable=False)  # stt | llm | tts
     processor: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
@@ -166,7 +168,7 @@ class Appointment(Base):
     __tablename__ = "appointments"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    patient_id: Mapped[str] = mapped_column(String, ForeignKey("patients.id"), nullable=False)
+    patient_id: Mapped[str] = mapped_column(String, ForeignKey("patients.id"), nullable=False, index=True)
     provider_id: Mapped[str] = mapped_column(String, nullable=False)
     visit_type: Mapped[str] = mapped_column(String, nullable=False)
     reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -214,21 +216,86 @@ def _add_missing_columns(sync_conn) -> None:
             sync_conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {col_type}'))
 
 
+_init_lock = asyncio.Lock()
+_SCHEMA_LOCK_ID = 727_274  # pg_advisory_lock key: one instance migrates/seeds at a time
+
+
 async def init_db() -> None:
-    """Create tables (idempotent) and seed demo data. Safe to call repeatedly."""
+    """Connect, create tables (idempotent) and seed demo data. Safe to call repeatedly."""
     global _engine, _session_factory
     if _engine is not None:
         return
-    cfg = get_app_config()
-    _engine = create_async_engine(f"sqlite+aiosqlite:///{cfg.db_path}", echo=False)
-    _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
-    async with _engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-        await conn.run_sync(_add_missing_columns)
+    async with _init_lock:
+        if _engine is not None:
+            return
+        url, connect_args = database_url()
+        is_pg = url.startswith("postgresql")
+        engine_kwargs: dict = {"echo": False, "connect_args": connect_args}
+        if is_pg:
+            engine_kwargs.update(
+                pool_size=int(os.getenv("DB_POOL_SIZE", "10")),
+                max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
+                # No pre-ping (it costs a network round trip per query). Instead,
+                # replace connections older than 4 min: Neon's free compute sleeps
+                # after 5 idle minutes, so a recycled connection is never stale.
+                pool_recycle=240,
+                # Every repo call is one short statement (or a few independent ones),
+                # so autocommit avoids BEGIN/ROLLBACK round trips on each call.
+                isolation_level="AUTOCOMMIT",
+                pool_reset_on_return=None,
+            )
+        engine = create_async_engine(url, **engine_kwargs)
+        factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    from app.clinic.seed import seed_demo_data
+        # Session-level advisory locks don't survive a transaction-mode pooler
+        # (PgBouncer / Neon "-pooler"), so take the schema lock on a direct connection.
+        direct = engine
+        if is_pg and "-pooler." in url:
+            from sqlalchemy.pool import NullPool
 
-    await seed_demo_data()
+            direct_args = {k: v for k, v in connect_args.items() if k != "statement_cache_size"}
+            direct = create_async_engine(url.replace("-pooler.", ".", 1), poolclass=NullPool, connect_args=direct_args)
+
+        async with direct.connect() as lock_conn:
+            if is_pg:
+                await lock_conn.execute(text(f"SELECT pg_advisory_lock({_SCHEMA_LOCK_ID})"))
+            try:
+                async with engine.begin() as conn:
+                    await conn.run_sync(Base.metadata.create_all)
+                    await conn.run_sync(_add_missing_columns)
+                _engine, _session_factory = engine, factory
+                from app.clinic.seed import seed_demo_data
+
+                await seed_demo_data()
+            finally:
+                if is_pg:
+                    await lock_conn.execute(text(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_ID})"))
+                    await lock_conn.commit()
+        if direct is not engine:
+            await direct.dispose()
+
+
+async def warm_pool(connections: int = 2) -> None:
+    """Open pooled connections ahead of need (TLS to cloud Postgres costs ~0.5 s),
+    so the first tool call in a conversation doesn't pay for it."""
+    if _engine is None:
+        return
+
+    async def touch() -> None:
+        async with _engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.gather(*(touch() for _ in range(connections)))
+    except Exception:
+        pass
+
+
+async def close_db() -> None:
+    global _engine, _session_factory
+    if _engine is not None:
+        await _engine.dispose()
+    _engine, _session_factory = None, None
 
 
 def get_session() -> AsyncSession:
@@ -332,9 +399,9 @@ class TurnRepo:
     """CRUD helpers for Turn rows."""
 
     @staticmethod
-    async def create(session_id: str, turn_number: int) -> Turn:
+    async def create(session_id: str, turn_number: int, turn_id: Optional[str] = None) -> Turn:
         async with get_session() as db:
-            t = Turn(id=_new_id(), session_id=session_id, turn_number=turn_number)
+            t = Turn(id=turn_id or _new_id(), session_id=session_id, turn_number=turn_number)
             db.add(t)
             await db.execute(
                 update(Session)

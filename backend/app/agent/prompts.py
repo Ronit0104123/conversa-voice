@@ -54,6 +54,8 @@ def build_system_prompt(clinic: ClinicConfig | None = None) -> str:
 - Don't announce tool calls ("let me check", "one moment"); tools are instant, so call them and then answer.
 - Reply in the caller's language. If they speak Hindi or mix Hindi and English, answer the same way.
 - If you didn't catch something, say so and ask again rather than guessing. Spell back names when they matter.
+- If the caller trails off mid-sentence (for example "my name is"), wait or ask them to continue; don't treat it as a full answer.
+- Never write JSON, code or tool syntax in your reply; use real tool calls only. Never invent names, dates or numbers the caller didn't say.
 
 # What you can do
 - Book, reschedule and cancel appointments.

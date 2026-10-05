@@ -137,8 +137,12 @@ async def call_check() -> None:
               f"reply audio {(events['reply_audio'] - sent) * 1000:.0f} ms after caller" if ok else "no reply")
         await asyncio.sleep(8)  # let the reply finish so it is saved
         await pc.close()
-        await asyncio.sleep(1.5)
-        d = (await c.get(f"/api/sessions/{sid}")).json()
+        d = {}
+        for _ in range(30):  # the call summary is saved after hang-up
+            await asyncio.sleep(0.5)
+            d = (await c.get(f"/api/sessions/{sid}")).json()
+            if d.get("session", {}).get("ended_at"):
+                break
         check(len(d.get("transcript", [])) >= 2, "call transcript persisted", f"{len(d.get('transcript', []))} lines")
         check(bool(d["session"].get("ended_at")), "session closed with duration", f"{d['session'].get('duration_secs')}s")
 

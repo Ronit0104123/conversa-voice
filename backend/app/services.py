@@ -183,9 +183,16 @@ def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     if provider == "deepgram_flux":
         from pipecat.services.deepgram.flux.tts import DeepgramFluxTTSService
 
+        from pipecat.services.tts_service import TextAggregationMode
+
         return DeepgramFluxTTSService(
             api_key=_key(provider),
             mip_opt_out=True,
+            # Whole sentences give smooth, natural prosody; raw token streaming
+            # sounds choppy when the LLM streams in bursts.
+            text_aggregation_mode=TextAggregationMode.SENTENCE
+            if cfg.get("aggregation", "sentence") == "sentence"
+            else TextAggregationMode.TOKEN,
             settings=DeepgramFluxTTSService.Settings(
                 voice=cfg.get("voice", "flux-heather-en"), speed=float(cfg.get("speed", 1.0))
             ),

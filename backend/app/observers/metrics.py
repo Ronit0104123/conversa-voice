@@ -24,7 +24,8 @@ from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
 from app.core.cost import estimate_llm_cost, estimate_stt_cost, estimate_tts_cost
-from app.core.store import MetricRepo, TurnRepo, UsageRepo
+from app.core.store import MetricRepo, TurnRepo, UsageRepo, _new_id
+from app.core.writer import CallWriter
 
 logger = structlog.get_logger(__name__)
 
@@ -36,8 +37,13 @@ def _service_of(processor: str) -> str:
     return "unknown"
 
 
-def setup_observers(worker: PipelineWorker, session_id: str, providers: dict[str, str]) -> None:
-    """Attach latency / usage observers. `providers` maps stt|llm|tts → provider name."""
+def setup_observers(
+    worker: PipelineWorker, session_id: str, providers: dict[str, str], writer: CallWriter
+) -> None:
+    """Attach latency / usage observers. `providers` maps stt|llm|tts → provider name.
+
+    All DB writes go through the call's background writer; nothing here waits on Postgres.
+    """
     current_turn_id: Optional[str] = None
     turn_count = 0
 
@@ -52,21 +58,22 @@ def setup_observers(worker: PipelineWorker, session_id: str, providers: dict[str
     async def on_turn_started(_obs, _turn_number: int) -> None:
         nonlocal current_turn_id, turn_count
         turn_count += 1
-        current_turn_id = (await TurnRepo.create(session_id, turn_count)).id
+        current_turn_id = _new_id()
+        writer.submit(TurnRepo.create, session_id, turn_count, turn_id=current_turn_id)
 
     @turn_obs.event_handler("on_turn_ended")
     async def on_turn_ended(_obs, _turn_number: int, _duration: float, was_interrupted: bool) -> None:
         nonlocal current_turn_id
         if current_turn_id:
-            await TurnRepo.update(current_turn_id, was_interrupted=was_interrupted)
+            writer.submit(TurnRepo.update, current_turn_id, was_interrupted=was_interrupted)
         current_turn_id = None
 
     @latency_obs.event_handler("on_latency_measured")
     async def on_latency_measured(_obs, latency: float) -> None:
         latency_ms = latency * 1000.0
         if current_turn_id:
-            await TurnRepo.update(current_turn_id, user_to_bot_latency_ms=latency_ms)
-            await MetricRepo.record(current_turn_id, "user_to_bot", latency_ms)
+            writer.submit(TurnRepo.update, current_turn_id, user_to_bot_latency_ms=latency_ms)
+            writer.submit(MetricRepo.record, current_turn_id, "user_to_bot", latency_ms)
         await send({"type": "metric", "name": "user_to_bot", "value_ms": round(latency_ms, 1)})
 
     @latency_obs.event_handler("on_latency_breakdown")
@@ -77,7 +84,8 @@ def setup_observers(worker: PipelineWorker, session_id: str, providers: dict[str
             {"label": c.label, "owner": c.owner, "ms": round(c.duration_secs * 1000.0, 1)}
             for c in breakdown.contributions
         ]
-        await MetricRepo.record(
+        writer.submit(
+            MetricRepo.record,
             current_turn_id,
             "latency_breakdown",
             breakdown.total_secs * 1000.0,
@@ -90,8 +98,8 @@ def setup_observers(worker: PipelineWorker, session_id: str, providers: dict[str
         stage = f"{_service_of(proc)}_{record.kind.value}"
         value_ms = record.seconds * 1000.0
         if current_turn_id:
-            await MetricRepo.record(
-                current_turn_id, stage, value_ms, processor=record.processor, model=record.model
+            writer.submit(
+                MetricRepo.record, current_turn_id, stage, value_ms, processor=record.processor, model=record.model
             )
         await send({"type": "metric", "name": stage, "value_ms": round(value_ms, 1)})
 
@@ -122,7 +130,7 @@ def setup_observers(worker: PipelineWorker, session_id: str, providers: dict[str
             fields["estimated_cost_usd"] = estimate_tts_cost(
                 providers.get("tts", ""), model, record.characters or 0
             )
-        await UsageRepo.record(current_turn_id, service=str(record.kind.value), **fields)
+        writer.submit(UsageRepo.record, current_turn_id, service=str(record.kind.value), **fields)
 
     if worker.turn_tracking_observer is None:
         worker.add_observer(turn_obs)

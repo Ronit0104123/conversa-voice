@@ -38,9 +38,10 @@ def now_local() -> datetime:
 
 
 def spoken_datetime(dt: datetime) -> str:
-    """'Tuesday, October 14 at 9:40 AM' — formatted for speech."""
+    """'Tuesday, October 14 at 9:40 AM' / '… at 10 AM' — formatted for speech."""
     hour = dt.strftime("%I").lstrip("0")
-    return f"{dt.strftime('%A, %B')} {dt.day} at {hour}:{dt.strftime('%M %p')}"
+    clock = f"{hour} {dt.strftime('%p')}" if dt.minute == 0 else f"{hour}:{dt.strftime('%M %p')}"
+    return f"{dt.strftime('%A, %B')} {dt.day} at {clock}"
 
 
 @dataclass
@@ -84,16 +85,24 @@ def _day_slots(day: date) -> List[datetime]:
 
 
 async def _booked_starts(provider_id: str, start: datetime, end: datetime) -> set[datetime]:
+    return (await _booked_by_provider([provider_id], start, end))[provider_id]
+
+
+async def _booked_by_provider(provider_ids: list[str], start: datetime, end: datetime) -> dict[str, set[datetime]]:
+    """Booked start times per provider in one query (one DB round trip)."""
+    out: dict[str, set[datetime]] = {pid: set() for pid in provider_ids}
     async with get_session() as db:
         rows = await db.execute(
-            select(Appointment.starts_at).where(
-                Appointment.provider_id == provider_id,
+            select(Appointment.provider_id, Appointment.starts_at).where(
+                Appointment.provider_id.in_(provider_ids),
                 Appointment.status == "booked",
                 Appointment.starts_at >= start,
                 Appointment.starts_at < end,
             )
         )
-        return set(rows.scalars())
+        for pid, starts_at in rows.all():
+            out[pid].add(starts_at)
+    return out
 
 
 async def find_slots(
@@ -120,7 +129,7 @@ async def find_slots(
 
     window_start = datetime.combine(earliest, time.min)
     window_end = datetime.combine(latest + timedelta(days=1), time.min)
-    booked = {p.id: await _booked_starts(p.id, window_start, window_end) for p in providers}
+    booked = await _booked_by_provider([p.id for p in providers], window_start, window_end)
 
     slots: List[Slot] = []
     used_days: set[date] = set()

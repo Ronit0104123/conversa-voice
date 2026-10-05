@@ -78,13 +78,18 @@ export function LiveCall({ compact = false }: { compact?: boolean }) {
     setItems((list) => [...list, { ...item, id: nextId.current++ }]);
   }, []);
 
+  // Set when Ava starts a new reply, so each reply gets its own bubble.
+  const newReply = useRef(false);
+
   /** Append agent speech to the open assistant bubble, or open a new one. */
   const appendAssistant = useCallback((text: string) => {
+    const chunk = text.trim();
+    if (!chunk) return;
+    const startNew = newReply.current;
+    newReply.current = false;
     setItems((list) => {
       const last = list[list.length - 1];
-      const chunk = text.trim();
-      if (!chunk) return list;
-      if (last && last.kind === "assistant") {
+      if (last && last.kind === "assistant" && !startNew) {
         const glue = /^[,.!?;:’'”)]/.test(chunk) ? "" : " ";
         return [...list.slice(0, -1), { ...last, text: `${last.text}${glue}${chunk}` }];
       }
@@ -156,6 +161,13 @@ export function LiveCall({ compact = false }: { compact?: boolean }) {
       [push],
     ),
   );
+  useRTVIClientEvent(
+    RTVIEvent.BotLlmStarted,
+    useCallback(() => {
+      newReply.current = true;
+    }, []),
+  );
+
   // Captions follow what the TTS actually speaks (sentences or words, any provider).
   useRTVIClientEvent(
     RTVIEvent.BotTtsText,
