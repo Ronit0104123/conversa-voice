@@ -11,15 +11,21 @@ All datetimes here are naive *clinic-local* times (clinic.yaml timezone).
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from app.config import get_clinic_config
 from app.core.store import Appointment, Patient, _utcnow, get_session
+
+class SlotTaken(Exception):
+    """Another caller booked this provider + start time first (unique index)."""
+
 
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 SLOT_MINUTES = 20
@@ -187,6 +193,22 @@ async def find_patient(last_name: str, dob: date, first_name: Optional[str] = No
     return matches[0] if matches else None
 
 
+def normalize_phone(raw: Optional[str]) -> Optional[str]:
+    """Last 10 digits ("+1 (408) 555-0142" and "4085550142" compare equal)."""
+    digits = re.sub(r"\D", "", raw or "")
+    return digits[-10:] if len(digits) >= 10 else None
+
+
+async def find_patients_by_phone(phone: Optional[str]) -> List[Patient]:
+    """Charts whose phone matches the caller ID (a family can share one number)."""
+    want = normalize_phone(phone)
+    if not want:
+        return []
+    async with get_session() as db:
+        rows = await db.execute(select(Patient).where(Patient.phone.like(f"%{want[-4:]}")))
+        return [p for p in rows.scalars() if normalize_phone(p.phone) == want]
+
+
 async def create_patient(
     first_name: str, last_name: str, dob: date, phone: Optional[str], insurance: Optional[str]
 ) -> Patient:
@@ -249,7 +271,10 @@ async def book(
             session_id=session_id,
         )
         db.add(appt)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError as e:
+            raise SlotTaken(f"{provider_id} {starts_at}") from e
         return appt
 
 
@@ -272,7 +297,10 @@ async def move(appointment_id: str, provider_id: str, starts_at: datetime) -> Op
         appt.provider_id = provider_id
         appt.starts_at = starts_at
         appt.updated_at = _utcnow()
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError as e:
+            raise SlotTaken(f"{provider_id} {starts_at}") from e
         return appt
 
 

@@ -73,7 +73,7 @@ class MockLLMService(FrameProcessor):
         if "cancel" in t:
             return ("I can help cancel that. May I have your full name and date of birth?", None)
         if "hour" in t or "open" in t:
-            return (f"We're open weekdays from eight A M, and Saturday mornings for urgent visits. Anything else?", None)
+            return ("We're open weekdays from eight A M, and Saturday mornings for urgent visits. Anything else?", None)
         if re.search(r"\b(birth|born|19\d\d|20\d\d)\b", t):
             return (
                 "Thank you, Jordan, I've found your chart. What kind of visit is this, and when works best for you?",

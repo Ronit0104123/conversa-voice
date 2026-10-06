@@ -21,17 +21,7 @@ from sqlalchemy import func, select
 
 from app.clinic import scheduler
 from app.config import get_app_config, get_clinic_config, stack_summary
-from app.core.store import (
-    Appointment,
-    LeadRepo,
-    MetricRepo,
-    Session,
-    SessionRepo,
-    TranscriptRepo,
-    get_session,
-    init_db,
-    to_dict,
-)
+from app.core.store import Appointment, Call, CallRepo, LeadRepo, get_session, init_db
 
 router = APIRouter(prefix="/api")
 
@@ -64,28 +54,60 @@ async def config():
     }
 
 
+def _call_summary(c: Call) -> dict:
+    """List view of a call (shape kept compatible with the dashboard)."""
+    stack = c.stack or {}
+    return {
+        "id": c.id,
+        "started_at": c.started_at.isoformat() if c.started_at else None,
+        "ended_at": c.ended_at.isoformat() if c.ended_at else None,
+        "channel": c.channel,
+        "outcome": c.outcome,
+        "stages": [s["code"] for s in (c.stages or [])],
+        "duration_secs": c.duration_secs,
+        "turn_count": c.turn_count,
+        "latency_p50_ms": (c.metrics or {}).get("p50_ms"),
+        "latency_p95_ms": (c.metrics or {}).get("p95_ms"),
+        "estimated_cost_usd": (c.usage or {}).get("cost_usd"),
+        "llm_provider": stack.get("llm"),
+        "llm_model": stack.get("llm_model"),
+        "provider_mode": stack.get("mode"),
+    }
+
+
 @router.get("/sessions")
 async def list_sessions(limit: int = 50):
     await init_db()
-    return {"sessions": [to_dict(s) for s in await SessionRepo.get_all(limit=min(limit, 200))]}
+    return {"sessions": [_call_summary(c) for c in await CallRepo.recent(limit=min(limit, 200))]}
 
 
 @router.get("/sessions/{session_id}")
 async def get_call(session_id: str):
+    """The full call report: stage codes, transcript, latency, usage."""
     await init_db()
-    session = await SessionRepo.get(session_id)
-    if not session:
+    call = await CallRepo.get(session_id)
+    if not call:
         raise HTTPException(status_code=404, detail="Session not found")
-    transcript = await TranscriptRepo.list_for_session(session_id)
-    metrics = await MetricRepo.list_for_session(session_id)
-    by_stage: dict[str, list[float]] = {}
-    for m in metrics:
-        if m.stage != "latency_breakdown":
-            by_stage.setdefault(m.stage, []).append(m.value_ms)
+    metrics = call.metrics or {}
+    latency = dict(metrics.get("stages") or {})
+    if metrics.get("p50_ms") is not None:
+        latency["user_to_bot"] = metrics["p50_ms"]
     return {
-        "session": to_dict(session),
-        "transcript": [to_dict(t) for t in transcript],
-        "latency": {k: round(statistics.median(v), 1) for k, v in by_stage.items()},
+        "session": _call_summary(call),
+        "stages": call.stages or [],
+        "transcript": [
+            {
+                "id": i,
+                "role": line.get("role"),
+                "text": line.get("text"),
+                "data": line.get("data"),
+                "interrupted": bool(line.get("interrupted")),
+                "created_at": line.get("at"),
+            }
+            for i, line in enumerate(call.transcript or [])
+        ],
+        "latency": latency,
+        "usage": call.usage or {},
     }
 
 
@@ -116,25 +138,25 @@ async def appointments(limit: int = 50):
 @router.get("/stats")
 async def stats():
     await init_db()
+    calls = await CallRepo.all_for_stats()
     async with get_session() as db:
-        sessions = list((await db.execute(select(Session))).scalars())
         agent_bookings = (
             await db.execute(
                 select(func.count(Appointment.id)).where(Appointment.source == "voice_agent")
             )
         ).scalar() or 0
 
-    finished = [s for s in sessions if s.ended_at]
-    outcomes = Counter(s.outcome or "in_progress" for s in sessions)
-    p50s = [s.latency_p50_ms for s in finished if s.latency_p50_ms]
-    durations = [s.duration_secs for s in finished if s.duration_secs]
+    finished = [c for c in calls if c.ended_at]
+    outcomes = Counter(c.outcome or "in_progress" for c in calls)
+    p50s = [c.p50 for c in finished if c.p50]
+    durations = [c.duration_secs for c in finished if c.duration_secs]
     resolved = sum(v for k, v in outcomes.items() if k in ("booked", "rescheduled", "cancelled", "refill", "info"))
-    total = len(sessions)
+    total = len(calls)
     today = datetime.now(timezone.utc).date()
     return {
         "total_calls": total,
         "calls_today": sum(
-            1 for s in sessions if (s.started_at.replace(tzinfo=timezone.utc) if not s.started_at.tzinfo else s.started_at).date() == today
+            1 for c in calls if (c.started_at.replace(tzinfo=timezone.utc) if not c.started_at.tzinfo else c.started_at).date() == today
         ),
         "outcomes": dict(outcomes),
         "automation_rate": round(resolved / total, 3) if total else None,

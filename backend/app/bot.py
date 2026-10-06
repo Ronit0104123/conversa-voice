@@ -45,7 +45,8 @@ from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import ALL_TOOLS
 from app.config import get_app_config, stack_summary
-from app.core.store import SessionRepo, TranscriptRepo, init_db, warm_pool
+from app.clinic import scheduler
+from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
 from app.observers.metrics import setup_observers
 from app.services import build_services
@@ -78,9 +79,7 @@ class TypedInputLogger(FrameProcessor):
             for m in frame.messages:
                 content = m.get("content") if isinstance(m, dict) else None
                 if m.get("role") == "user" and isinstance(content, str) and content.strip():
-                    await self._state.write(
-                        TranscriptRepo.add, self._state.session_id, "user", content.strip(), data={"typed": True}
-                    )
+                    self._state.record.add_line("user", content.strip(), data={"typed": True})
         await self.push_frame(frame, direction)
 
 
@@ -107,6 +106,32 @@ async def _warm_llm(provider: str, model: str | None, system_prompt: str) -> Non
         pass
 
 
+async def _identify_caller(state: CallState, context: LLMContext) -> None:
+    """Phone calls: match the caller ID to a chart before the first word.
+
+    Only a hint for the agent; identity is still verified with name + date of
+    birth before anything from the chart is used or revealed.
+    """
+    if not state.caller_number:
+        return
+    try:
+        matches = await scheduler.find_patients_by_phone(state.caller_number)
+    except Exception:
+        logger.exception("caller_id.lookup_failed")
+        return
+    if len(matches) != 1:
+        return
+    state.phone_match_id = matches[0].id
+    state.record.mark_stage("caller_id_match")
+    context.add_message(
+        {
+            "role": "developer",
+            "content": "The caller's phone number matches a chart on file. Still verify their full name and "
+            "date of birth with verify_patient before discussing or changing anything.",
+        }
+    )
+
+
 def _pricing_provider(name: str) -> str:
     return "anthropic" if name.startswith("anthropic") else name
 
@@ -116,34 +141,30 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     system_prompt = build_system_prompt()
     svc = build_services(system_prompt)
 
-    # Ordered background writes: the call never waits on a database round trip.
-    state.writer = CallWriter()
-    state.writer.submit(
-        SessionRepo.create,
-        state.session_id,
-        channel=state.channel,
-        caller=state.caller_number,
-        provider_mode="live" if stack_summary()["live"] else "mock",
-        stt_provider=svc.stt_name,
-        llm_provider=svc.llm_name,
-        tts_provider=svc.tts_name,
-        stt_model=svc.stt_model,
-        llm_model=svc.llm_model,
-        tts_model=svc.tts_model,
-        live_confirmed=True,
-    )
+    # The call report lives in memory and is saved by an ordered background
+    # writer: the call never waits on a database round trip.
+    record = state.record
+    record.stack = {
+        "mode": "live" if stack_summary()["live"] else "mock",
+        "stt": svc.stt_name, "stt_model": svc.stt_model,
+        "llm": svc.llm_name, "llm_model": svc.llm_model,
+        "tts": svc.tts_name, "tts_model": svc.tts_model,
+    }
+    record.start(CallWriter())
 
     if svc.llm_is_mock:
 
         async def log_mock_action(card: dict) -> None:
-            await state.write(TranscriptRepo.add, state.session_id, "tool", card["title"], data={"type": "action", **card})
             if card["kind"] in ("booked", "rescheduled", "cancelled", "refill"):
-                await state.write(SessionRepo.set_outcome, state.session_id, card["kind"])
+                record.set_outcome(card["kind"])
+                record.mark_stage(card["kind"])
+            record.add_line("tool", card["title"], data={"type": "action", **card})
 
         svc.llm.on_action = log_mock_action
 
     tools = ALL_TOOLS if app_cfg.feature("tool_calling", True) and not svc.llm_is_mock else None
     context = LLMContext(tools=tools) if tools else LLMContext()
+    await _identify_caller(state, context)
 
     # Callers may talk over the greeting (it's natural, and muting it dropped their
     # first sentence); only mute while a tool is mid-flight.
@@ -196,9 +217,8 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     )
     setup_observers(
         worker,
-        state.session_id,
         {"stt": svc.stt_name, "llm": _pricing_provider(svc.llm_name), "tts": svc.tts_name},
-        state.writer,
+        record,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
@@ -207,14 +227,12 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     @user_aggregator.event_handler("on_user_turn_stopped")
     async def on_user_turn_stopped(_agg, _strategy, message) -> None:
         if message.content:
-            await state.write(TranscriptRepo.add, state.session_id, "user", message.content)
+            record.add_line("user", message.content)
 
     @assistant_aggregator.event_handler("on_assistant_turn_stopped")
     async def on_assistant_turn_stopped(_agg, message) -> None:
         if message.content:
-            await state.write(
-                TranscriptRepo.add, state.session_id, "assistant", message.content, interrupted=message.interrupted
-            )
+            record.add_line("assistant", message.content, interrupted=message.interrupted)
 
     # ── caller went quiet ─────────────────────────────────────────────────────
     idle_checks = 0
@@ -241,6 +259,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
             )
         elif idle_checks >= 2:
             state.ending = True
+            record.mark_stage("caller_idle")
             await worker.queue_frames(
                 [
                     TTSSpeakFrame("It sounds like we got disconnected. Please call back anytime. Goodbye!"),
@@ -253,6 +272,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
         await asyncio.sleep(app_cfg.max_session_minutes * 60)
         if not state.ending:
             state.ending = True
+            record.mark_stage("time_cap")
             await worker.queue_frames(
                 [
                     TTSSpeakFrame("I'm sorry, we've reached the time limit for this call. Please call back if you need anything else. Goodbye!"),
@@ -272,6 +292,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     @transport.event_handler("on_client_connected")
     async def on_client_connected(_transport, _client) -> None:
         logger.info("call.connected", session_id=state.session_id, channel=state.channel)
+        record.mark_stage("connected")
         asyncio.create_task(_warm_llm(svc.llm_name, svc.llm_model, system_prompt))
         asyncio.create_task(warm_pool())
         if app_cfg.feature("greet_on_connect", True):
@@ -287,8 +308,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
         await runner.run()
     finally:
         cap_task.cancel()
-        await state.writer.close()  # flush every queued write first
-        await SessionRepo.end(state.session_id)
+        await record.finish()  # final save, after every queued write has landed
         logger.info("call.ended", session_id=state.session_id)
 
 

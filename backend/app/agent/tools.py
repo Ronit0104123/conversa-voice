@@ -25,7 +25,6 @@ from pipecat.services.llm_service import FunctionCallParams
 from app.agent.state import CallState
 from app.clinic import scheduler
 from app.config import get_clinic_config
-from app.core.store import SessionRepo, TranscriptRepo
 
 logger = structlog.get_logger(__name__)
 
@@ -51,14 +50,19 @@ async def _action(
     title: str,
     detail: str = "",
     outcome: Optional[str] = None,
+    stage: Optional[str] = None,
 ) -> None:
-    """Log a sanitized action card: DB transcript + live card in the web UI."""
+    """Record a sanitized action card on the call report + show it live in the web UI."""
     state = _state(params)
     card = {"type": "action", "kind": kind, "title": title, "detail": detail}
     state.actions.append(card)
-    await state.write(TranscriptRepo.add, state.session_id, "tool", title, data=card)
+    record = state.record
+    if stage:
+        record.mark_stage(stage)
     if outcome:
-        await state.write(SessionRepo.set_outcome, state.session_id, outcome)
+        record.set_outcome(outcome)
+    record.patient_id = state.patient_id or record.patient_id
+    record.add_line("tool", title, data=card)
     if params.pipeline_worker is not None:
         await params.pipeline_worker.queue_frames([RTVIServerMessageFrame(data=card)])
 
@@ -211,7 +215,7 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
     patient = await scheduler.find_patient(last_name, dob, first_name)
     if not patient:
         state.not_found_at_turn = _user_turns(params)
-        await _action(params, "verify", "Patient not found", "Offered to register as new")
+        await _action(params, "verify", "Patient not found", "Offered to register as new", stage="not_found")
         await params.result_callback(
             {
                 "found": False,
@@ -229,7 +233,7 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
     clinic = get_clinic_config()
     pcp = clinic.provider_by_id(patient.primary_provider_id or "")
     upcoming = await scheduler.upcoming_for_patient(patient.id)
-    await _action(params, "verify", "Identity verified", f"{patient.first_name} {patient.last_name[0]}.")
+    await _action(params, "verify", "Identity verified", f"{patient.first_name} {patient.last_name[0]}.", stage="verified")
     await params.result_callback(
         {
             "found": True,
@@ -296,7 +300,7 @@ async def register_new_patient(
     state.patient_first_name = patient.first_name
     state.verified_at_turn = _user_turns(params)
     if not existing:
-        await _action(params, "verify", "New patient registered", f"{patient.first_name} {patient.last_name[0]}.")
+        await _action(params, "verify", "New patient registered", f"{patient.first_name} {patient.last_name[0]}.", stage="registered")
     await params.result_callback(
         {"registered": True, "first_name": patient.first_name, "note": get_clinic_config().new_patient_notes}
     )
@@ -342,7 +346,7 @@ async def check_availability(
         limit=2,
     )
     if not slots:
-        await _action(params, "search", "No openings in that window", visit_type.replace("_", " "))
+        await _action(params, "search", "No openings in that window", visit_type.replace("_", " "), stage="no_slots")
         await params.result_callback(
             {"slots": [], "instruction": "Nothing open in that window. Offer to widen the dates or try another provider."}
         )
@@ -359,6 +363,7 @@ async def check_availability(
         "search",
         f"Found {len(offered)} openings",
         " · ".join(s.starts_at.strftime("%a %b %-d, %-I:%M %p") for s in slots),
+        stage="slots_offered",
     )
     if len(slots) == 1:
         say = f"I have {slots[0].to_dict()['spoken']} with {slots[0].provider_name}. Does that work for you?"
@@ -397,17 +402,23 @@ async def book_appointment(params: FunctionCallParams, slot_id: str, visit_type:
         )
         return
 
-    appt = await scheduler.book(
-        patient_id=state.patient_id,
-        provider_id=provider_id,
-        starts_at=starts_at,
-        visit_type=visit_type,
-        reason=reason,
-        session_id=state.session_id,
-    )
+    try:
+        appt = await scheduler.book(
+            patient_id=state.patient_id,
+            provider_id=provider_id,
+            starts_at=starts_at,
+            visit_type=visit_type,
+            reason=reason,
+            session_id=state.session_id,
+        )
+    except scheduler.SlotTaken:
+        await params.result_callback(
+            {"error": "slot_taken", "instruction": "That time was just taken. Apologize and run check_availability again."}
+        )
+        return
     provider = get_clinic_config().provider_by_id(provider_id)
     when = scheduler.spoken_datetime(starts_at)
-    await _action(params, "booked", "Appointment booked", f"{when} · {provider.name}", outcome="booked")
+    await _action(params, "booked", "Appointment booked", f"{when} · {provider.name}", outcome="booked", stage="booked")
     await _reply(
         params,
         {"booked": True, "appointment_id": appt.id, "when": when, "provider": provider.name},
@@ -440,7 +451,7 @@ async def cancel_appointment(params: FunctionCallParams, appointment_id: str):
         return
     appt = await scheduler.cancel(appointment_id)
     when = scheduler.spoken_datetime(appt.starts_at)
-    await _action(params, "cancelled", "Appointment cancelled", when, outcome="cancelled")
+    await _action(params, "cancelled", "Appointment cancelled", when, outcome="cancelled", stage="cancelled")
     await _reply(
         params,
         {"cancelled": True, "when": when},
@@ -470,10 +481,14 @@ async def reschedule_appointment(params: FunctionCallParams, appointment_id: str
     if not await scheduler.is_slot_open(provider_id, starts_at):
         await params.result_callback({"error": "slot_taken", "instruction": "That time was just taken. Offer another."})
         return
-    await scheduler.move(appointment_id, provider_id, starts_at)
+    try:
+        await scheduler.move(appointment_id, provider_id, starts_at)
+    except scheduler.SlotTaken:
+        await params.result_callback({"error": "slot_taken", "instruction": "That time was just taken. Offer another."})
+        return
     provider = get_clinic_config().provider_by_id(provider_id)
     when = scheduler.spoken_datetime(starts_at)
-    await _action(params, "rescheduled", "Appointment moved", f"{when} · {provider.name}", outcome="rescheduled")
+    await _action(params, "rescheduled", "Appointment moved", f"{when} · {provider.name}", outcome="rescheduled", stage="rescheduled")
     await _reply(
         params,
         {"rescheduled": True, "when": when, "provider": provider.name},
@@ -494,7 +509,7 @@ async def request_prescription_refill(params: FunctionCallParams, medication: st
     if not state.verified:
         await params.result_callback(_need_verification())
         return
-    await _action(params, "refill", "Refill request sent", f"{medication} → {pharmacy}", outcome="refill")
+    await _action(params, "refill", "Refill request sent", f"{medication} → {pharmacy}", outcome="refill", stage="refill_requested")
     await _reply(
         params,
         {"submitted": True, "turnaround": "reviewed within two business days"},
@@ -519,6 +534,7 @@ async def transfer_to_staff(params: FunctionCallParams, department: str, reason:
         f"Warm transfer → {dest}",
         ("URGENT · " if urgent else "") + reason,
         outcome="transferred",
+        stage="transferred_urgent" if urgent else "transferred",
     )
     await params.result_callback(
         {
@@ -554,7 +570,7 @@ async def end_call(params: FunctionCallParams, farewell: str):
             )
             return
     state.ending = True
-    await _action(params, "end", "Call wrapped up", "")
+    await _action(params, "end", "Call wrapped up", "", stage="ended_by_agent")
     await params.result_callback({"ended": True}, properties=FunctionCallResultProperties(run_llm=False))
     await params.llm.push_frame(TTSSpeakFrame(farewell))
     await params.llm.push_frame(EndWorkerFrame(reason="call completed"))

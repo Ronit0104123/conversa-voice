@@ -1,31 +1,32 @@
 """
 Conversa Ai — persistence layer (SQLAlchemy async, PostgreSQL via asyncpg).
 
-Schema:
-  sessions      — one row per call (timing, channel, providers, outcome)
-  turns         — one row per user→bot exchange (latency headline)
-  metrics       — per-stage timing rows for each turn (TTFB, TTFA, …)
-  usage         — token/character usage per turn per service
-  transcript    — ordered call transcript: caller, agent and tool events
-  patients      — demo practice-management records the agent can look up
-  appointments  — bookings created / changed by the agent
-  leads         — "book a demo" requests from the landing page
+Four tables:
+  patients      — customer records (the EHR / PM stand-in); looked up by caller
+                  phone at the start of a call
+  calls         — ONE row per call: stage codes, outcome, full transcript,
+                  actions, latency summary and usage, as JSONB documents
+  appointments  — bookings; a partial unique index makes double-booking a
+                  provider's slot impossible, even under concurrent calls
+  leads         — "book a demo" requests from the website
+
+A call is written twice (created at start, saved at the end) plus small
+checkpoints after actions, instead of one row per transcript line.
 
 PostgreSQL is the database (set DATABASE_URL). Without it a local SQLite file
-is used as a dev fallback; the models use no engine-specific types.
+is used as a dev fallback; JSON columns become JSONB on Postgres.
 """
 from __future__ import annotations
 
 import asyncio
 import os
-import statistics
 import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import (
     JSON,
-    Boolean,
+    Index,
     Date,
     DateTime,
     Float,
@@ -39,6 +40,7 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -53,99 +55,40 @@ def _new_id() -> str:
     return str(uuid.uuid4())
 
 
+# JSON on SQLite, JSONB (binary, indexable) on Postgres.
+JSONDoc = JSON().with_variant(JSONB(), "postgresql")
+
+
 # ── ORM Models ────────────────────────────────────────────────────────────────
 
 class Base(DeclarativeBase):
     pass
 
 
-class Session(Base):
-    """One voice call session."""
-    __tablename__ = "sessions"
+class Call(Base):
+    """One call = one document-style record (the "call report")."""
+    __tablename__ = "calls"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    channel: Mapped[str] = mapped_column(String, default="web")  # web | phone
-    caller: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    provider_mode: Mapped[str] = mapped_column(String, default="mock")
-    stt_provider: Mapped[str] = mapped_column(String, default="mock")
-    llm_provider: Mapped[str] = mapped_column(String, default="mock")
-    tts_provider: Mapped[str] = mapped_column(String, default="mock")
-    stt_model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    llm_model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    tts_model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    live_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
-    turn_count: Mapped[int] = mapped_column(Integer, default=0)
-    # booked | rescheduled | cancelled | refill | transferred | info | abandoned
-    outcome: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     duration_secs: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    latency_p50_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    latency_p95_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-
-
-class Turn(Base):
-    """One user→bot exchange."""
-    __tablename__ = "turns"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    session_id: Mapped[str] = mapped_column(String, ForeignKey("sessions.id"), nullable=False, index=True)
-    turn_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    user_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    bot_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    # Headline: user last word → first bot audio (ms). This is the main number.
-    user_to_bot_latency_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    was_interrupted: Mapped[bool] = mapped_column(Boolean, default=False)
-
-
-class Metric(Base):
-    """Per-stage timing metric for one turn (stt_ttfb, llm_ttfb, tts_ttfb, …)."""
-    __tablename__ = "metrics"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False, index=True)
-    stage: Mapped[str] = mapped_column(String, nullable=False)
-    value_ms: Mapped[float] = mapped_column(Float, nullable=False)
-    processor: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    extra: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
-
-
-class Usage(Base):
-    """Token/character/audio-second usage per turn per service."""
-    __tablename__ = "usage"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    turn_id: Mapped[str] = mapped_column(String, ForeignKey("turns.id"), nullable=False, index=True)
-    service: Mapped[str] = mapped_column(String, nullable=False)  # stt | llm | tts
-    processor: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    model: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    total_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    cache_read_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    cache_creation_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    tts_characters: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    stt_audio_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    estimated_cost_usd: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class TranscriptEntry(Base):
-    """One line of the call transcript (caller, agent, or tool event)."""
-    __tablename__ = "transcript"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    session_id: Mapped[str] = mapped_column(String, ForeignKey("sessions.id"), nullable=False, index=True)
-    role: Mapped[str] = mapped_column(String, nullable=False)  # user | assistant | tool
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    data: Mapped[Optional[Dict]] = mapped_column(JSON, nullable=True)
-    interrupted: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    channel: Mapped[str] = mapped_column(String, default="web")  # web | phone
+    caller_number: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    patient_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
+    # booked | rescheduled | cancelled | refill | transferred | info | abandoned
+    outcome: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
+    # Stage codes in order, e.g. [{"code": "verified", "at": "..."}, {"code": "booked", ...}]
+    stages: Mapped[List] = mapped_column(JSONDoc, default=list)
+    # [{"role": "user"|"assistant"|"tool", "text": ..., "at": ..., "interrupted"?, "data"?}]
+    transcript: Mapped[List] = mapped_column(JSONDoc, default=list)
+    turn_count: Mapped[int] = mapped_column(Integer, default=0)
+    # {"user_to_bot_ms": [...], "p50_ms", "p95_ms", "stages": {"llm_ttfb": median, ...}}
+    metrics: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
+    # {"llm_prompt_tokens", "llm_completion_tokens", "tts_characters", "stt_seconds", "cost_usd"}
+    usage: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
+    # Which providers/models served the call.
+    stack: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
 
 
 class Patient(Base):
@@ -156,7 +99,7 @@ class Patient(Base):
     first_name: Mapped[str] = mapped_column(String, nullable=False)
     last_name: Mapped[str] = mapped_column(String, nullable=False)
     dob: Mapped[date] = mapped_column(Date, nullable=False)
-    phone: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
     insurance: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     primary_provider_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     medications: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
@@ -180,6 +123,18 @@ class Appointment(Base):
     session_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    __table_args__ = (
+        # A provider can't have two booked appointments at the same start time.
+        Index(
+            "uq_appointments_provider_slot",
+            "provider_id",
+            "starts_at",
+            unique=True,
+            postgresql_where=text("status = 'booked'"),
+            sqlite_where=text("status = 'booked'"),
+        ),
+    )
 
 
 class Lead(Base):
@@ -214,6 +169,60 @@ def _add_missing_columns(sync_conn) -> None:
                 continue
             col_type = col.type.compile(dialect=sync_conn.dialect)
             sync_conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {col_type}'))
+
+
+_LEGACY_TABLES = ("metrics", "usage", "turns", "transcript", "sessions")
+
+
+def _migrate_legacy_schema(sync_conn) -> None:
+    """One-time: fold the old 5-table call schema into `calls`, then drop it."""
+    insp = inspect(sync_conn)
+    if not insp.has_table("sessions"):
+        return
+    has_transcript = insp.has_table("transcript")
+    sessions = sync_conn.execute(text("SELECT * FROM sessions")).mappings().all()
+    existing = {r[0] for r in sync_conn.execute(text("SELECT id FROM calls"))}
+    for s in sessions:
+        if s["id"] in existing:
+            continue
+        lines = []
+        if has_transcript:
+            for t in sync_conn.execute(
+                text("SELECT role, text, data, interrupted, created_at FROM transcript WHERE session_id = :i ORDER BY id"),
+                {"i": s["id"]},
+            ).mappings():
+                at = t["created_at"]
+                line = {"role": t["role"], "text": t["text"], "at": at.isoformat() if hasattr(at, "isoformat") else at}
+                if t["interrupted"]:
+                    line["interrupted"] = True
+                if t["data"]:
+                    line["data"] = t["data"]
+                lines.append(line)
+        sync_conn.execute(
+            Call.__table__.insert().values(
+                id=s["id"], started_at=s["started_at"], ended_at=s["ended_at"],
+                duration_secs=s.get("duration_secs"), channel=s.get("channel") or "web",
+                caller_number=s.get("caller"), outcome=s.get("outcome"),
+                stages=[], transcript=lines, turn_count=s.get("turn_count") or 0,
+                metrics={"p50_ms": s.get("latency_p50_ms"), "p95_ms": s.get("latency_p95_ms")},
+                usage={"cost_usd": s.get("estimated_cost_usd")},
+                stack={"stt": s.get("stt_provider"), "llm": s.get("llm_provider"), "tts": s.get("tts_provider"),
+                       "llm_model": s.get("llm_model")},
+            )
+        )
+    for table in _LEGACY_TABLES:
+        if insp.has_table(table):
+            sync_conn.execute(text(f"DROP TABLE {table}"))
+
+
+def _ensure_indexes(sync_conn) -> None:
+    """create_all only builds indexes for new tables; add ones introduced later."""
+    for table in Base.metadata.sorted_tables:
+        for index in table.indexes:
+            try:
+                index.create(sync_conn, checkfirst=True)
+            except Exception:  # e.g. existing duplicate data; never block startup
+                pass
 
 
 _init_lock = asyncio.Lock()
@@ -263,6 +272,8 @@ async def init_db() -> None:
                 async with engine.begin() as conn:
                     await conn.run_sync(Base.metadata.create_all)
                     await conn.run_sync(_add_missing_columns)
+                    await conn.run_sync(_migrate_legacy_schema)
+                    await conn.run_sync(_ensure_indexes)
                 _engine, _session_factory = engine, factory
                 from app.clinic.seed import seed_demo_data
 
@@ -316,171 +327,42 @@ def to_dict(row: Base) -> Dict[str, Any]:
 
 # ── Repository helpers ────────────────────────────────────────────────────────
 
-class SessionRepo:
-    """CRUD helpers for Session rows."""
+class CallRepo:
+    """The call record: created at call start, checkpointed, finished at hang-up."""
 
     @staticmethod
-    async def create(session_id: str, **fields: Any) -> Session:
+    async def create(call_id: str, **fields: Any) -> None:
         async with get_session() as db:
-            existing = await db.get(Session, session_id)
-            if existing:
-                return existing
-            s = Session(id=session_id, **fields)
-            db.add(s)
-            await db.commit()
-            return s
-
-    @staticmethod
-    async def set_outcome(session_id: str, outcome: str) -> None:
-        # Earlier outcomes win over weaker ones (a booking beats "info").
-        priority = ["transferred", "booked", "rescheduled", "cancelled", "refill", "info"]
-        async with get_session() as db:
-            s = await db.get(Session, session_id)
-            if not s:
-                return
-            current = s.outcome
-            if current is None or priority.index(outcome) < priority.index(current):
-                s.outcome = outcome
+            if await db.get(Call, call_id) is None:
+                db.add(Call(id=call_id, **fields))
                 await db.commit()
 
     @staticmethod
-    async def end(session_id: str) -> None:
+    async def save(call_id: str, **fields: Any) -> None:
+        """Overwrite the given fields (transcript/stages/... are whole documents)."""
         async with get_session() as db:
-            s = await db.get(Session, session_id)
-            if not s or s.ended_at:
-                return
-            latencies = list(
-                (
-                    await db.execute(
-                        select(Turn.user_to_bot_latency_ms).where(
-                            Turn.session_id == session_id,
-                            Turn.user_to_bot_latency_ms.is_not(None),
-                        )
-                    )
-                ).scalars()
-            )
-            cost = (
-                await db.execute(
-                    select(func.sum(Usage.estimated_cost_usd))
-                    .join(Turn, Turn.id == Usage.turn_id)
-                    .where(Turn.session_id == session_id)
-                )
-            ).scalar()
-            now = _utcnow()
-            started = s.started_at if s.started_at.tzinfo else s.started_at.replace(tzinfo=timezone.utc)
-            s.ended_at = now
-            s.duration_secs = round((now - started).total_seconds(), 1)
-            s.latency_p50_ms = statistics.median(latencies) if latencies else None
-            s.latency_p95_ms = (
-                sorted(latencies)[min(len(latencies) - 1, int(len(latencies) * 0.95))]
-                if latencies
-                else None
-            )
-            s.estimated_cost_usd = cost
-            if s.outcome is None:
-                s.outcome = "info" if s.turn_count else "abandoned"
+            await db.execute(update(Call).where(Call.id == call_id).values(**fields))
             await db.commit()
 
     @staticmethod
-    async def get_all(limit: int = 50) -> List[Session]:
+    async def get(call_id: str) -> Optional[Call]:
         async with get_session() as db:
-            result = await db.execute(
-                select(Session).order_by(Session.started_at.desc()).limit(limit)
+            return await db.get(Call, call_id)
+
+    @staticmethod
+    async def recent(limit: int = 50) -> List[Call]:
+        async with get_session() as db:
+            rows = await db.execute(select(Call).order_by(Call.started_at.desc()).limit(limit))
+            return list(rows.scalars())
+
+    @staticmethod
+    async def all_for_stats() -> List[Any]:
+        """Lightweight columns only (no transcripts) for dashboard stats."""
+        async with get_session() as db:
+            rows = await db.execute(
+                select(Call.started_at, Call.ended_at, Call.outcome, Call.duration_secs, Call.metrics["p50_ms"].as_float().label("p50"))
             )
-            return list(result.scalars().all())
-
-    @staticmethod
-    async def get(session_id: str) -> Optional[Session]:
-        async with get_session() as db:
-            return await db.get(Session, session_id)
-
-
-class TurnRepo:
-    """CRUD helpers for Turn rows."""
-
-    @staticmethod
-    async def create(session_id: str, turn_number: int, turn_id: Optional[str] = None) -> Turn:
-        async with get_session() as db:
-            t = Turn(id=turn_id or _new_id(), session_id=session_id, turn_number=turn_number)
-            db.add(t)
-            await db.execute(
-                update(Session)
-                .where(Session.id == session_id)
-                .values(turn_count=Session.turn_count + 1)
-            )
-            await db.commit()
-            return t
-
-    @staticmethod
-    async def update(turn_id: str, **values: Any) -> None:
-        values = {k: v for k, v in values.items() if v is not None}
-        values["ended_at"] = _utcnow()
-        async with get_session() as db:
-            await db.execute(update(Turn).where(Turn.id == turn_id).values(**values))
-            await db.commit()
-
-    @staticmethod
-    async def list_for_session(session_id: str) -> List[Turn]:
-        async with get_session() as db:
-            result = await db.execute(
-                select(Turn).where(Turn.session_id == session_id).order_by(Turn.turn_number)
-            )
-            return list(result.scalars().all())
-
-
-class MetricRepo:
-    @staticmethod
-    async def record(turn_id: str, stage: str, value_ms: float, **fields: Any) -> None:
-        async with get_session() as db:
-            db.add(Metric(turn_id=turn_id, stage=stage, value_ms=value_ms, **fields))
-            await db.commit()
-
-    @staticmethod
-    async def list_for_session(session_id: str) -> List[Metric]:
-        async with get_session() as db:
-            result = await db.execute(
-                select(Metric)
-                .join(Turn, Turn.id == Metric.turn_id)
-                .where(Turn.session_id == session_id)
-                .order_by(Metric.recorded_at)
-            )
-            return list(result.scalars().all())
-
-
-class UsageRepo:
-    @staticmethod
-    async def record(turn_id: str, service: str, **fields: Any) -> None:
-        async with get_session() as db:
-            db.add(Usage(turn_id=turn_id, service=service, **fields))
-            await db.commit()
-
-
-class TranscriptRepo:
-    @staticmethod
-    async def add(
-        session_id: str,
-        role: str,
-        text_: str,
-        data: Optional[Dict] = None,
-        interrupted: bool = False,
-    ) -> None:
-        async with get_session() as db:
-            db.add(
-                TranscriptEntry(
-                    session_id=session_id, role=role, text=text_, data=data, interrupted=interrupted
-                )
-            )
-            await db.commit()
-
-    @staticmethod
-    async def list_for_session(session_id: str) -> List[TranscriptEntry]:
-        async with get_session() as db:
-            result = await db.execute(
-                select(TranscriptEntry)
-                .where(TranscriptEntry.session_id == session_id)
-                .order_by(TranscriptEntry.id)
-            )
-            return list(result.scalars().all())
+            return list(rows.all())
 
 
 class LeadRepo:

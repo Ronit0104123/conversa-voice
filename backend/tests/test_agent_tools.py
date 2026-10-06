@@ -5,7 +5,7 @@ import pytest
 
 from app.agent import tools
 from app.agent.state import CallState
-from app.core.store import SessionRepo, init_db
+from app.core.store import init_db
 
 
 class FakeContext:
@@ -34,9 +34,7 @@ def make_params(state: CallState):
 @pytest.fixture
 async def state():
     await init_db()
-    s = CallState(session_id="test-session")
-    await SessionRepo.create(s.session_id)
-    return s
+    return CallState(session_id="test-session")
 
 
 async def test_booking_requires_verification(state):
@@ -99,8 +97,8 @@ async def test_full_booking_flow(state):
     await tools.book_appointment(params, slot_id=slot["slot_id"], visit_type="annual_physical", reason="physical")
     assert results[-1]["error"] == "slot_taken"
 
-    session = await SessionRepo.get(state.session_id)
-    assert session.outcome == "booked"
+    assert state.record.outcome == "booked"
+    assert [s["code"] for s in state.record.stages] == ["verified", "slots_offered", "booked"]
     assert any(a["kind"] == "booked" for a in state.actions)
 
 

@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-if TYPE_CHECKING:
-    from app.core.writer import CallWriter
+from app.core.call_record import CallRecord
 
 
 @dataclass
@@ -25,15 +24,15 @@ class CallState:
     offered_slots: Dict[str, Dict[str, Any]] = field(default_factory=dict)
     actions: List[Dict[str, Any]] = field(default_factory=list)
     ending: bool = False
-    # Background, ordered DB writer for this call (None in unit tests → writes are awaited).
-    writer: Optional["CallWriter"] = None
+    # Chart matched to the caller's phone number at call start (a hint only:
+    # nothing is revealed until verify_patient succeeds).
+    phone_match_id: Optional[str] = None
+    # The call report (stages, transcript, metrics); saved in the background.
+    record: Optional[CallRecord] = None
 
-    async def write(self, fn, *args, **kwargs) -> None:
-        """Queue a logging write, or run it inline when there's no writer."""
-        if self.writer is not None:
-            self.writer.submit(fn, *args, **kwargs)
-        else:
-            await fn(*args, **kwargs)
+    def __post_init__(self) -> None:
+        if self.record is None:
+            self.record = CallRecord(self.session_id, channel=self.channel, caller_number=self.caller_number)
 
     @property
     def verified(self) -> bool:
