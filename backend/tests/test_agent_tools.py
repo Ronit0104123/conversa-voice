@@ -80,6 +80,11 @@ async def test_full_booking_flow(state):
     # Consent guard: can't book in the same turn the slots were offered.
     await tools.book_appointment(params, slot_id=slots[0]["slot_id"], visit_type="annual_physical", reason="physical")
     assert results[-1]["error"] == "caller_has_not_chosen"
+    # Small talk or a stray fragment doesn't count as choosing a time.
+    params.context.caller_says("Hello.")
+    params.context.caller_says("3.")
+    await tools.book_appointment(params, slot_id=slots[0]["slot_id"], visit_type="annual_physical", reason="physical")
+    assert results[-1]["error"] == "caller_has_not_chosen"
     params.context.caller_says("The first one works.")
 
     # Can't book a slot the agent never offered.
@@ -105,7 +110,49 @@ async def test_cancel_only_own_appointments(state):
     await tools.verify_patient(params, "Priya", "Shah", "1975-11-21")
     upcoming = results[-1]["upcoming_appointments"]
     assert upcoming
+    params.context.caller_says("Please cancel my physical")
     await tools.cancel_appointment(params, appointment_id="someone-elses")
     assert results[-1]["error"] == "not_found"
     await tools.cancel_appointment(params, appointment_id=upcoming[0]["appointment_id"])
     assert results[-1]["cancelled"] is True
+
+
+async def test_choice_must_match_the_slot(state):
+    from datetime import datetime
+
+    params, results = make_params(state)
+    params.context.caller_says("Jordan Lee, 1988")
+    await tools.verify_patient(params, "Jordan", "Lee", "1988-03-03")
+    await tools.check_availability(params, visit_type="annual_physical")
+    first, second = results[-1]["slots"]
+    day2 = datetime.fromisoformat(second["starts_at"]).strftime("%A")
+    params.context.caller_says(f"{day2} please")
+    # Caller named the second slot's day → booking the first must be refused...
+    if datetime.fromisoformat(first["starts_at"]).strftime("%A") != day2:
+        await tools.book_appointment(params, slot_id=first["slot_id"], visit_type="annual_physical", reason="x")
+        assert results[-1]["error"] == "caller_has_not_chosen"
+    # ...and booking the one they named succeeds.
+    await tools.book_appointment(params, slot_id=second["slot_id"], visit_type="annual_physical", reason="x")
+    assert results[-1]["booked"] is True
+
+
+async def test_registration_is_idempotent(state):
+    params, results = make_params(state)
+    params.context.caller_says("Ronit Jain, born April 1 2004, I'm new")
+    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
+    assert results[-1]["error"] == "verify_first"
+    await tools.verify_patient(params, "Ronit", "Jain", "2004-04-01")
+    assert results[-1]["found"] is False
+    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
+    first_id = state.patient_id
+    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
+    assert results[-1]["already_registered"] is True
+    assert state.patient_id == first_id
+    assert sum(1 for a in state.actions if a["title"] == "New patient registered") == 1
+
+
+async def test_cannot_hang_up_until_caller_is_done(state):
+    params, results = make_params(state)
+    params.context.caller_says("I need to book something")
+    await tools.end_call(params, farewell="Bye!")
+    assert results[-1]["error"] == "caller_not_done"

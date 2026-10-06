@@ -67,5 +67,5 @@ def test_india_preset(monkeypatch):
     monkeypatch.setenv("TTS_PROVIDER", "sarvam")
     monkeypatch.setenv("SARVAM_API_KEY", "test-key")
     svc = build_services("prompt")
-    assert type(svc.stt).__name__ == "SarvamSTTService" and not svc.stt_owns_turns
+    assert type(svc.stt).__name__ == "SarvamRealtimeSTTService" and not svc.stt_owns_turns
     assert type(svc.tts).__name__ == "SarvamTTSService"

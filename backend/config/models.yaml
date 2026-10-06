@@ -22,11 +22,12 @@
 
 # ── STT ───────────────────────────────────────────────────────────────────────
 stt:
-  # India-first: Sarvam (servers in India: ~120 ms vs ~500–1,200 ms to Deepgram's US
-  # endpoint from India; Hindi / Hinglish / Indian accents). Falls back to Deepgram
-  # Flux when no Sarvam key is set. Measured 2026-10-06.
-  default: sarvam
-  fallback: [deepgram_flux]
+  # Deepgram Flux: the most accurate in every test (Indian-accent clips and full
+  # spoken calls); streams continuously and decides end-of-turn itself. Sarvam
+  # (India servers, Hindi) is faster but clipped sentence starts in streaming.
+  # Measured 2026-10-06. Set STT_PROVIDER=sarvam for Hindi-heavy clinics.
+  default: deepgram_flux
+  fallback: [sarvam]
   providers:
     deepgram_flux:
       # DeepgramFluxSTTService (v2/listen). Owns turn detection, so the bot
@@ -56,9 +57,14 @@ stt:
       language: en-US
 
     sarvam:
-      # India preset: Saaras v4 auto-detects Hindi / English / Hinglish (code-mixed).
-      # Free signup credit at https://dashboard.sarvam.ai
-      model: saaras:v4
+      # SarvamRealtimeSTTService, manual endpointing (our VAD/Smart Turn drive turns),
+      # with a vocabulary prompt (clinic + provider names added automatically).
+      model: saaras:v3-realtime
+      language: en-IN          # "auto" to detect Hindi / other Indian languages
+      stream_type: balanced
+      prefix_padding_ms: 300   # keep audio just before speech onset (no clipped first words)
+      prompt_terms: [appointment, reschedule, cancel, date of birth, prescription refill,
+                     annual physical, follow-up, insurance, metformin, lisinopril]
 
     mock:
       fake_delay_ms: 250

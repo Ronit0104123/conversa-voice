@@ -96,11 +96,26 @@ def build_stt(provider: str, cfg: Dict[str, Any]) -> tuple[FrameProcessor, bool]
             False,
         )
     if provider == "sarvam":
-        from pipecat.services.sarvam.stt import SarvamSTTService
+        from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
 
+        clinic = get_clinic_config()
+        vocab = ", ".join(
+            [clinic.name, *(p.name for p in clinic.providers), *cfg.get("prompt_terms", [])]
+        )
+        # Manual endpointing: our VAD + Smart Turn decide when the caller has
+        # finished, and Sarvam transcribes the whole utterance in one piece
+        # (its own server-side VAD split sentences and dropped words at the cuts).
         return (
-            SarvamSTTService(
-                api_key=_key(provider), settings=SarvamSTTService.Settings(model=cfg.get("model", "saaras:v4"))
+            SarvamRealtimeSTTService(
+                api_key=_key(provider),
+                endpointing="manual",
+                prefix_padding_ms=int(cfg.get("prefix_padding_ms", 300)),
+                settings=SarvamRealtimeSTTService.Settings(
+                    model=cfg.get("model", "saaras:v3-realtime"),
+                    language_code=cfg.get("language", "en-IN"),
+                    stream_type=cfg.get("stream_type", "balanced"),
+                    prompt=f"Phone call to a medical clinic. Words likely: {vocab}.",
+                ),
             ),
             False,
         )

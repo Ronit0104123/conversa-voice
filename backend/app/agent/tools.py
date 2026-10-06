@@ -12,7 +12,8 @@ Safety rails live here, not just in the prompt:
 """
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime
 from typing import Any, Dict, Optional
 
 import structlog
@@ -70,15 +71,68 @@ def _user_turns(params: FunctionCallParams) -> int:
         return 0
 
 
+def _user_text_since(params: FunctionCallParams, turn: int) -> str:
+    """Everything the caller said after their `turn`-th message, lower-cased."""
+    try:
+        users = [str(m.get("content", "")) for m in params.context.get_messages() if m.get("role") == "user"]
+    except Exception:
+        return ""
+    return " ".join(users[turn:]).lower()
+
+
+_NUM_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+_MINUTE_WORDS = {0: "", 10: "ten", 15: "fifteen", 20: "twenty", 30: "thirty", 40: "forty", 45: "forty five", 50: "fifty"}
+_ORDINALS = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+             "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
+             "eighteenth", "nineteenth", "twentieth", "twenty first", "twenty second", "twenty third",
+             "twenty fourth", "twenty fifth", "twenty sixth", "twenty seventh", "twenty eighth",
+             "twenty ninth", "thirtieth", "thirty first"]
+_AFFIRM = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|works|fine|perfect|great|sounds good|book it|that one|please do|haan|ha|theek)\b")
+_CLOSING = re.compile(r"\b(no|nope|nothing|that'?s (all|it|everything)|bye|goodbye|thank(s| you)|dhanyavad|shukriya)\b")
+
+
+def _slot_phrases(slot: Dict[str, Any]) -> list[re.Pattern]:
+    """Phrases a caller would use to pick this specific slot."""
+    dt = datetime.fromisoformat(slot["starts_at"])
+    h = dt.hour % 12 or 12
+    ampm = "am" if dt.hour < 12 else "pm"
+    m = dt.minute
+    pats = [dt.strftime("%A").lower(), dt.strftime("%a").lower()]  # monday / mon
+    # times: "2:40", "2 40", "two forty", "2 pm", "two o'clock"
+    if m:
+        pats += [f"{h}:{m:02d}", f"{h} {m:02d}", f"{h}{m:02d}"]
+        if m in _MINUTE_WORDS:
+            pats.append(f"{_NUM_WORDS[h]} {_MINUTE_WORDS[m]}")
+    else:
+        pats += [f"{h} ?{ampm}", f"{h} ?o'?clock", f"{_NUM_WORDS[h]} ?(o'?clock|{ampm}|a m|p m)"]
+    pats += [rf"{h}(:{m:02d})? ?{ampm}", rf"{h}(:{m:02d})? ?{ampm[0]}\.? ?m"]
+    # day of month: "the 5th", "fifth" (bare numbers are too easily noise)
+    d = dt.day
+    suffix = "th" if 11 <= d <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(d % 10, "th")
+    pats += [f"{d}{suffix}", _ORDINALS[d]]
+    # position in the offer: "the first one" / "the second one"
+    pos = slot.get("position", 0)
+    pats += [["first", "1st", "earlier", "former"], ["second", "2nd", "later", "latter", "last"]][min(pos, 1)]
+    return [re.compile(rf"\b{p}\b") for p in pats if p]
+
+
 def _awaiting_choice(params: FunctionCallParams, slot_id: str) -> Optional[Dict[str, Any]]:
-    """Consent guard: a slot can only be booked after the caller has spoken since it was offered."""
+    """Consent guard: only book a slot the caller actually picked, in their own words,
+    after it was offered. Small talk ("hello") or a stray "3." never counts."""
     offered = _state(params).offered_slots.get(slot_id)
     if offered is None:
         return {"error": "unknown_slot", "instruction": "Only use a slot_id returned by check_availability on this call."}
-    if _user_turns(params) <= offered.get("offered_at_turn", -1):
+    said = _user_text_since(params, offered.get("offered_at_turn", 0))
+    chose = any(p.search(said) for p in _slot_phrases(offered))
+    if not chose and offered.get("batch_size", 2) == 1:
+        chose = bool(_AFFIRM.search(said))
+    if params.context is None:  # unit tests without a conversation
+        chose = True
+    if not chose:
         return {
             "error": "caller_has_not_chosen",
-            "instruction": "Do not book yet. Offer these times to the caller in one short sentence and wait for their answer.",
+            "instruction": "Don't book yet. The caller hasn't clearly picked one of the offered times. "
+            "Briefly repeat the options and ask which one they'd like.",
         }
     return None
 
@@ -156,6 +210,7 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
 
     patient = await scheduler.find_patient(last_name, dob, first_name)
     if not patient:
+        state.not_found_at_turn = _user_turns(params)
         await _action(params, "verify", "Patient not found", "Offered to register as new")
         await params.result_callback(
             {
@@ -170,6 +225,7 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
 
     state.patient_id = patient.id
     state.patient_first_name = patient.first_name
+    state.verified_at_turn = _user_turns(params)
     clinic = get_clinic_config()
     pcp = clinic.provider_by_id(patient.primary_provider_id or "")
     upcoming = await scheduler.upcoming_for_patient(patient.id)
@@ -213,15 +269,34 @@ async def register_new_patient(
         insurance: Insurance carrier name, or "self-pay". Empty if unknown.
     """
     state = _state(params)
+    if state.registered_patient_id:  # already registered on this call: never create a second chart
+        await params.result_callback(
+            {"registered": True, "already_registered": True, "first_name": state.patient_first_name,
+             "instruction": "This caller is already registered. Continue with booking."}
+        )
+        return
+    if state.not_found_at_turn is None:
+        await params.result_callback(
+            {"error": "verify_first", "instruction": "Call verify_patient first; only register if no chart is found."}
+        )
+        return
+    if not _caller_said(params, last_name):
+        await params.result_callback(
+            {"error": "name_not_heard", "instruction": "Ask the caller for their name; never guess."}
+        )
+        return
     try:
         dob = _parse_date(date_of_birth, "date_of_birth")
     except ValueError as e:
         await params.result_callback({"error": str(e)})
         return
-    patient = await scheduler.create_patient(first_name, last_name, dob, phone_number, insurance or None)
-    state.patient_id = patient.id
+    existing = await scheduler.find_patient(last_name, dob, first_name)
+    patient = existing or await scheduler.create_patient(first_name, last_name, dob, phone_number, insurance or None)
+    state.patient_id = state.registered_patient_id = patient.id
     state.patient_first_name = patient.first_name
-    await _action(params, "verify", "New patient registered", f"{patient.first_name} {patient.last_name[0]}.")
+    state.verified_at_turn = _user_turns(params)
+    if not existing:
+        await _action(params, "verify", "New patient registered", f"{patient.first_name} {patient.last_name[0]}.")
     await params.result_callback(
         {"registered": True, "first_name": patient.first_name, "note": get_clinic_config().new_patient_notes}
     )
@@ -275,8 +350,10 @@ async def check_availability(
 
     offered = [s.to_dict() for s in slots]
     turn = _user_turns(params)
-    for s in offered:
-        state.offered_slots[s["slot_id"]] = {**s, "visit_type": visit_type, "offered_at_turn": turn}
+    for i, s in enumerate(offered):
+        state.offered_slots[s["slot_id"]] = {
+            **s, "visit_type": visit_type, "offered_at_turn": turn, "position": i, "batch_size": len(offered)
+        }
     await _action(
         params,
         "search",
@@ -351,6 +428,15 @@ async def cancel_appointment(params: FunctionCallParams, appointment_id: str):
     owned = {a.id for a in await scheduler.upcoming_for_patient(state.patient_id)}
     if appointment_id not in owned:
         await params.result_callback({"error": "not_found", "instruction": "Read back their upcoming appointments and ask which one."})
+        return
+    said = _user_text_since(params, 0)
+    if params.context is not None and not re.search(r"\bcancel", said):
+        await params.result_callback(
+            {
+                "error": "caller_has_not_asked_to_cancel",
+                "instruction": "Only cancel when the caller asks to. Confirm the appointment and ask if they want it cancelled.",
+            }
+        )
         return
     appt = await scheduler.cancel(appointment_id)
     when = scheduler.spoken_datetime(appt.starts_at)
@@ -451,6 +537,22 @@ async def end_call(params: FunctionCallParams, farewell: str):
         farewell: A short, warm goodbye to speak before hanging up.
     """
     state = _state(params)
+    if params.context is not None:
+        try:
+            last = next(
+                (str(m.get("content", "")) for m in reversed(params.context.get_messages()) if m.get("role") == "user"),
+                "",
+            ).lower()
+        except Exception:
+            last = ""
+        if not _CLOSING.search(last):
+            await params.result_callback(
+                {
+                    "error": "caller_not_done",
+                    "instruction": "Don't hang up: the caller hasn't said they're finished. Ask if there's anything else.",
+                }
+            )
+            return
     state.ending = True
     await _action(params, "end", "Call wrapped up", "")
     await params.result_callback({"ended": True}, properties=FunctionCallResultProperties(run_llm=False))

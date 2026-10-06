@@ -32,7 +32,7 @@ I'm Jordan Lee, born March 3rd, 1988."* Other demo patients: Marcus Johnson
 
 | Layer | Default (free) | Fallback / upgrade |
 |---|---|---|
-| Speech-to-text | **Sarvam Saaras** (servers in India, Hindi/English/Hinglish) | Deepgram Flux if no Sarvam key |
+| Speech-to-text | **Deepgram Flux** (most accurate in testing, owns end-of-turn) | Sarvam Saaras for Hindi-heavy clinics |
 | LLM | **gpt-oss-120b** on Ollama Cloud (no key) | **Groq paid tier**: ~3x faster, ≈₹1/call (`LLM_PROVIDER=groq`) |
 | Text-to-speech | **Sarvam Bulbul v3**, voice "priya" | Deepgram Flux TTS, Cartesia |
 | Database | **PostgreSQL** (Neon) | any Postgres via `DATABASE_URL` |
@@ -44,7 +44,8 @@ Switch any layer with `STT_PROVIDER` / `LLM_PROVIDER` / `TTS_PROVIDER` in `.env`
 | Setup | Median |
 |---|---|
 | Deepgram Flux + Ollama (before) | 3.7 s |
-| Sarvam + Ollama + instant tool confirmations (now) | **2.6 s** |
+| Sarvam + Ollama + instant tool confirmations | 2.6 s (but clipped words) |
+| **Deepgram Flux STT + Sarvam voice + Ollama (now)** | **2.6 s, every word right** |
 | + paid Groq LLM (expected) | ~1.3–1.5 s |
 
 Remaining time is the free LLM (~1–1.5 s per turn). Groq's *free* tier can't run calls

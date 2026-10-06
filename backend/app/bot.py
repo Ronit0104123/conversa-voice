@@ -41,7 +41,7 @@ from pipecat.turns.user_mute.function_call_user_mute_strategy import FunctionCal
 from pipecat.workers.runner import WorkerRunner
 
 from app.agent.prompts import build_greeting, build_system_prompt
-from app.agent.sanitizer import SpeechSanitizer
+from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import ALL_TOOLS
 from app.config import get_app_config, stack_summary
@@ -166,6 +166,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
         [
             transport.input(),
             svc.stt,
+            TranscriptFilter(),  # drop noise-only transcripts ("3.", "uh")
             TypedInputLogger(state),
             user_aggregator,
             svc.llm,
