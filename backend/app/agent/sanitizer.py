@@ -9,6 +9,11 @@ call can't be trusted, so it is dropped rather than executed.
 
 Works on streamed tokens: JSON can span many LLMTextFrames, so we track brace
 depth across frames within one response.
+
+It also keeps replies phone-short no matter what the model writes: a reply
+ends at its first question (one question per turn), or at the first sentence
+end after ~35 words. The rest is dropped, so the caller never hears a
+monologue and the conversation history holds only what was actually said.
 """
 from __future__ import annotations
 
@@ -25,7 +30,22 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 _DOT_RUN = re.compile(r"(?:\s*\.){3,}")
+MAX_WORDS = 35
 _CONTROL_TOKENS = re.compile(r"<\|[^|>]*\|>|```(?:json)?")
+
+
+def limit_reply(chunk: str, said_so_far: str, max_words: int = MAX_WORDS) -> tuple[str, bool]:
+    """Trim `chunk` so the reply ends at its first question mark, or at the first
+    sentence end once it passes `max_words`. Returns (kept_text, reply_done)."""
+    for i, ch in enumerate(chunk):
+        if ch == "?":
+            return chunk[: i + 1], True
+        if ch in ".!" and len((said_so_far + chunk[:i]).split()) >= max_words:
+            # Don't cut inside numbers / abbreviations ("4.5", "Dr.") – need a space or end next.
+            nxt = chunk[i + 1 : i + 2]
+            if nxt in ("", " ", "\n"):
+                return chunk[: i + 1], True
+    return chunk, False
 
 
 def clean_chunk(text: str, depth: int) -> tuple[str, int]:
@@ -50,14 +70,22 @@ class SpeechSanitizer(FrameProcessor):
         super().__init__(**kwargs)
         self._depth = 0
         self._last_char = ""
+        self._said = ""
+        self._done = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, (LLMFullResponseStartFrame, LLMFullResponseEndFrame)):
             self._depth = 0
             self._last_char = ""
+            self._said = ""
+            self._done = False
         elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
+            if self._done:
+                return
             cleaned, self._depth = clean_chunk(frame.text, self._depth)
+            cleaned, self._done = limit_reply(cleaned, self._said)
+            self._said += cleaned
             # Avoid ".." when a dot run was collapsed right after a period.
             if cleaned.startswith(".") and self._last_char == ".":
                 cleaned = cleaned[1:]

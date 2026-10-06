@@ -36,9 +36,9 @@ stt:
       # End-of-turn confidence. Lower = snappier, higher = fewer cut-offs.
       # 0.8 = more patient: callers pause while recalling names and dates of birth.
       eot_threshold: 0.7
-      # Speculative end-of-turn: the LLM starts generating early and the
-      # result is discarded if the caller keeps talking. Saves ~150–250 ms.
-      eager_eot_threshold: 0.5
+      # Speculative end-of-turn (eager_eot_threshold) is OFF: with callers who
+      # pause mid-answer (dates, names) the speculative replies stacked up into
+      # long multi-question monologues. Reliability > ~200 ms.
       eot_timeout_ms: 5000
       keyterm:
         - appointment

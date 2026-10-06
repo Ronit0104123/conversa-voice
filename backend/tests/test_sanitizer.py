@@ -24,3 +24,20 @@ def test_noise_transcripts_are_dropped_but_real_answers_kept():
         assert is_noise_transcript(junk), junk
     for real in ["Yes.", "No.", "1988.", "The first one works.", "Ok", "Monday"]:
         assert not is_noise_transcript(real), real
+
+
+def test_reply_stops_at_first_question():
+    from app.agent.sanitizer import limit_reply
+
+    kept, done = limit_reply("Could you spell it? Also your phone number?", "")
+    assert kept == "Could you spell it?" and done
+
+
+def test_reply_capped_at_sentence_after_max_words():
+    from app.agent.sanitizer import limit_reply
+
+    said = " ".join(["word"] * 34)
+    kept, done = limit_reply(" more words here. And another sentence", said)
+    assert kept == " more words here." and done
+    kept, done = limit_reply("Dr. Patel sees patients on Monday", "")
+    assert kept == "Dr. Patel sees patients on Monday" and not done

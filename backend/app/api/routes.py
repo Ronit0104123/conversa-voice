@@ -15,12 +15,13 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 
 from app.clinic import scheduler
 from app.config import get_app_config, get_clinic_config, stack_summary
+from app.core.mailer import notify_new_lead
 from app.core.store import Appointment, Call, CallRepo, LeadRepo, get_session, init_db
 
 router = APIRouter(prefix="/api")
@@ -177,7 +178,9 @@ class LeadIn(BaseModel):
 
 
 @router.post("/leads", status_code=201)
-async def create_lead(lead: LeadIn):
+async def create_lead(lead: LeadIn, background: BackgroundTasks):
     await init_db()
     row = await LeadRepo.create(**lead.model_dump())
+    # Email after responding, so the form never waits on SMTP.
+    background.add_task(notify_new_lead, lead.model_dump())
     return {"id": row.id, "ok": True}

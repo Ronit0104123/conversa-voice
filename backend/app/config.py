@@ -161,6 +161,9 @@ class ClinicConfig(BaseModel):
     providers: List[Provider] = Field(default_factory=list)
     visit_types: Dict[str, VisitType] = Field(default_factory=dict)
     escalation: Dict[str, str] = Field(default_factory=dict)
+    # Spoken in emergencies: "911" / "988" (US), "112" / "14416 Tele-MANAS" (India).
+    emergency_number: str = "911"
+    crisis_line: str = "988"
 
     def provider_by_id(self, provider_id: str) -> Optional[Provider]:
         return next((p for p in self.providers if p.id == provider_id), None)

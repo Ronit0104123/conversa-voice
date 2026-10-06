@@ -46,7 +46,7 @@ async def test_booking_requires_verification(state):
 async def test_verify_unknown_patient(state):
     params, results = make_params(state)
     params.context.caller_says("Nobody Here, 1990")
-    await tools.verify_patient(params, "Nobody", "Here", "1990-01-01")
+    await tools.verify_patient(params, "1990-01-01", "Nobody", "Here")
     assert results[-1]["found"] is False
     assert not state.verified
 
@@ -54,21 +54,21 @@ async def test_verify_unknown_patient(state):
 async def test_bad_date_is_reported_not_raised(state):
     params, results = make_params(state)
     params.context.caller_says("Jordan Lee")
-    await tools.verify_patient(params, "Jordan", "Lee", "March 3rd")
+    await tools.verify_patient(params, "March 3rd", "Jordan", "Lee")
     assert "error" in results[-1]
 
 
 async def test_invented_name_is_rejected(state):
     params, results = make_params(state)
     params.context.caller_says("Okay, uh, my name is")
-    await tools.verify_patient(params, "John", "Doe", "2004-04-01")
+    await tools.verify_patient(params, "2004-04-01", "John", "Doe")
     assert results[-1]["error"] == "name_not_heard"
 
 
 async def test_full_booking_flow(state):
     params, results = make_params(state)
     params.context.caller_says("It's Jordan Lee, born March 3rd 1988")
-    await tools.verify_patient(params, "Jordan", "lee", "1988-03-03")
+    await tools.verify_patient(params, "1988-03-03", "Jordan", "lee")
     assert results[-1]["found"] is True and state.verified
 
     await tools.check_availability(params, visit_type="annual_physical", time_of_day="morning")
@@ -105,7 +105,7 @@ async def test_full_booking_flow(state):
 async def test_cancel_only_own_appointments(state):
     params, results = make_params(state)
     params.context.caller_says("Priya Shah, November 21 1975")
-    await tools.verify_patient(params, "Priya", "Shah", "1975-11-21")
+    await tools.verify_patient(params, "1975-11-21", "Priya", "Shah")
     upcoming = results[-1]["upcoming_appointments"]
     assert upcoming
     params.context.caller_says("Please cancel my physical")
@@ -120,7 +120,7 @@ async def test_choice_must_match_the_slot(state):
 
     params, results = make_params(state)
     params.context.caller_says("Jordan Lee, 1988")
-    await tools.verify_patient(params, "Jordan", "Lee", "1988-03-03")
+    await tools.verify_patient(params, "1988-03-03", "Jordan", "Lee")
     await tools.check_availability(params, visit_type="annual_physical")
     first, second = results[-1]["slots"]
     day2 = datetime.fromisoformat(second["starts_at"]).strftime("%A")
@@ -139,7 +139,7 @@ async def test_registration_is_idempotent(state):
     params.context.caller_says("Ronit Jain, born April 1 2004, I'm new")
     await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
     assert results[-1]["error"] == "verify_first"
-    await tools.verify_patient(params, "Ronit", "Jain", "2004-04-01")
+    await tools.verify_patient(params, "2004-04-01", "Ronit", "Jain")
     assert results[-1]["found"] is False
     await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
     first_id = state.patient_id
@@ -154,3 +154,18 @@ async def test_cannot_hang_up_until_caller_is_done(state):
     params.context.caller_says("I need to book something")
     await tools.end_call(params, farewell="Bye!")
     assert results[-1]["error"] == "caller_not_done"
+
+
+async def test_verify_by_phone_when_name_is_misheard(state):
+    params, results = make_params(state)
+    # ASR mangled the name, but the mobile number + date of birth identify the chart.
+    params.context.caller_says("It's Jordan Lea, my number is 415 555 0181, born March 3 1988")
+    await tools.verify_patient(params, "1988-03-03", "Jordan", "Lea", phone_number="4155550181")
+    assert results[-1]["found"] is True and state.verified
+
+
+async def test_phone_must_be_heard(state):
+    params, results = make_params(state)
+    params.context.caller_says("born March 3 1988")
+    await tools.verify_patient(params, "1988-03-03", phone_number="4155550181")
+    assert results[-1]["error"] == "number_not_heard"

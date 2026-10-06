@@ -14,7 +14,10 @@ Run:  uv run python -m app.bot            (web + phone on http://localhost:7860)
 from __future__ import annotations
 
 import asyncio
+import os
+import re
 import uuid
+import wave
 from typing import Any
 
 import structlog
@@ -44,7 +47,7 @@ from app.agent.prompts import build_greeting, build_system_prompt
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import ALL_TOOLS
-from app.config import get_app_config, stack_summary
+from app.config import BACKEND_DIR, get_app_config, stack_summary
 from app.clinic import scheduler
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
@@ -52,6 +55,14 @@ from app.observers.metrics import setup_observers
 from app.services import build_services
 
 logger = structlog.get_logger(__name__)
+
+# The agent said goodbye: if the caller was also signing off, hang up for them
+# (models often say goodbye without calling end_call).
+_FAREWELL = re.compile(r"\b(goodbye|bye|have a (great|wonderful|good|nice|lovely) (day|evening)|take care)\b", re.I)
+_CALLER_DONE = re.compile(
+    r"\b(bye|goodbye|that'?s (all|it|everything)|nothing( else)?|no,? thanks?|no,? thank you|thank(s| you)|dhanyavad|shukriya)\b",
+    re.I,
+)
 
 
 def _phone_params() -> FastAPIWebsocketParams:
@@ -132,6 +143,32 @@ async def _identify_caller(state: CallState, context: LLMContext) -> None:
     )
 
 
+def _call_recorder(call_id: str) -> FrameProcessor | None:
+    """Dev only (RECORD_CALLS=1): save the caller's audio track to
+    backend/data/recordings/<call_id>.wav, to benchmark speech recognition on
+    real voices. Never enable with real patients without consent."""
+    if not os.getenv("RECORD_CALLS"):
+        return None
+    from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
+
+    recorder = AudioBufferProcessor(num_channels=1, auto_start_recording=True)
+    out_dir = BACKEND_DIR / "data" / "recordings"
+
+    @recorder.event_handler("on_track_audio_data")
+    async def save(_proc, user_audio: bytes, _bot_audio: bytes, sample_rate: int, _channels: int) -> None:
+        if not user_audio:
+            return
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(out_dir / f"{call_id}.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sample_rate)
+            w.writeframes(user_audio)
+        logger.info("call.recorded", path=str(out_dir / f"{call_id}.wav"))
+
+    return recorder
+
+
 def _pricing_provider(name: str) -> str:
     return "anthropic" if name.startswith("anthropic") else name
 
@@ -194,6 +231,7 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
             SpeechSanitizer(),  # never speak leaked tool-call JSON / junk tokens
             svc.tts,
             transport.output(),
+            *([recorder] if (recorder := _call_recorder(state.session_id)) else []),
             assistant_aggregator,
         ]
     )
@@ -224,15 +262,28 @@ async def run_bot(transport: BaseTransport, state: CallState, runner_args: Runne
     await runner.add_workers(worker)
 
     # ── transcript persistence ────────────────────────────────────────────────
+    last_user_text = ""
+
     @user_aggregator.event_handler("on_user_turn_stopped")
     async def on_user_turn_stopped(_agg, _strategy, message) -> None:
         if message.content:
+            nonlocal last_user_text
+            last_user_text = message.content
             record.add_line("user", message.content)
 
     @assistant_aggregator.event_handler("on_assistant_turn_stopped")
     async def on_assistant_turn_stopped(_agg, message) -> None:
         if message.content:
             record.add_line("assistant", message.content, interrupted=message.interrupted)
+            if (
+                not state.ending
+                and not message.interrupted
+                and _FAREWELL.search(message.content)
+                and _CALLER_DONE.search(last_user_text)
+            ):
+                state.ending = True
+                record.mark_stage("ended_by_agent")
+                await worker.queue_frames([EndWorkerFrame(reason="goodbye said")])
 
     # ── caller went quiet ─────────────────────────────────────────────────────
     idle_checks = 0

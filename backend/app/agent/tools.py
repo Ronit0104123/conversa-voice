@@ -153,6 +153,18 @@ def _caller_said(params: FunctionCallParams, *names: str) -> bool:
     return all(n.strip().lower().replace("-", " ") in heard for n in names if n and n.strip())
 
 
+def _caller_said_digits(params: FunctionCallParams, number: str) -> bool:
+    """The last 4 digits of `number` must appear in what the caller said."""
+    want = re.sub(r"\D", "", number)[-4:]
+    try:
+        heard = " ".join(
+            str(m.get("content", "")) for m in params.context.get_messages() if m.get("role") == "user"
+        )
+    except Exception:
+        return True
+    return len(want) == 4 and want in re.sub(r"\D", "", heard)
+
+
 def _caller_speaks_english(params: FunctionCallParams) -> bool:
     """False if the caller's latest message contains Devanagari (Hindi): let the LLM reply."""
     try:
@@ -189,30 +201,56 @@ def _need_verification() -> Dict[str, Any]:
 
 # ── identity ──────────────────────────────────────────────────────────────────
 
-async def verify_patient(params: FunctionCallParams, first_name: str, last_name: str, date_of_birth: str):
-    """Look up an existing patient by name and date of birth. Required before reading or changing any appointment, refill or record.
+async def verify_patient(
+    params: FunctionCallParams,
+    date_of_birth: str,
+    first_name: str = "",
+    last_name: str = "",
+    phone_number: str = "",
+):
+    """Look up an existing patient. Required before reading or changing any appointment, refill or record. Needs the date of birth plus either the caller's full name or the mobile number on their chart.
 
     Args:
-        first_name: Caller's first name as they said it.
-        last_name: Caller's last name. If the caller spelled it, use the spelling.
         date_of_birth: Date of birth in YYYY-MM-DD format.
+        first_name: Caller's first name as they said it (empty if not given).
+        last_name: Caller's last name as they said it (empty if not given).
+        phone_number: Mobile number registered with the clinic, digits only (empty if not given).
     """
     state = _state(params)
-    if not _caller_said(params, last_name):
-        await params.result_callback(
-            {
-                "error": "name_not_heard",
-                "instruction": "The caller hasn't said this name. Ask for their first and last name; never guess or use placeholders.",
-            }
-        )
-        return
     try:
         dob = _parse_date(date_of_birth, "date_of_birth")
     except ValueError as e:
         await params.result_callback({"error": str(e)})
         return
 
-    patient = await scheduler.find_patient(last_name, dob, first_name)
+    patient = None
+    if phone_number:
+        if not _caller_said_digits(params, phone_number):
+            await params.result_callback(
+                {"error": "number_not_heard", "instruction": "Ask the caller for their mobile number; never guess it."}
+            )
+            return
+        patient = next((p for p in await scheduler.find_patients_by_phone(phone_number) if p.dob == dob), None)
+    if patient is None and state.phone_match_id:
+        # Caller ID matched a chart at call start; the spoken date of birth confirms it.
+        match = await scheduler.get_patient(state.phone_match_id)
+        patient = match if match and match.dob == dob else None
+    if patient is None and last_name:
+        if not _caller_said(params, last_name):
+            await params.result_callback(
+                {
+                    "error": "name_not_heard",
+                    "instruction": "The caller hasn't said this name. Ask for their name; never guess or use placeholders.",
+                }
+            )
+            return
+        patient = await scheduler.find_patient(last_name, dob, first_name)
+    if patient is None and not (last_name or phone_number):
+        await params.result_callback(
+            {"error": "need_name_or_phone", "instruction": "Ask for their full name (or registered mobile number) too."}
+        )
+        return
+
     if not patient:
         state.not_found_at_turn = _user_turns(params)
         await _action(params, "verify", "Patient not found", "Offered to register as new", stage="not_found")
@@ -220,8 +258,9 @@ async def verify_patient(params: FunctionCallParams, first_name: str, last_name:
             {
                 "found": False,
                 "instruction": (
-                    "No match. Ask the caller to spell their last name and confirm the date of birth. "
-                    "If it still does not match, offer to register them as a new patient."
+                    "No match. Read back the name and date of birth you heard and ask if they're right, or ask for the "
+                    "mobile number registered with the clinic. Never ask them to spell letter by letter. "
+                    "If it still doesn't match, offer to register them as a new patient."
                 ),
             }
         )
@@ -518,31 +557,43 @@ async def request_prescription_refill(params: FunctionCallParams, medication: st
     )
 
 
+@tool_options(cancel_on_interruption=False)
 async def transfer_to_staff(params: FunctionCallParams, department: str, reason: str, urgent: bool = False):
-    """Hand the call to a human. Use for clinical questions, symptoms that need a nurse, billing disputes, records requests, or whenever the caller asks for a person.
+    """Hand the caller to a human team, who call them back. Use for clinical questions, symptoms that need a nurse, billing disputes, records requests, or whenever the caller asks for a person. This ends the call.
 
     Args:
         department: One of "clinical", "billing", "records", "general".
         reason: One-line summary for the staff member (no more PHI than needed).
         urgent: True when the caller describes symptoms that should be assessed today.
     """
+    state = _state(params)
     clinic = get_clinic_config()
     dest = clinic.escalation.get(department, clinic.escalation.get("general", "front desk"))
     await _action(
         params,
         "transfer",
-        f"Warm transfer → {dest}",
+        f"Callback requested → {dest}",
         ("URGENT · " if urgent else "") + reason,
         outcome="transferred",
         stage="transferred_urgent" if urgent else "transferred",
     )
+    if urgent:
+        say = (
+            f"If this is an emergency, please hang up and call {clinic.emergency_number} now. "
+            f"I've flagged this as urgent for our {dest}, and they'll call you back right away. Take care."
+        )
+    else:
+        say = f"I've passed this to our {dest}, and someone will call you back shortly. Thank you for calling, goodbye!"
+    state.ending = True
+    if params.llm is None:
+        await params.result_callback({"transferring": True, "destination": dest})
+        return
     await params.result_callback(
-        {
-            "transferring": True,
-            "destination": dest,
-            "instruction": f"Tell the caller you're connecting them to the {dest} now and that you've passed along a summary so they won't need to repeat themselves.",
-        }
+        {"callback_requested": True, "destination": dest, "already_said": say},
+        properties=FunctionCallResultProperties(run_llm=False),
     )
+    await params.llm.push_frame(TTSSpeakFrame(say))
+    await params.llm.push_frame(EndWorkerFrame(reason="handed to staff"))
 
 
 @tool_options(cancel_on_interruption=False)
