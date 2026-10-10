@@ -1,0 +1,195 @@
+"""
+Agent configuration: the single source of truth for what a voice agent is.
+
+An agent is a versioned JSON document (this model). The Studio edits it, the
+API stores it (agents.config, plus a copy per version in agent_versions), and
+the runtime (app/bot.py) builds a Pipecat pipeline from it for every call.
+Nothing about a specific agent lives in code.
+
+Every field has a sensible default, so `AgentConfig()` is a working agent and
+partial documents from the Studio validate.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class _Base(BaseModel):
+    # Unknown keys are ignored (older/newer Studio builds stay compatible).
+    model_config = ConfigDict(extra="ignore")
+
+
+# ── Speech-to-text ────────────────────────────────────────────────────────────
+class STTConfig(_Base):
+    # deepgram_flux | deepgram | sarvam   (see GET /api/catalog)
+    provider: str = "deepgram_flux"
+    model: Optional[str] = None  # None → provider default from config/models.yaml
+    language: Optional[str] = None  # e.g. "en", "en-IN", "hi-IN", "multi"
+    # Words/names the recognizer should favour (product names, people, jargon).
+    keyterms: List[str] = Field(default_factory=list)
+
+
+# ── Language model ────────────────────────────────────────────────────────────
+class LLMConfig(_Base):
+    # ollama | groq | anthropic | openai | google
+    provider: str = "ollama"
+    model: Optional[str] = None
+    temperature: Optional[float] = Field(default=None, ge=0, le=2)
+    max_tokens: int = Field(default=400, ge=32, le=4096)
+    # low | medium | high — only for reasoning models (gpt-oss, o-series).
+    reasoning_effort: Optional[Literal["low", "medium", "high"]] = "low"
+
+
+# ── Text-to-speech ────────────────────────────────────────────────────────────
+class TTSConfig(_Base):
+    # sarvam | deepgram_flux | deepgram | cartesia | elevenlabs | inworld
+    provider: str = "sarvam"
+    model: Optional[str] = None
+    voice: Optional[str] = None  # voice name / id; None → provider default
+    language: Optional[str] = None
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+# ── Turn-taking & interruptions ───────────────────────────────────────────────
+class TurnTakingConfig(_Base):
+    # Can the caller cut the agent off mid-sentence (barge-in)?
+    interruptions_enabled: bool = True
+    # Caller must say at least this many words before the agent stops talking.
+    # 0/1 = any speech interrupts. 2–3 ignores "mm-hmm", coughs and backchannels.
+    interruption_min_words: int = Field(default=0, ge=0, le=10)
+    # Ignore the caller while the first message plays.
+    mute_during_first_message: bool = False
+    # Ignore the caller while a tool call is running.
+    mute_during_tool_calls: bool = True
+
+    # How the agent decides the caller has finished their turn:
+    #   auto       — "stt" when the STT detects turns itself (Deepgram Flux), else "smart_turn"
+    #   stt        — the STT's own end-of-turn model (Deepgram Flux only)
+    #   smart_turn — Pipecat Smart Turn v3 (small model bundled with Pipecat, runs on CPU)
+    #   silence    — end the turn after `silence_timeout_secs` of silence
+    end_of_turn: Literal["auto", "stt", "smart_turn", "silence"] = "auto"
+    silence_timeout_secs: float = Field(default=0.8, ge=0.2, le=5.0)
+    # Deepgram Flux end-of-turn confidence: lower = snappier, higher = fewer cut-offs.
+    eot_threshold: float = Field(default=0.7, ge=0.5, le=0.9)
+    # Deepgram Flux: force end of turn after this much silence, even if unsure.
+    eot_timeout_ms: int = Field(default=5000, ge=500, le=10000)
+
+    # Voice activity detection (Silero).
+    vad_confidence: float = Field(default=0.7, ge=0.3, le=0.95)
+    vad_start_secs: float = Field(default=0.2, ge=0.05, le=1.0)
+    vad_stop_secs: float = Field(default=0.2, ge=0.1, le=2.0)
+
+
+# ── Call behaviour ────────────────────────────────────────────────────────────
+class CallConfig(_Base):
+    # Seconds of caller silence before the agent checks in (0 = never).
+    idle_timeout_secs: float = Field(default=12, ge=0, le=120)
+    # What the agent does on the first silence: an instruction to the LLM.
+    idle_prompt: str = "The caller has been silent for a while. Briefly and kindly check whether they're still there."
+    # Unanswered check-ins before hanging up (0 = never hang up for silence).
+    max_idle_checks: int = Field(default=2, ge=0, le=10)
+    idle_goodbye: str = "It sounds like we got disconnected. Feel free to call back anytime. Goodbye!"
+    max_duration_secs: int = Field(default=600, ge=30, le=7200)
+    max_duration_message: str = "We've reached the time limit for this call. Thanks for calling, goodbye!"
+    # Let the agent hang up itself (adds the built-in end_call tool) and hang up
+    # automatically after a mutual goodbye.
+    end_call_enabled: bool = True
+    # Hard cap on spoken reply length, enforced in code (0 = off). The reply
+    # ends at the first sentence end past this many words.
+    max_reply_words: int = Field(default=40, ge=0, le=400)
+    # Also end a reply at its first question mark (one question per turn).
+    one_question_per_turn: bool = True
+
+
+# ── Tools ─────────────────────────────────────────────────────────────────────
+_TOOL_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
+
+
+class WebhookTool(_Base):
+    """A function the LLM can call; the runtime POSTs the arguments to `url`.
+
+    Request body: {"tool": name, "arguments": {...}, "call": {"id", "agent_id",
+    "variables"}}. The JSON response body is returned to the LLM as the result
+    (a non-JSON body is wrapped as {"result": text}).
+    """
+
+    name: str
+    description: str = ""
+    # JSON Schema for the arguments: {"type": "object", "properties": {...}, "required": [...]}
+    parameters: Dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}, "required": []})
+    url: str
+    method: Literal["POST", "GET"] = "POST"
+    headers: Dict[str, str] = Field(default_factory=dict)
+    timeout_secs: float = Field(default=10, ge=1, le=30)
+    # Spoken while the request runs (empty = silent).
+    speak_on_start: str = ""
+    enabled: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        if not _TOOL_NAME.match(v):
+            raise ValueError("tool name must be letters, digits or _ (max 64), not starting with a digit")
+        return v
+
+
+class WebhooksConfig(_Base):
+    # POSTed the full call report (transcript, stages, metrics) after every call.
+    post_call_url: str = ""
+    headers: Dict[str, str] = Field(default_factory=dict)
+
+
+# ── The agent ─────────────────────────────────────────────────────────────────
+class AgentConfig(_Base):
+    # The persona name the agent uses for itself ("Ava"); the agent record has its own display name.
+    agent_name: str = "Ava"
+    # Main instructions. Supports {{variable}} placeholders (see `variables`)
+    # plus the built-ins {{agent_name}}, {{today}}, {{now}}.
+    system_prompt: str = "You are {{agent_name}}, a friendly and concise voice assistant."
+    # Extra reference text (FAQs, policies, price lists) appended to the prompt.
+    knowledge: str = ""
+    # Append Conversa's speech-formatting rules (no markdown/lists, short turns,
+    # numbers said out loud…). Recommended for every voice agent.
+    voice_style_rules: bool = True
+    # Spoken first. Supports {{variables}}.
+    first_message: str = "Hi, this is {{agent_name}}. How can I help you today?"
+    # assistant_first: speak `first_message` on connect; user_first: wait for the caller.
+    first_message_mode: Literal["assistant_first", "user_first"] = "assistant_first"
+    # Default values for {{variables}}; a call can override them (/start body.variables).
+    variables: Dict[str, str] = Field(default_factory=dict)
+    # IANA timezone for {{today}} / {{now}} and the date context in the prompt.
+    timezone: str = "Asia/Kolkata"
+
+    stt: STTConfig = Field(default_factory=STTConfig)
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    tts: TTSConfig = Field(default_factory=TTSConfig)
+    turn_taking: TurnTakingConfig = Field(default_factory=TurnTakingConfig)
+    call: CallConfig = Field(default_factory=CallConfig)
+    tools: List[WebhookTool] = Field(default_factory=list)
+    webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
+
+    @field_validator("tools")
+    @classmethod
+    def _unique_tool_names(cls, v: List[WebhookTool]) -> List[WebhookTool]:
+        names = [t.name for t in v]
+        if len(names) != len(set(names)):
+            raise ValueError("tool names must be unique")
+        if "end_call" in names:
+            raise ValueError("end_call is a built-in tool name")
+        return v
+
+
+_VAR = re.compile(r"\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}")
+
+
+def render_template(text: str, values: Dict[str, str]) -> str:
+    """Replace {{name}} placeholders; unknown names are left as-is."""
+    return _VAR.sub(lambda m: str(values.get(m.group(1), m.group(0))), text or "")
+
+
+def template_variables(text: str) -> List[str]:
+    """Placeholder names used in `text`, in order of first appearance."""
+    return list(dict.fromkeys(_VAR.findall(text or "")))

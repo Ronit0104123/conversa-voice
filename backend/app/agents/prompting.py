@@ -1,0 +1,85 @@
+"""
+Render an agent's prompt and first message for one call.
+
+The system prompt the LLM sees = the agent's own instructions (with
+{{variables}} filled in) + optional speech-formatting rules + date context +
+the agent's knowledge text + a note about its tools.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Dict, Optional
+from zoneinfo import ZoneInfo
+
+from app.agents.schema import AgentConfig, render_template
+
+VOICE_STYLE_RULES = """# How to speak (this is a live phone/voice call)
+- Everything you write is spoken aloud by a text-to-speech voice. Write exactly what should be said.
+- Keep each reply to one or two short sentences, then stop and let the caller talk. Ask one question at a time.
+- No markdown, lists, emojis, URLs or symbols. Say numbers, dates and times the way a person would say them.
+- Don't announce tool calls ("let me check", "one moment"); call the tool, then answer.
+- If you didn't catch something, say so and ask again rather than guessing. Never invent facts the caller didn't give you.
+- Never write JSON, code or tool syntax in a reply; use real tool calls only.
+- Reply in the caller's language when you can."""
+
+
+def _zone(config: AgentConfig) -> ZoneInfo:
+    try:
+        return ZoneInfo(config.timezone)
+    except Exception:
+        return ZoneInfo("UTC")
+
+
+def builtin_variables(config: AgentConfig, now: Optional[datetime] = None) -> Dict[str, str]:
+    local = (now or datetime.now(_zone(config))).astimezone(_zone(config))
+    return {
+        "agent_name": config.agent_name,
+        "today": f"{local.strftime('%A, %B')} {local.day}, {local.year}",
+        "now": local.strftime("%I:%M %p").lstrip("0"),
+    }
+
+
+def call_variables(config: AgentConfig, overrides: Optional[Dict[str, str]] = None, now: Optional[datetime] = None) -> Dict[str, str]:
+    """Built-ins < agent defaults < per-call overrides."""
+    values = builtin_variables(config, now)
+    values.update({k: str(v) for k, v in (config.variables or {}).items()})
+    values.update({k: str(v) for k, v in (overrides or {}).items() if v is not None})
+    return values
+
+
+def _calendar(config: AgentConfig, now: Optional[datetime], days: int = 14) -> str:
+    local = (now or datetime.now(_zone(config))).astimezone(_zone(config))
+    today = local.date()
+    lines = []
+    for i in range(days):
+        d = today + timedelta(days=i)
+        label = " (today)" if i == 0 else " (tomorrow)" if i == 1 else ""
+        lines.append(f"{d.strftime('%A %B')} {d.day} = {d.isoformat()}{label}")
+    return (
+        f"# Date and time\nIt is now {local.strftime('%A')}, {local.strftime('%B')} {local.day}, {local.year}, "
+        f"{local.strftime('%I:%M %p').lstrip('0')} ({config.timezone}). Use these exact ISO dates in tool calls:\n"
+        + "\n".join(lines)
+    )
+
+
+def render_system_prompt(
+    config: AgentConfig, overrides: Optional[Dict[str, str]] = None, now: Optional[datetime] = None
+) -> str:
+    values = call_variables(config, overrides, now)
+    parts = [render_template(config.system_prompt, values).strip()]
+    if config.voice_style_rules:
+        parts.append(VOICE_STYLE_RULES)
+    parts.append(_calendar(config, now))
+    if config.knowledge.strip():
+        parts.append("# Reference information (answer only from this when it applies)\n" + render_template(config.knowledge, values).strip())
+    tools = [t for t in config.tools if t.enabled]
+    if tools or config.call.end_call_enabled:
+        notes = [f"- {t.name}: {t.description or 'no description'}" for t in tools]
+        if config.call.end_call_enabled:
+            notes.append("- end_call: hang up after the caller confirms they need nothing else.")
+        parts.append("# Tools\nCall a tool only when you have every required detail from the caller.\n" + "\n".join(notes))
+    return "\n\n".join(p for p in parts if p)
+
+
+def render_first_message(config: AgentConfig, overrides: Optional[Dict[str, str]] = None, now: Optional[datetime] = None) -> str:
+    return render_template(config.first_message, call_variables(config, overrides, now)).strip()
