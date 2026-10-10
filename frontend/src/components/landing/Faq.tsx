@@ -3,8 +3,12 @@ import { Reveal } from "@/components/ui/Reveal";
 
 const FAQS = [
   {
-    q: "Is Conversa HIPAA compliant?",
-    a: "Conversa is built for HIPAA: we sign a Business Associate Agreement, encrypt data in transit and at rest, keep an audit trail of every call and action, and only use model vendors that also sign BAAs. Patient data is never used to train models.",
+    q: "How much does it cost?",
+    a: "Pricing is custom. It depends on your call volume, the languages your patients speak and the integrations you need. Book a demo and we'll quote a plan after seeing your calls, usually starting with a free pilot.",
+  },
+  {
+    q: "How is patient data protected?",
+    a: "Data is encrypted in transit and at rest, every call and action is logged for your team, and patient details are only discussed after the caller's identity is verified. We set up compliance for your region before go-live: consent and data handling under India's DPDP Act, and Business Associate Agreements for US practices. Patient data is never used to train models.",
   },
   {
     q: "Which EHR and practice-management systems do you work with?",
@@ -12,19 +16,19 @@ const FAQS = [
   },
   {
     q: "Will patients know they're talking to an AI?",
-    a: "Yes. Ava introduces herself as a virtual assistant on every call. Patients can ask for a person at any time and are transferred with a written summary.",
+    a: "Yes. Ava introduces herself as a virtual assistant on every call. Patients can ask for a person at any time, and your team gets a callback request with a short summary.",
   },
   {
     q: "What happens in an emergency?",
-    a: "When a caller describes red-flag symptoms, Ava immediately directs them to 911 (or 988 for a mental-health crisis) and offers an urgent transfer to your nurse line. She never diagnoses or gives medical advice.",
+    a: "When a caller describes red-flag symptoms, Ava immediately directs them to the local emergency number (112 in India, 911 in the US) and flags the call as urgent for your team. She never diagnoses or gives medical advice.",
   },
   {
     q: "How natural does it sound? How fast is it?",
-    a: "Ava uses streaming speech recognition with built-in end-of-turn detection, Claude for reasoning, and Cartesia's low-latency voice. Replies typically start in under a second, and callers can interrupt her naturally. Try the live demo at the top of this page.",
+    a: "Ava uses streaming speech recognition that knows when the caller has finished speaking, a language model for the conversation, and natural Indian and US voices. Replies start within about two seconds, and callers can interrupt her naturally. Try the live demo at the top of this page.",
   },
   {
     q: "How long does it take to go live?",
-    a: "Most practices start with overflow and after-hours calls within a week. You review transcripts in the dashboard and expand coverage as resolution rates climb.",
+    a: "Most clinics start with overflow and after-hours calls within a week. You review every call's transcript and outcome, and expand coverage as you gain confidence.",
   },
 ];
 

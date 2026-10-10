@@ -3,6 +3,7 @@
 import {
   ArrowLeft,
   CalendarCheck,
+  Lock,
   CircleAlert,
   Gauge,
   Globe,
@@ -13,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Logo } from "@/components/ui/Logo";
 import { ActionCard } from "@/components/voice/ActionCard";
 import { API_URL, cn, formatDuration } from "@/lib/utils";
@@ -87,6 +88,18 @@ function timeAgo(iso: string) {
   return d.toLocaleDateString();
 }
 
+const TOKEN_KEY = "conversa-admin-token";
+
+function storedToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+class Unauthorized extends Error {}
+
 export function Dashboard() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -95,25 +108,53 @@ export function Dashboard() {
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ transcript: TranscriptRow[]; latency: Record<string, number> } | null>(null);
   const [offline, setOffline] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [badToken, setBadToken] = useState(false);
+  const [tokenInput, setTokenInput] = useState("");
+  const token = useRef<string | null>(null);
+
+  // Calls, transcripts and bookings are private: every request carries the admin token.
+  const get = useCallback(async (path: string) => {
+    if (token.current === null) token.current = storedToken();
+    const r = await fetch(`${API_URL}${path}`, {
+      headers: token.current ? { Authorization: `Bearer ${token.current}` } : {},
+    });
+    if (r.status === 401) throw new Unauthorized();
+    return r.json();
+  }, []);
 
   const load = useCallback(async () => {
     try {
       const [s, ss, a, c] = await Promise.all([
-        fetch(`${API_URL}/api/stats`).then((r) => r.json()),
-        fetch(`${API_URL}/api/sessions?limit=40`).then((r) => r.json()),
-        fetch(`${API_URL}/api/appointments`).then((r) => r.json()),
-        fetch(`${API_URL}/api/config`).then((r) => r.json()),
+        get("/api/stats"),
+        get("/api/sessions?limit=40"),
+        get("/api/appointments"),
+        get("/api/config"),
       ]);
+      setLocked(false);
       setStats(s);
       setSessions(ss.sessions);
       setAppointments(a.appointments);
       setStack(c.stack);
       setOffline(false);
       setSelected((cur) => cur ?? ss.sessions[0]?.id ?? null);
-    } catch {
-      setOffline(true);
+    } catch (e) {
+      if (e instanceof Unauthorized) {
+        setLocked(true);
+        setBadToken(Boolean(token.current));
+      }
+      else setOffline(true);
     }
-  }, []);
+  }, [get]);
+
+  const signIn = (e: React.FormEvent) => {
+    e.preventDefault();
+    token.current = tokenInput.trim();
+    try {
+      localStorage.setItem(TOKEN_KEY, token.current);
+    } catch {}
+    load();
+  };
 
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -128,8 +169,7 @@ export function Dashboard() {
     if (!selected) return;
     let alive = true;
     const fetchDetail = () =>
-      fetch(`${API_URL}/api/sessions/${selected}`)
-        .then((r) => r.json())
+      get(`/api/sessions/${selected}`)
         .then((d) => alive && setDetail({ transcript: d.transcript ?? [], latency: d.latency ?? {} }))
         .catch(() => {});
     const first = setTimeout(fetchDetail, 0);
@@ -139,9 +179,36 @@ export function Dashboard() {
       clearTimeout(first);
       clearInterval(id);
     };
-  }, [selected]);
+  }, [selected, get]);
 
   const current = sessions.find((s) => s.id === selected);
+
+  if (locked) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-white px-4">
+        <form onSubmit={signIn} className="w-full max-w-[380px] rounded-2xl border border-line p-8">
+          <Logo />
+          <div className="mt-8 flex items-center gap-2 text-ink">
+            <Lock size={16} />
+            <h1 className="text-[18px] font-semibold">Operator console</h1>
+          </div>
+          <p className="mt-2 text-[14px] text-muted">Call transcripts and bookings are private. Enter the admin token to continue.</p>
+          <input
+            type="password"
+            autoFocus
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            placeholder="Admin token"
+            className="mt-6 h-11 w-full rounded-xl border border-line px-3.5 text-[15px] outline-none focus:border-ink"
+          />
+          {badToken ? <p className="mt-2 text-[13px] text-coral-500">That token didn&apos;t work.</p> : null}
+          <button type="submit" className="btn-brand mt-4 h-11 w-full justify-center">
+            Sign in
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-white">

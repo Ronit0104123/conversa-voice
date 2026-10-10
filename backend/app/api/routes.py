@@ -15,7 +15,10 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException
+import hmac
+import os
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 
@@ -25,6 +28,25 @@ from app.core.mailer import notify_new_lead
 from app.core.store import Appointment, Call, CallRepo, LeadRepo, get_session, init_db
 
 router = APIRouter(prefix="/api")
+
+
+def require_admin(request: Request) -> None:
+    """Calls, transcripts and bookings are private (patient data).
+
+    Send `Authorization: Bearer <ADMIN_TOKEN>`. If ADMIN_TOKEN isn't set, only
+    requests from this machine are allowed (local development).
+    """
+    token = os.getenv("ADMIN_TOKEN", "")
+    if not token:
+        if request.client and request.client.host in ("127.0.0.1", "::1", "localhost"):
+            return
+        raise HTTPException(status_code=401, detail="Admin access required")
+    sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+    if not hmac.compare_digest(sent, token):
+        raise HTTPException(status_code=401, detail="Admin access required")
+
+
+admin = [Depends(require_admin)]
 
 
 @router.get("/health")
@@ -76,13 +98,13 @@ def _call_summary(c: Call) -> dict:
     }
 
 
-@router.get("/sessions")
+@router.get("/sessions", dependencies=admin)
 async def list_sessions(limit: int = 50):
     await init_db()
     return {"sessions": [_call_summary(c) for c in await CallRepo.recent(limit=min(limit, 200))]}
 
 
-@router.get("/sessions/{session_id}")
+@router.get("/sessions/{session_id}", dependencies=admin)
 async def get_call(session_id: str):
     """The full call report: stage codes, transcript, latency, usage."""
     await init_db()
@@ -112,7 +134,7 @@ async def get_call(session_id: str):
     }
 
 
-@router.get("/appointments")
+@router.get("/appointments", dependencies=admin)
 async def appointments(limit: int = 50):
     await init_db()
     clinic = get_clinic_config()
@@ -136,7 +158,7 @@ async def appointments(limit: int = 50):
     return {"appointments": out}
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=admin)
 async def stats():
     await init_db()
     calls = await CallRepo.all_for_stats()

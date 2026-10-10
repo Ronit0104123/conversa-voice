@@ -47,3 +47,13 @@ async def test_stats_and_leads(client):
 async def test_unknown_session_404(client):
     r = await client.get("/api/sessions/nope")
     assert r.status_code == 404
+
+
+async def test_private_data_requires_admin_token(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "s3cret")
+    for path in ("/api/sessions", "/api/appointments", "/api/stats"):
+        assert (await client.get(path)).status_code == 401
+        assert (await client.get(path, headers={"Authorization": "Bearer wrong"})).status_code == 401
+        assert (await client.get(path, headers={"Authorization": "Bearer s3cret"})).status_code == 200
+    # Public endpoints stay public.
+    assert (await client.get("/api/config")).status_code == 200

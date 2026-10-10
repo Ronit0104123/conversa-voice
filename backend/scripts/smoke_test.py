@@ -18,6 +18,22 @@ import time
 import httpx
 
 BASE = os.getenv("BASE", "http://localhost:7860").rstrip("/")
+
+
+def _admin_token() -> str:
+    token = os.getenv("ADMIN_TOKEN", "")
+    if not token:  # read from .env without importing the app
+        for env in ("../.env", ".env"):
+            try:
+                for line in open(os.path.join(os.path.dirname(__file__), "..", env)):
+                    if line.startswith("ADMIN_TOKEN="):
+                        token = line.split("=", 1)[1].strip()
+            except OSError:
+                pass
+    return token
+
+
+ADMIN = {"Authorization": f"Bearer {_admin_token()}"} if _admin_token() else {}
 results: list[tuple[bool, str]] = []
 
 
@@ -86,7 +102,7 @@ async def call_check() -> None:
         check(False, "WebRTC call", "aiortc not installed")
         return
 
-    async with httpx.AsyncClient(base_url=BASE, timeout=30) as c:
+    async with httpx.AsyncClient(base_url=BASE, timeout=30, headers=ADMIN) as c:
         sid = (await c.post("/start", json={"transport": "webrtc"})).json()["sessionId"]
         pc = RTCPeerConnection()
         pc.addTrack(AudioStreamTrack())  # silence
@@ -150,8 +166,12 @@ async def call_check() -> None:
 def main() -> int:
     print(f"Smoke testing {BASE}\n")
     try:
-        with httpx.Client(base_url=BASE, timeout=15) as c:
+        with httpx.Client(base_url=BASE, timeout=15, headers=ADMIN) as c:
             http_checks(c)
+        if ADMIN:
+            with httpx.Client(base_url=BASE, timeout=15) as anon:
+                r = anon.get("/api/sessions")
+                check(r.status_code == 401, "private data needs the admin token", f"anonymous → {r.status_code}")
     except httpx.ConnectError:
         print(f"✗ Server not reachable at {BASE}. Start it with `make dev`.")
         return 1

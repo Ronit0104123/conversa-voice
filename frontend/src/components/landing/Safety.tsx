@@ -30,7 +30,7 @@ const ITEMS = [
   {
     icon: Lock,
     title: "Built for HIPAA",
-    body: "Encrypted in transit and at rest, full audit trail of every call and action, and BAAs with us and every model vendor.",
+    body: "Encrypted in transit and at rest, full audit trail of every call and action, and region-specific compliance (DPDP in India, BAAs in the US).",
   },
 ];
 

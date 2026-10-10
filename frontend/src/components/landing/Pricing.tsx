@@ -1,41 +1,31 @@
 import { Check } from "lucide-react";
 import { Reveal } from "@/components/ui/Reveal";
-import { cn } from "@/lib/utils";
 
-const TIERS = [
+const STEPS = [
   {
-    name: "Pilot",
-    price: "Free",
-    unit: "for 30 days",
-    desc: "Prove it on your overflow and after-hours calls.",
-    features: ["1 location, up to 500 minutes", "Scheduling, FAQs and transfers", "Call transcripts & dashboard", "Setup in under a week"],
-    cta: "Start a pilot",
-    featured: false,
+    n: "1",
+    title: "Book a 30-minute demo",
+    body: "We set Ava up with your clinic's name, doctors and timings, and you hear her answer your calls live.",
   },
   {
-    name: "Practice",
-    price: "$0.15",
-    unit: "per minute",
-    desc: "For independent practices and multi-location groups.",
-    features: [
-      "Unlimited concurrent calls",
-      "EHR / PM scheduling integration",
-      "Refills, reminders & triage routing",
-      "Custom voice, greeting and rules",
-      "BAA included",
-    ],
-    cta: "Book a demo",
-    featured: true,
+    n: "2",
+    title: "Run a free pilot",
+    body: "Start with after-hours and overflow calls. Every call is logged with a transcript and outcome, so you see exactly what she handles.",
   },
   {
-    name: "Health system",
-    price: "Custom",
-    unit: "annual agreement",
-    desc: "For hospitals and enterprise contact centers.",
-    features: ["Dedicated deployment & data residency", "SSO, audit export, SIEM", "Custom workflows & outbound campaigns", "24/7 support with SLAs"],
-    cta: "Talk to sales",
-    featured: false,
+    n: "3",
+    title: "Get a plan sized to you",
+    body: "Pricing is based on your call volume, languages and integrations. No per-seat licences, no long lock-in.",
   },
+];
+
+const INCLUDED = [
+  "Setup and configuration done for you",
+  "Booking, rescheduling, cancellations and FAQs",
+  "Hindi, English and Hinglish",
+  "Call transcripts and outcomes for your team",
+  "Callback requests to your staff when needed",
+  "Changes to timings, doctors and greeting anytime",
 ];
 
 export function Pricing() {
@@ -44,47 +34,44 @@ export function Pricing() {
       <div className="container-x">
         <Reveal className="mx-auto max-w-[640px] text-center">
           <p className="eyebrow">Pricing</p>
-          <h2 className="h-section mt-3">Pay for conversations, not seats.</h2>
-          <p className="lead mt-5">No setup fees. No per-provider licences. Cancel any time.</p>
+          <h2 className="h-section mt-3">Priced for your clinic.</h2>
+          <p className="lead mt-5">
+            Every practice gets different calls. We scope Ava with you on a demo and quote a plan that fits your volume.
+          </p>
         </Reveal>
 
-        <div className="mt-14 grid grid-cols-1 gap-5 lg:grid-cols-3">
-          {TIERS.map((t, i) => (
-            <Reveal
-              key={t.name}
-              delay={i * 0.06}
-              className={cn(
-                "relative flex flex-col rounded-2xl border p-8",
-                t.featured ? "border-ink bg-ink text-white" : "border-line bg-white",
-              )}
-            >
-              {t.featured ? (
-                <span className="absolute top-6 right-6 rounded-full bg-brand-400/15 px-2.5 py-1 text-[12px] font-semibold text-brand-300">
-                  Most popular
-                </span>
-              ) : null}
-              <p className={cn("text-[15px] font-semibold", t.featured ? "text-white" : "text-ink")}>{t.name}</p>
-              <p className={cn("mt-1 text-[14px]", t.featured ? "text-white/60" : "text-muted")}>{t.desc}</p>
-              <p className="mt-7 flex items-baseline gap-2">
-                <span className="text-[44px] font-semibold leading-none tracking-[-0.04em]">{t.price}</span>
-                <span className={cn("text-[14px]", t.featured ? "text-white/60" : "text-muted")}>{t.unit}</span>
-              </p>
-              <ul className="mt-8 flex-1 space-y-3">
-                {t.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2.5 text-[15px]">
-                    <Check size={17} className={cn("mt-0.5 shrink-0", t.featured ? "text-brand-300" : "text-brand-600")} />
-                    <span className={t.featured ? "text-white/85" : "text-ink-2"}>{f}</span>
-                  </li>
-                ))}
-              </ul>
-              <a
-                href="#demo"
-                className={cn("mt-9 h-12", t.featured ? "btn bg-white px-5 text-[15px] text-ink hover:bg-white/90" : "btn-ghost")}
-              >
-                {t.cta}
-              </a>
-            </Reveal>
-          ))}
+        <div className="mt-14 grid grid-cols-1 gap-5 lg:grid-cols-[1.4fr_1fr]">
+          <Reveal className="rounded-2xl border border-line bg-white p-8 sm:p-10">
+            <ol className="space-y-8">
+              {STEPS.map((s) => (
+                <li key={s.n} className="flex gap-5">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-line font-mono text-[14px] font-semibold text-ink">
+                    {s.n}
+                  </span>
+                  <div>
+                    <p className="text-[16px] font-semibold text-ink">{s.title}</p>
+                    <p className="mt-1.5 text-[15px] leading-relaxed text-muted">{s.body}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </Reveal>
+
+          <Reveal delay={0.06} className="flex flex-col rounded-2xl border border-ink bg-ink p-8 text-white sm:p-10">
+            <p className="text-[15px] font-semibold">Custom plan</p>
+            <p className="mt-1 text-[14px] text-white/60">Quoted after your demo</p>
+            <ul className="mt-8 flex-1 space-y-3">
+              {INCLUDED.map((f) => (
+                <li key={f} className="flex items-start gap-2.5 text-[15px]">
+                  <Check size={17} className="mt-0.5 shrink-0 text-brand-300" />
+                  <span className="text-white/85">{f}</span>
+                </li>
+              ))}
+            </ul>
+            <a href="#demo" className="btn mt-9 h-12 bg-white px-5 text-[15px] text-ink hover:bg-white/90">
+              Book a demo
+            </a>
+          </Reveal>
         </div>
       </div>
     </section>

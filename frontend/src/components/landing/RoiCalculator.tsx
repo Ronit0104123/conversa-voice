@@ -45,8 +45,6 @@ function Slider({
 }
 
 // Assumptions (shown to the user below the result).
-const AVG_CALL_MIN = 2.5;
-const PRICE_PER_MIN = 0.15;
 const RESOLUTION_RATE = 0.6;
 const STAFF_MIN_PER_CALL = 4;
 
@@ -60,8 +58,8 @@ export function RoiCalculator() {
     const recoveredVisits = calls * (missed / 100) * (bookingShare / 100);
     const revenue = recoveredVisits * visitValue;
     const staffHours = (calls * RESOLUTION_RATE * STAFF_MIN_PER_CALL) / 60;
-    const cost = calls * AVG_CALL_MIN * PRICE_PER_MIN;
-    return { recoveredVisits, revenue, staffHours, cost, multiple: cost ? revenue / cost : 0 };
+    const handled = calls * RESOLUTION_RATE;
+    return { recoveredVisits, revenue, staffHours, handled };
   }, [calls, missed, bookingShare, visitValue]);
 
   return (
@@ -95,13 +93,13 @@ export function RoiCalculator() {
                 <p className="mt-1 text-[26px] font-semibold tracking-tight">{fmt(r.staffHours)} h</p>
               </div>
               <div>
-                <p className="text-[13px] text-white/55">Return on Conversa</p>
-                <p className="mt-1 text-[26px] font-semibold tracking-tight text-brand-300">{r.multiple.toFixed(1)}×</p>
+                <p className="text-[13px] text-white/55">Calls handled by Ava</p>
+                <p className="mt-1 text-[26px] font-semibold tracking-tight text-brand-300">{fmt(r.handled)}</p>
               </div>
             </div>
             <p className="mt-auto pt-10 text-[12px] leading-relaxed text-white/45">
-              Estimates only. Assumes {AVG_CALL_MIN}-minute average calls at ${PRICE_PER_MIN.toFixed(2)}/min, {RESOLUTION_RATE * 100}% of calls resolved
-              without staff, and {STAFF_MIN_PER_CALL} staff minutes saved per resolved call.
+              Estimates only. Assumes {RESOLUTION_RATE * 100}% of calls resolved without staff, and {STAFF_MIN_PER_CALL} staff minutes saved per
+              resolved call.
             </p>
           </div>
         </Reveal>
