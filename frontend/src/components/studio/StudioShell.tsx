@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, Lock, LogOut, RefreshCw } from "lucide-react";
+import { CircleAlert, Eye, Lock, LogOut, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -17,7 +17,6 @@ import {
 } from "react";
 import { Logo } from "@/components/ui/Logo";
 import { api, clearToken, errorMessage, getToken, NetworkError, setToken, Unauthorized } from "@/lib/api";
-import type { Stats } from "@/lib/types";
 import { API_URL, cn } from "@/lib/utils";
 import { buttonClass, Modal, TextInput } from "./ui";
 
@@ -26,6 +25,8 @@ type Status = "checking" | "locked" | "offline" | "ready";
 type StudioContextValue = {
   /** The admin token in use ("" when the server allows local access without one). */
   token: string;
+  /** Browsing a public Studio without the admin token: everything visible, nothing editable. */
+  readOnly: boolean;
   /** Turn an API error into a message; a 401 sends you back to sign-in. */
   handleError: (e: unknown) => string;
   /** Register a check that blocks in-app navigation (unsaved changes). */
@@ -72,7 +73,7 @@ const NAV = [
   { href: "/studio/calls", label: "Calls", match: (p: string) => p.startsWith("/studio/calls") },
 ];
 
-function SignIn({ onSubmit, rejected }: { onSubmit: (token: string) => void; rejected: boolean }) {
+function SignIn({ onSubmit, rejected, onCancel }: { onSubmit: (token: string) => void; rejected: boolean; onCancel?: () => void }) {
   const [value, setValue] = useState("");
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -106,6 +107,11 @@ function SignIn({ onSubmit, rejected }: { onSubmit: (token: string) => void; rej
         <button type="submit" disabled={!value.trim()} className={cn(buttonClass.primary, "mt-4 h-10 w-full")}>
           Sign in
         </button>
+        {onCancel ? (
+          <button type="button" onClick={onCancel} className={cn(buttonClass.ghost, "mt-2 h-10 w-full")}>
+            <Eye size={14} /> Keep browsing read-only
+          </button>
+        ) : null}
       </form>
     </div>
   );
@@ -122,25 +128,35 @@ export function StudioShell({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("checking");
   const [token, setTokenState] = useState("");
   const [rejected, setRejected] = useState(false);
+  const [readOnly, setReadOnly] = useState(false);
+  const [canBrowse, setCanBrowse] = useState(false);
   const [offlineMessage, setOfflineMessage] = useState("");
   const guard = useRef<(() => boolean) | null>(null);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
 
   const probe = useCallback(() => {
     const current = getToken();
-    api<Stats>("/api/stats")
-      .then(() => {
-        setTokenState(current);
-        setStatus("ready");
-      })
-      .catch((e) => {
-        if (e instanceof Unauthorized) {
+    // Ask the server who we are: admin (token works), or a visitor to a public read-only Studio.
+    api<{ public_read_only: boolean; admin: boolean }>("/api/public/studio")
+      .then((mode) => {
+        setCanBrowse(mode.public_read_only);
+        if (mode.admin) {
+          setTokenState(current);
+          setReadOnly(false);
+          setStatus("ready");
+        } else if (mode.public_read_only) {
+          setRejected(Boolean(current));
+          setTokenState("");
+          setReadOnly(true);
+          setStatus("ready");
+        } else {
           setRejected(Boolean(current));
           setStatus("locked");
-        } else {
-          setOfflineMessage(e instanceof NetworkError ? e.message : errorMessage(e));
-          setStatus("offline");
         }
+      })
+      .catch((e) => {
+        setOfflineMessage(e instanceof NetworkError ? e.message : errorMessage(e));
+        setStatus("offline");
       });
   }, []);
 
@@ -158,16 +174,21 @@ export function StudioShell({ children }: { children: ReactNode }) {
     clearToken();
     setTokenState("");
     setRejected(false);
-    setStatus("locked");
+    setStatus("checking");
+    probe();
   };
 
-  const handleError = useCallback((e: unknown) => {
-    if (e instanceof Unauthorized) {
-      setRejected(Boolean(getToken()));
-      setStatus("locked");
-    }
-    return errorMessage(e);
-  }, []);
+  const handleError = useCallback(
+    (e: unknown) => {
+      if (e instanceof Unauthorized) {
+        if (readOnly) return "This is a read-only demo. Sign in with the admin token to make changes.";
+        setRejected(Boolean(getToken()));
+        setStatus("locked");
+      }
+      return errorMessage(e);
+    },
+    [readOnly],
+  );
 
   const setLeaveGuard = useCallback((g: (() => boolean) | null) => {
     guard.current = g;
@@ -181,9 +202,13 @@ export function StudioShell({ children }: { children: ReactNode }) {
     [router],
   );
 
-  const value = useMemo(() => ({ token, handleError, setLeaveGuard, navigate }), [token, handleError, setLeaveGuard, navigate]);
+  const value = useMemo(
+    () => ({ token, readOnly, handleError, setLeaveGuard, navigate }),
+    [token, readOnly, handleError, setLeaveGuard, navigate],
+  );
 
-  if (status === "locked") return <SignIn onSubmit={signIn} rejected={rejected} />;
+  if (status === "locked")
+    return <SignIn onSubmit={signIn} rejected={rejected} onCancel={canBrowse ? () => setStatus("ready") : undefined} />;
 
   return (
     <StudioContext.Provider value={value}>
@@ -220,6 +245,11 @@ export function StudioShell({ children }: { children: ReactNode }) {
               <Link href="/" className={cn(buttonClass.ghost, "hidden h-8 sm:inline-flex")}>
                 Website
               </Link>
+              {readOnly ? (
+                <button type="button" onClick={() => setStatus("locked")} className={cn(buttonClass.secondary, "h-8 px-2.5")}>
+                  <Lock size={14} /> Sign in to edit
+                </button>
+              ) : null}
               {token ? (
                 <button type="button" onClick={signOut} className={cn(buttonClass.ghost, "h-8 px-2.5")} aria-label="Sign out">
                   <LogOut size={15} />
@@ -228,6 +258,14 @@ export function StudioShell({ children }: { children: ReactNode }) {
               ) : null}
             </div>
           </div>
+          {readOnly && status === "ready" ? (
+            <div className="border-t border-line-2 bg-brand-50/60">
+              <p className="mx-auto flex max-w-[1440px] items-center gap-2 px-4 py-1.5 text-[12.5px] text-brand-800 sm:px-6">
+                <Eye size={13} className="shrink-0" /> Read-only demo: browse every agent&apos;s config, prompt and call log.
+                Editing needs the admin token.
+              </p>
+            </div>
+          ) : null}
         </header>
 
         {status === "checking" ? (

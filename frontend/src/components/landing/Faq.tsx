@@ -8,7 +8,7 @@ const FAQS = [
   },
   {
     q: "How fast does an agent respond?",
-    a: "With the free default stack, replies start about 2 seconds after the caller stops talking, and most of that is the free language model. Paid low-latency models make it noticeably faster. Every call records latency split by end-of-turn, LLM and TTS, so you can measure the effect of each change instead of guessing.",
+    a: "It depends on the providers you pick. Every call records latency split by end of turn, LLM and TTS, and the latency section on this page shows the medians measured on this server's recent calls, plus a benchmark you can run against each configured provider.",
   },
   {
     q: "Can I bring my own API keys?",
@@ -16,7 +16,7 @@ const FAQS = [
   },
   {
     q: "Can my agent answer phone calls?",
-    a: "Yes. Attach a phone number to an agent and inbound calls to that number reach it. Twilio is supported today, with Indian carriers such as Exotel and Plivo next. You can also test any agent in the browser without a number.",
+    a: "Yes. Attach a phone number to an agent and inbound calls to that number reach it. Agents can be assigned phone numbers, and the runtime includes Pipecat's Twilio, Telnyx and Plivo transports to route inbound calls through the same pipeline. That path hasn't been tested on a live number yet; this demo runs every call in the browser over WebRTC.",
   },
   {
     q: "How do agents connect to my systems?",
@@ -24,7 +24,7 @@ const FAQS = [
   },
   {
     q: "What happens to call data?",
-    a: "Transcripts, stage codes and metrics are stored in your Postgres database and shown in the call log. Audio isn't recorded unless you switch recording on. Audio and text pass through the speech and model providers you choose, under their terms, and the Studio and API are protected by an admin token.",
+    a: "Transcripts, stage codes and metrics are stored in MongoDB and shown in the call log. Audio isn't recorded unless you switch recording on. Audio and text pass through the speech and model providers you choose, under their terms, and the Studio and API are protected by an admin token.",
   },
   {
     q: "Which languages are supported?",
@@ -40,9 +40,9 @@ export function Faq() {
           <p className="eyebrow">FAQ</p>
           <h2 className="h-section mt-3">Questions, answered.</h2>
           <p className="lead mt-5">
-            Anything else?{" "}
-            <a href="#demo" className="text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
-              Ask us directly
+            Curious how it&apos;s built?{" "}
+            <a href="#pipeline" className="text-ink underline decoration-line underline-offset-4 hover:decoration-ink">
+              Explore the pipeline
             </a>
             .
           </p>

@@ -39,9 +39,9 @@ _STT: List[Dict[str, Any]] = [
     {
         "id": "deepgram_flux",
         "label": "Deepgram Flux",
-        "free_tier": "$200 free credit on signup, no card needed.",
-        "latency": "Fast; detects end of turn itself (Deepgram quotes under 300 ms median).",
-        "notes": "Conversational STT with built-in turn detection. English only. Most accurate in our tests, including Indian accents.",
+        "free_tier": "Signup credit; this project runs on it.",
+        "latency": "Streaming, and decides end of turn itself (no separate turn model). Used for every live call here; see the measured numbers on the landing page.",
+        "notes": "English only. The default for live calls on this server.",
         "models": _models(("flux-general-en", "Flux (English)")),
         "languages": ["en"],
         "owns_turn_detection": True,
@@ -49,9 +49,9 @@ _STT: List[Dict[str, Any]] = [
     {
         "id": "deepgram",
         "label": "Deepgram Nova-3",
-        "free_tier": "$200 free credit on signup (shared with Flux).",
-        "latency": "Fast streaming transcripts; turn detection by Smart Turn or silence.",
-        "notes": "General streaming STT with many languages and multilingual code-switching (language \"multi\").",
+        "free_tier": "Same Deepgram signup credit as Flux.",
+        "latency": "Streaming; pairs with Smart Turn or a silence timer for end of turn. One-shot round trips are measured in the playground.",
+        "notes": "Many languages; language \"multi\" for mixed-language speech.",
         "models": _models(("nova-3", "Nova-3"), ("nova-2", "Nova-2")),
         "languages": ["en", "en-US", "en-GB", "en-IN", "en-AU", "multi", "hi", "es", "fr", "de", "it", "pt", "nl", "ja", "ko"],
         "owns_turn_detection": False,
@@ -59,9 +59,9 @@ _STT: List[Dict[str, Any]] = [
     {
         "id": "sarvam",
         "label": "Sarvam Saaras",
-        "free_tier": "Free starter credits on signup.",
-        "latency": "Low latency from India-hosted servers; turn detection by Smart Turn or silence.",
-        "notes": "Best choice for Hindi and other Indian languages, and Hinglish code-mixing. Use \"auto\" to detect the language.",
+        "free_tier": "Starter credits on signup; this project uses them.",
+        "latency": "Streaming; pairs with Smart Turn or a silence timer for end of turn. One-shot round trips are measured in the playground.",
+        "notes": "Hindi, other Indian languages and Hinglish; \"auto\" detects the language.",
         "models": _models(("saaras:v3-realtime", "Saaras v3 (realtime)"), ("saaras:v4", "Saaras v4")),
         "languages": ["auto", *_INDIAN_LANGUAGES],
         "owns_turn_detection": False,
@@ -73,9 +73,9 @@ _LLM: List[Dict[str, Any]] = [
     {
         "id": "ollama",
         "label": "Ollama Cloud",
-        "free_tier": "Free tier for -cloud models through the Ollama app (run `ollama signin`).",
-        "latency": "~0.6 s to first token for gpt-oss 120B.",
-        "notes": "Open-weight models hosted by Ollama, proxied by the local Ollama app. Supports tool calling.",
+        "free_tier": "Free tier for -cloud models through the Ollama app (run `ollama signin`); the default here.",
+        "latency": "Varies on the free tier; the live benchmark and call medians on the landing page show current numbers.",
+        "notes": "Open-weight models hosted by Ollama, reached through the local Ollama app. Tool calling works with gpt-oss.",
         "models": _models(
             ("gpt-oss:120b-cloud", "gpt-oss 120B"),
             ("gpt-oss:20b-cloud", "gpt-oss 20B"),
@@ -86,9 +86,9 @@ _LLM: List[Dict[str, Any]] = [
     {
         "id": "groq",
         "label": "Groq",
-        "free_tier": "Free tier allows only ~8k tokens per minute, too little to sustain a call; use the paid tier.",
-        "latency": "Very fast first token; the quickest hosted option for open models.",
-        "notes": "Very fast inference for open models; pay-as-you-go pricing is low per call.",
+        "free_tier": "On the free tier (~8k tokens/minute) calls hit rate-limit errors in testing; use the paid tier for calls.",
+        "latency": "Not measured on calls here; time it with the live benchmark.",
+        "notes": "OpenAI-compatible API for open models such as gpt-oss and Llama.",
         "models": _models(
             ("openai/gpt-oss-120b", "gpt-oss 120B"),
             ("openai/gpt-oss-20b", "gpt-oss 20B"),
@@ -99,9 +99,9 @@ _LLM: List[Dict[str, Any]] = [
     {
         "id": "anthropic",
         "label": "Anthropic Claude",
-        "free_tier": "Paid only. Haiku 4.5 costs $1 / $5 per million input / output tokens.",
-        "latency": "Haiku is quick to first token; Sonnet is slower but stronger at multi-step tool use.",
-        "notes": "Reliable instruction following and tool use. Prompt caching is on, which cuts cost on long prompts.",
+        "free_tier": "Paid. Haiku 4.5 lists at $1 / $5 per million input / output tokens.",
+        "latency": "Not measured on this server.",
+        "notes": "Prompt caching is enabled in this integration.",
         "models": _models(
             ("claude-haiku-4-5", "Claude Haiku 4.5"),
             ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
@@ -110,9 +110,9 @@ _LLM: List[Dict[str, Any]] = [
     {
         "id": "openai",
         "label": "OpenAI",
-        "free_tier": "Paid only.",
-        "latency": "Mini models are quick to first token; larger models are slower.",
-        "notes": "Strong general models with dependable tool calling.",
+        "free_tier": "Paid.",
+        "latency": "Not measured on this server.",
+        "notes": "Through Pipecat's OpenAI service.",
         "models": _models(
             ("gpt-4.1", "GPT-4.1"),
             ("gpt-4.1-mini", "GPT-4.1 mini"),
@@ -122,9 +122,9 @@ _LLM: List[Dict[str, Any]] = [
     {
         "id": "google",
         "label": "Google Gemini",
-        "free_tier": "Free tier with per-minute rate limits; fine for testing.",
-        "latency": "Flash models are quick to first token.",
-        "notes": "Fast, inexpensive Flash models with good multilingual coverage.",
+        "free_tier": "",
+        "latency": "Not measured on this server.",
+        "notes": "Through Pipecat's Google service.",
         "models": _models(
             ("gemini-3.6-flash", "Gemini 3.6 Flash"),
             ("gemini-2.5-flash", "Gemini 2.5 Flash"),
@@ -142,9 +142,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "sarvam",
         "label": "Sarvam Bulbul",
-        "free_tier": "Free starter credits on signup.",
-        "latency": "Low latency, especially for callers in India (India-hosted servers).",
-        "notes": "Natural Indian-English and Indian-language voices.",
+        "free_tier": "Starter credits on signup; this project uses them.",
+        "latency": "Used for every live call here; see the measured TTS time on the landing page.",
+        "notes": "Indian-English and Indian-language voices (bulbul:v3).",
         "models": _models(("bulbul:v3", "Bulbul v3")),
         "voices": _voices("en-IN", _SARVAM_FEMALE, _SARVAM_MALE),
         "languages": _INDIAN_LANGUAGES,
@@ -152,9 +152,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "deepgram_flux",
         "label": "Deepgram Flux TTS",
-        "free_tier": "Uses the same $200 Deepgram signup credit as STT.",
-        "latency": "Low; streams LLM tokens directly and keeps prosody across a turn.",
-        "notes": "Conversational English voices built for real-time agents.",
+        "free_tier": "Same Deepgram signup credit as STT.",
+        "latency": "Not used on live calls here yet.",
+        "notes": "Deepgram's streaming conversational voices (English).",
         "models": [],
         "voices": [
             {"id": "flux-heather-en", "label": "Heather", "language": "en", "gender": "female"},
@@ -165,9 +165,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "deepgram",
         "label": "Deepgram Aura-2",
-        "free_tier": "Uses the same $200 Deepgram signup credit as STT.",
-        "latency": "Low latency to first audio.",
-        "notes": "Inexpensive per character; clear English voices. The voice id is also the model.",
+        "free_tier": "Same Deepgram signup credit as STT.",
+        "latency": "One-shot synthesis is measured in the playground.",
+        "notes": "English voices. The voice id is also the model.",
         "models": [],
         "voices": [
             _aura("aura-2-thalia-en", "female"),
@@ -186,9 +186,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "cartesia",
         "label": "Cartesia Sonic",
-        "free_tier": "Small free monthly credit; paid plans for production.",
-        "latency": "Among the fastest to first audio.",
-        "notes": "Very low latency, expressive voices. Paste a voice id from the Cartesia voice library.",
+        "free_tier": "",
+        "latency": "Not measured on this server.",
+        "notes": "Paste a voice id from the Cartesia voice library.",
         "models": _models(("sonic-3.6", "Sonic 3.6")),
         "voices": [],
         "languages": ["en", "hi", "es", "fr", "de", "pt", "it", "ja", "ko", "zh"],
@@ -196,9 +196,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "elevenlabs",
         "label": "ElevenLabs",
-        "free_tier": "Free monthly character allowance; paid plans for production.",
-        "latency": "Flash v2.5 is built for real-time use; Multilingual v2 is slower.",
-        "notes": "Large voice library and voice cloning. Paste a voice id from your ElevenLabs account.",
+        "free_tier": "",
+        "latency": "Not measured on this server.",
+        "notes": "Paste a voice id from your ElevenLabs account.",
         "models": _models(
             ("eleven_flash_v2_5", "Flash v2.5"),
             ("eleven_turbo_v2_5", "Turbo v2.5"),
@@ -210,9 +210,9 @@ _TTS: List[Dict[str, Any]] = [
     {
         "id": "inworld",
         "label": "Inworld TTS",
-        "free_tier": "Free trial credits; low per-character price.",
-        "latency": "Low latency to first audio.",
-        "notes": "Expressive voices at a low price. Voice is a name from the Inworld library, e.g. Ashley.",
+        "free_tier": "",
+        "latency": "Not measured on this server.",
+        "notes": "Voice is a name from the Inworld library, e.g. Ashley.",
         "models": _models(("inworld-tts-2", "Inworld TTS 2")),
         "voices": [],
         "languages": ["en", "es", "fr", "de", "it", "pt", "ja", "ko", "zh", "hi"],

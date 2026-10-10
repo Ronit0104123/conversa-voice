@@ -50,7 +50,8 @@ def setup_observers(worker: PipelineWorker, providers: dict[str, str], record: C
     @latency_obs.event_handler("on_latency_measured")
     async def on_latency_measured(_obs, latency: float) -> None:
         latency_ms = latency * 1000.0
-        record.add_latency(latency_ms)
+        if not record.add_latency(latency_ms):
+            return  # an idle check-in, not a reply to the caller
         await send({"type": "metric", "name": "user_to_bot", "value_ms": round(latency_ms, 1)})
 
     @metrics_obs.event_handler("on_service_latency")

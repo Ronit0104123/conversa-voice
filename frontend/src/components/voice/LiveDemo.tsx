@@ -6,7 +6,7 @@ import { VoiceProvider } from "./VoiceProvider";
 
 const DEMO_SUGGESTIONS: CallSuggestion[] = [
   { label: "Ask", say: "“What does Conversa do?”" },
-  { label: "Book", say: "“Can I book a demo slot this week?”" },
+  { label: "Book", say: "“Book me a table for two tomorrow evening”" },
   { label: "Interrupt", say: "talk over her mid-sentence" },
 ];
 

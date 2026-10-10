@@ -438,7 +438,13 @@ export function LiveCall({
 
   const actions = items.flatMap((i) => (i.kind === "action" ? [i.action] : []));
   const replies = items.flatMap((i) => (i.kind === "assistant" && i.latencyMs !== undefined ? [i.latencyMs] : []));
-  const avgLatency = replies.length ? replies.reduce((a, b) => a + b, 0) / replies.length : null;
+  // Median, not mean: one slow turn (a tool call, a network blip) shouldn't define the call.
+  const sorted = [...replies].sort((a, b) => a - b);
+  const medianLatency = sorted.length
+    ? sorted.length % 2
+      ? sorted[(sorted.length - 1) / 2]
+      : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2
+    : null;
 
   const orbMode: OrbMode =
     phase === "connecting"
@@ -608,8 +614,8 @@ export function LiveCall({
                 <dd className="font-mono text-ink">{items.filter((i) => i.kind === "assistant").length}</dd>
               </div>
               <div className="rounded-xl border border-line-2 bg-wash px-3 py-2">
-                <dt className="text-faint">Avg response</dt>
-                <dd className="font-mono text-ink">{avgLatency !== null ? `${Math.round(avgLatency)} ms` : "–"}</dd>
+                <dt className="text-faint">Median response</dt>
+                <dd className="font-mono text-ink">{medianLatency !== null ? `${Math.round(medianLatency)} ms` : "–"}</dd>
               </div>
             </dl>
             <div className="scrollbar-thin mt-4 flex-1 space-y-2 overflow-y-auto">

@@ -101,8 +101,18 @@ class CallRecord:
         if self.outcome is None or OUTCOMES.index(outcome) < OUTCOMES.index(self.outcome):
             self.outcome = outcome
 
-    def add_latency(self, ms: float) -> None:
+    def skip_next_latency(self) -> None:
+        """The next bot reply isn't an answer to the caller (e.g. an idle
+        check-in), so its "response time" must not count."""
+        self._skip_latency = True
+
+    def add_latency(self, ms: float) -> bool:
+        """Record a caller-perceived response time; False if it was skipped."""
+        if getattr(self, "_skip_latency", False):
+            self._skip_latency = False
+            return False
         self.latencies_ms.append(round(ms, 1))
+        return True
 
     def add_stage_latency(self, stage: str, ms: float) -> None:
         self.stage_ms[stage].append(round(ms, 1))

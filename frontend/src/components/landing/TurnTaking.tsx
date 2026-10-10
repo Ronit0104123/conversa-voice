@@ -91,7 +91,7 @@ function BargeInDemo() {
 
   return (
     <div className="card flex h-full flex-col p-6 sm:p-7">
-      <p className="text-[12px] font-medium uppercase tracking-wider text-faint">Barge-in</p>
+      <p className="text-[12px] font-medium uppercase tracking-wider text-faint">Barge-in · interactive illustration</p>
       <h3 className="mt-2 text-[18px] font-semibold tracking-tight text-ink">Who gets to cut in, and when</h3>
 
       <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -194,7 +194,7 @@ const MODES: Record<Mode, { label: string; at: number; early?: boolean; body: st
   stt: {
     label: "STT",
     at: END_OF_SPEECH + 3,
-    body: "Deepgram Flux transcribes and predicts the end of turn in one model, so it hears that “to… um…” isn't finished. Lower the threshold for a snappier agent, raise it for fewer cut-offs.",
+    body: "Deepgram Flux transcribes and predicts the end of turn in one model, so a sentence that trails off mid-thought is less likely to be treated as finished. Lower the threshold for a snappier agent, raise it for fewer cut-offs.",
     params: ["eot_threshold: 0.7", "eot_timeout_ms: 5000"],
   },
   smart_turn: {
@@ -220,7 +220,7 @@ function EndOfTurnDemo() {
 
   return (
     <div className="card flex h-full flex-col p-6 sm:p-7">
-      <p className="text-[12px] font-medium uppercase tracking-wider text-faint">End of turn</p>
+      <p className="text-[12px] font-medium uppercase tracking-wider text-faint">End of turn · interactive illustration</p>
       <h3 className="mt-2 text-[18px] font-semibold tracking-tight text-ink">Telling a pause from an ending</h3>
 
       <div className="mt-5 max-w-full overflow-x-auto">

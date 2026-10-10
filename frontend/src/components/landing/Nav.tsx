@@ -7,10 +7,11 @@ import { Logo } from "@/components/ui/Logo";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
-  { href: "#product", label: "Product" },
-  { href: "#how", label: "How it works" },
+  { href: "#pipeline", label: "Pipeline" },
+  { href: "#playground", label: "Playground" },
+  { href: "#turns", label: "Turn-taking" },
+  { href: "#latency", label: "Latency" },
   { href: "#providers", label: "Providers" },
-  { href: "#faq", label: "FAQ" },
 ];
 
 export function Nav() {
@@ -45,12 +46,12 @@ export function Nav() {
         </div>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Link href="/studio" className="rounded-full px-3.5 py-2 text-[14px] font-medium text-muted transition-colors hover:text-ink">
+          <a href="#try" className="rounded-full px-3.5 py-2 text-[14px] font-medium text-muted transition-colors hover:text-ink">
+            Live demo
+          </a>
+          <Link href="/studio" className="btn-primary !px-4 !py-2.5 !text-[14px]">
             Open Studio
           </Link>
-          <a href="#demo" className="btn-primary !px-4 !py-2.5 !text-[14px]">
-            Book a demo
-          </a>
         </div>
 
         <button
@@ -71,12 +72,12 @@ export function Nav() {
                 {l.label}
               </a>
             ))}
-            <Link href="/studio" onClick={() => setOpen(false)} className="py-2.5 text-[16px] font-medium text-ink">
+            <a href="#try" onClick={() => setOpen(false)} className="py-2.5 text-[16px] font-medium text-ink">
+              Live demo
+            </a>
+            <Link href="/studio" onClick={() => setOpen(false)} className="btn-primary mt-2">
               Open Studio
             </Link>
-            <a href="#demo" onClick={() => setOpen(false)} className="btn-primary mt-2">
-              Book a demo
-            </a>
           </div>
         </div>
       ) : null}

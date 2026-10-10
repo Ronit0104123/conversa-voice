@@ -3,6 +3,7 @@
 import { ArrowRight } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useLatency } from "@/lib/publicData";
 
 function CallSkeleton() {
   return <div className="h-[600px] w-full rounded-2xl border border-line bg-white" />;
@@ -18,6 +19,25 @@ const DEMO_STACK = [
   { stage: "LLM", name: "gpt-oss-120b" },
   { stage: "TTS", name: "Sarvam Bulbul v3" },
 ];
+
+function MeasuredLatency() {
+  const { data } = useLatency();
+  const median = data?.median_ms.user_to_bot;
+  if (!median) {
+    return (
+      <p className="mt-3 text-[14px] leading-relaxed text-muted">
+        Every call is timed stage by stage; the pipeline section below shows the medians as calls come in.
+      </p>
+    );
+  }
+  return (
+    <p className="mt-3 text-[14px] leading-relaxed text-muted">
+      Median time from the end of your sentence to the agent&apos;s first word, over the last {data.calls} call
+      {data.calls === 1 ? "" : "s"} on this server:{" "}
+      <span className="font-mono font-semibold text-ink">{(median / 1000).toFixed(2)} s</span>. Measured live, not quoted.
+    </p>
+  );
+}
 
 export function Hero() {
   return (
@@ -35,8 +55,8 @@ export function Hero() {
             <Link href="/studio" className="btn-primary h-12 px-6 text-[16px]">
               Open Studio <ArrowRight size={17} />
             </Link>
-            <a href="#demo" className="btn-ghost h-12 px-6 text-[16px]">
-              Book a demo
+            <a href="#pipeline" className="btn-ghost h-12 px-6 text-[16px]">
+              See how it works
             </a>
           </div>
 
@@ -53,10 +73,7 @@ export function Hero() {
                 </span>
               ))}
             </div>
-            <p className="mt-3 text-[14px] leading-relaxed text-muted">
-              Free models, so replies start about 2 seconds after you stop talking. Paid low-latency models bring that
-              down, and each call shows where the time went.
-            </p>
+            <MeasuredLatency />
           </div>
         </div>
 

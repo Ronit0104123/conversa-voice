@@ -31,6 +31,7 @@ export function TestCallPanel({
   variableNames,
   defaults,
   onSave,
+  callable = true,
 }: {
   agentId: string;
   agentName: string;
@@ -39,6 +40,8 @@ export function TestCallPanel({
   variableNames: string[];
   defaults: Record<string, string>;
   onSave: () => Promise<boolean>;
+  /** False when a read-only visitor opens a private agent (the server would refuse the call). */
+  callable?: boolean;
 }) {
   const { token } = useStudio();
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -75,6 +78,12 @@ export function TestCallPanel({
         </details>
       ) : null}
 
+      {!callable ? (
+        <div className="rounded-xl border border-dashed border-line bg-white p-5 text-[13.5px] leading-relaxed text-muted">
+          Test calls to this agent need the admin token. In this read-only demo you can call the public demo agent on
+          the landing page, or open it here.
+        </div>
+      ) : (
       <TestCall
         agentId={agentId}
         adminToken={token || undefined}
@@ -88,6 +97,7 @@ export function TestCallPanel({
         compact
         className="h-[min(600px,calc(100vh-180px))] min-h-[460px]"
       />
+      )}
 
       <div className={cn("flex items-center justify-between gap-2 px-1 text-[12.5px]", !lastCallId && "text-faint")}>
         {lastCallId ? (

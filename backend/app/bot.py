@@ -363,6 +363,7 @@ async def run_bot(
             await hang_up(config.call.idle_goodbye, "idle_timeout", "idle_timeout")
             return
         record.mark_stage("idle_check")
+        record.skip_next_latency()
         if svc.llm_is_mock:
             await worker.queue_frames([TTSSpeakFrame("Are you still there?")])
         else:

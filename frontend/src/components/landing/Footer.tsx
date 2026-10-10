@@ -3,12 +3,13 @@ import { Logo } from "@/components/ui/Logo";
 
 const COLS = [
   {
-    title: "Product",
+    title: "Explore",
     links: [
       ["Live demo", "#try"],
-      ["Capabilities", "#product"],
+      ["Pipeline", "#pipeline"],
+      ["Playground", "#playground"],
       ["Turn-taking", "#turns"],
-      ["Providers", "#providers"],
+      ["Latency budget", "#latency"],
     ],
   },
   {
@@ -21,11 +22,11 @@ const COLS = [
     ],
   },
   {
-    title: "Company",
+    title: "Project",
     links: [
-      ["Pricing", "#pricing"],
+      ["Providers", "#providers"],
       ["FAQ", "#faq"],
-      ["Book a demo", "#demo"],
+      ["Source on GitHub", "https://github.com/Ronit0104123/conversa-voice"],
     ],
   },
 ];

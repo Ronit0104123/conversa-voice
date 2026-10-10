@@ -26,7 +26,7 @@ from app.agents.prompting import render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_key
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
-from app.api import demo_tools
+from app.api import demo_tools, playground
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
 
@@ -49,12 +49,32 @@ def require_admin(request: Request) -> None:
         raise HTTPException(status_code=401, detail="Admin access required")
 
 
+def public_studio() -> bool:
+    """PUBLIC_STUDIO=1 lets anyone browse the Studio read-only (portfolio demos)."""
+    return os.getenv("PUBLIC_STUDIO", "").lower() in ("1", "true", "yes")
+
+
+def is_admin(request: Request) -> bool:
+    try:
+        require_admin(request)
+        return True
+    except HTTPException:
+        return False
+
+
+def require_viewer(request: Request) -> None:
+    """Reads: open to everyone when the Studio is public, else admin only."""
+    if not public_studio():
+        require_admin(request)
+
+
 async def _db_ready() -> None:
     await init_db()
 
 
 # Auth first, so a rejected request never touches the database.
 admin = [Depends(require_admin), Depends(_db_ready)]
+viewer = [Depends(require_viewer), Depends(_db_ready)]
 ready = [Depends(_db_ready)]
 
 
@@ -168,6 +188,12 @@ async def config():
     return {"stack": stack_summary(), "features": get_app_config().features}
 
 
+@api.get("/public/studio")
+async def studio_mode(request: Request):
+    """Lets the Studio UI decide between read-only browsing and the sign-in screen."""
+    return {"public_read_only": public_studio(), "admin": is_admin(request)}
+
+
 @api.get("/public/demo", dependencies=ready)
 async def public_demo():
     """The landing page's demo agent: who it is and what it runs on (no prompt)."""
@@ -184,13 +210,13 @@ async def public_demo():
 
 # ── Catalog & templates ───────────────────────────────────────────────────────
 
-@api.get("/catalog", dependencies=admin)
+@api.get("/catalog", dependencies=viewer)
 async def catalog():
     # Key checks may probe the local Ollama app over HTTP; keep that off the event loop.
     return await run_in_threadpool(build_catalog)
 
 
-@api.get("/templates", dependencies=admin)
+@api.get("/templates", dependencies=viewer)
 async def templates():
     return {
         "templates": [
@@ -224,7 +250,7 @@ class AgentUpdate(BaseModel):
     archived: Optional[bool] = None
 
 
-@api.get("/agents", dependencies=admin)
+@api.get("/agents", dependencies=viewer)
 async def list_agents(include_archived: bool = False):
     counts = await CallRepo.counts_by_agent()
     agents = await AgentRepo.list(include_archived=include_archived)
@@ -243,7 +269,7 @@ async def create_agent(body: AgentCreate):
     return await _agent_detail(agent)
 
 
-@api.get("/agents/{agent_id}", dependencies=admin)
+@api.get("/agents/{agent_id}", dependencies=viewer)
 async def get_agent(agent_id: str):
     return await _agent_detail(await _agent_or_404(agent_id))
 
@@ -286,7 +312,7 @@ async def duplicate_agent(agent_id: str):
     return await _agent_detail(copy)
 
 
-@api.get("/agents/{agent_id}/versions", dependencies=admin)
+@api.get("/agents/{agent_id}/versions", dependencies=viewer)
 async def agent_versions(agent_id: str):
     await _agent_or_404(agent_id)
     return {
@@ -296,7 +322,7 @@ async def agent_versions(agent_id: str):
     }
 
 
-@api.get("/agents/{agent_id}/versions/{version}", dependencies=admin)
+@api.get("/agents/{agent_id}/versions/{version}", dependencies=viewer)
 async def agent_version(agent_id: str, version: int):
     config = await AgentRepo.get_version(agent_id, version)
     if config is None:
@@ -304,7 +330,7 @@ async def agent_version(agent_id: str, version: int):
     return {"version": version, "config": config.model_dump(mode="json")}
 
 
-@api.get("/agents/{agent_id}/prompt", dependencies=admin)
+@api.get("/agents/{agent_id}/prompt", dependencies=viewer)
 async def agent_prompt(agent_id: str):
     """Exactly what the LLM will see at the start of a call made now."""
     config = (await _agent_or_404(agent_id)).config
@@ -318,7 +344,11 @@ async def agent_prompt(agent_id: str):
 
 # ── Calls ─────────────────────────────────────────────────────────────────────
 
-def _call_summary(c: Doc, agent_names: Dict[str, str]) -> Dict[str, Any]:
+def _mask(number: Optional[str]) -> Optional[str]:
+    return f"•••{number[-2:]}" if number else number
+
+
+def _call_summary(c: Doc, agent_names: Dict[str, str], full: bool = True) -> Dict[str, Any]:
     metrics, usage = c.metrics or {}, c.usage or {}
     return {
         "id": c.id,
@@ -328,7 +358,7 @@ def _call_summary(c: Doc, agent_names: Dict[str, str]) -> Dict[str, Any]:
         "started_at": _iso(c.started_at),
         "ended_at": _iso(c.ended_at),
         "channel": c.channel,
-        "caller_number": c.caller_number,
+        "caller_number": c.caller_number if full else _mask(c.caller_number),
         "outcome": c.outcome,
         "stages": [s.get("code") for s in (c.stages or []) if isinstance(s, dict)],
         "duration_secs": c.duration_secs,
@@ -344,15 +374,15 @@ async def _agent_names() -> Dict[str, str]:
     return {a.id: a.name for a in await AgentRepo.list(include_archived=True)}
 
 
-@api.get("/calls", dependencies=admin)
-async def list_calls(agent_id: Optional[str] = None, limit: int = 50):
-    names = await _agent_names()
+@api.get("/calls", dependencies=viewer)
+async def list_calls(request: Request, agent_id: Optional[str] = None, limit: int = 50):
+    names, full = await _agent_names(), is_admin(request)
     calls = await CallRepo.recent(limit=_limit(limit), agent_id=agent_id or None)
-    return {"calls": [_call_summary(c, names) for c in calls]}
+    return {"calls": [_call_summary(c, names, full) for c in calls]}
 
 
-@api.get("/calls/{call_id}", dependencies=admin)
-async def get_call(call_id: str):
+@api.get("/calls/{call_id}", dependencies=viewer)
+async def get_call(call_id: str, request: Request):
     """The full call report: stages, transcript, per-stage latency, usage."""
     call = await CallRepo.get(call_id)
     if call is None:
@@ -361,7 +391,7 @@ async def get_call(call_id: str):
     latency: Dict[str, Any] = {"user_to_bot": metrics.get("p50_ms")}
     latency.update(metrics.get("stages") or {})
     return {
-        "call": _call_summary(call, await _agent_names()),
+        "call": _call_summary(call, await _agent_names(), is_admin(request)),
         "stages": call.stages or [],
         "transcript": [
             {
@@ -380,7 +410,7 @@ async def get_call(call_id: str):
     }
 
 
-@api.get("/stats", dependencies=admin)
+@api.get("/stats", dependencies=viewer)
 async def stats(agent_id: Optional[str] = None):
     calls = await CallRepo.all_for_stats(agent_id=agent_id or None)
     finished = [c for c in calls if c.ended_at]
@@ -403,7 +433,8 @@ async def stats(agent_id: Optional[str] = None):
 
 
 # One router for the app to mount (app/server.py, app/api/main.py): the /api
-# routes above plus the public built-in demo tools.
+# routes above plus the public built-in demo tools and the landing-page playground.
 router = APIRouter()
 router.include_router(api)
 router.include_router(demo_tools.router)
+router.include_router(playground.router)

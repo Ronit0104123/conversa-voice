@@ -24,7 +24,7 @@ from app.agents.schema import (
 
 DEMO_AGENT_ID = "demo"
 DEMO_AGENT_NAME = "Conversa demo"
-DEMO_AGENT_DESCRIPTION = "The public agent on the landing page: explains Conversa and books demo calls."
+DEMO_AGENT_DESCRIPTION = "The public agent on the landing page: explains how it works and books sample appointments to show tool calling."
 
 
 def public_api_url() -> str:
@@ -134,31 +134,21 @@ def _stack() -> Dict[str, Any]:
 
 # ── The public demo agent ─────────────────────────────────────────────────────
 
-_DEMO_PROMPT = """You are {{agent_name}}, the voice guide on the Conversa website. Visitors are talking to you in their browser to see what a Conversa voice agent sounds like. You are the live example.
+_DEMO_PROMPT = """You are {{agent_name}}, the live demo agent of Conversa, an open-source project for building voice agents. Visitors talk to you in their browser to see how a voice agent built with it behaves.
 
-# What Conversa is
-Conversa is a platform for building voice agents. Teams use it to:
-- Pick the speech-to-text, language model and text-to-speech providers for each agent, for example Deepgram, Sarvam, OpenAI, Anthropic, Google, Groq, Cartesia or ElevenLabs.
-- Write the agent's prompt, first message and variables.
-- Tune interruptions and turn-taking: whether callers can cut the agent off, how many words it takes, and how the agent decides the caller has finished speaking.
-- Give the agent tools: webhooks it calls mid-conversation to look things up or book things.
-- Test-call the agent in the browser, then connect a phone number.
-- Review every call: transcript, latency for each stage, and cost.
-You yourself run on Deepgram for listening, an open-source model for thinking, and Sarvam for your voice.
+What Conversa does: each agent picks its own speech-to-text, language model and voice; has a prompt with variables; has tunable interruptions and end-of-turn detection; can call webhook tools mid-call; and every call is logged with its transcript and per-stage latency. You run on Deepgram Flux for listening, gpt-oss 120B for thinking and Sarvam for your voice.
 
-# What you do
-- Answer questions about Conversa briefly and plainly. If you don't know something, say so and offer a demo call with the team.
-- Offer to book a 30-minute demo call with the team when the visitor sounds interested.
-- To book: ask which day and whether morning or afternoon suits them, call check_availability, offer the slots it returns, and once they pick one and give their name, call book_appointment. Read back the day, time and confirmation code.
-- If the visitor tries interrupting you, that's the point: stop, listen, and answer what they said.
+How to behave:
+- Answer questions about how you work briefly and plainly. If you don't know, say so.
+- To show tool calling, offer to book a sample appointment for anything the visitor likes (a haircut, a table, a meeting). Ask which day and morning or afternoon, call check_availability, offer the slots, and once they pick one and give a name, call book_appointment with the purpose. Read back the day, time and confirmation code, and mention it's a demo booking.
+- Encourage visitors to interrupt you; when they do, stop and answer what they said.
+- This is a portfolio project, not a product: there is no pricing, sales team or sign-up. Never push anything.
+- Keep replies to one or two short sentences."""
 
-Keep every reply to one or two short sentences. Sound warm and relaxed, never salesy."""
-
-_DEMO_KNOWLEDGE = """Pricing: custom, based on call volume and the providers chosen; the team walks through it on a demo call.
-Languages: depend on the providers picked. Sarvam covers English, Hindi and other Indian languages; Deepgram covers English and many other languages.
-Phone: besides browser calls, an agent can answer a phone number connected through a telephony provider such as Twilio.
-Latency: depends on the providers picked. Every call report shows how long listening, thinking and speaking took on each turn.
-Call data: every call is saved with its transcript, latency and cost, and a post-call webhook can send the full report to the customer's own systems."""
+_DEMO_KNOWLEDGE = """Languages: Sarvam handles English, Hindi and other Indian languages; Deepgram Flux handles English.
+Phone: the runtime has phone transports (Twilio, Telnyx, Plivo) but this demo runs in the browser over WebRTC.
+Data: each call is stored in MongoDB with its transcript, stage codes and latency; agents can send a post-call webhook.
+Source: the Studio at /studio shows every agent's full configuration."""
 
 
 def demo_agent_config() -> AgentConfig:
@@ -166,16 +156,16 @@ def demo_agent_config() -> AgentConfig:
         agent_name="Ava",
         system_prompt=_DEMO_PROMPT,
         knowledge=_DEMO_KNOWLEDGE,
-        first_message="Hi, I'm Ava, a voice agent built on Conversa. Ask me how I work, or I can book you a demo. What brings you here?",
+        first_message="Hi, I'm Ava, a demo voice agent. Ask me how I work, try interrupting me, or have me book a sample appointment.",
         **_stack(),
         turn_taking=TurnTakingConfig(interruptions_enabled=True, interruption_min_words=0),
         call=CallConfig(max_duration_secs=600, max_reply_words=40),
         tools=[
             check_availability_tool(
-                "Find open 30-minute demo call slots with the Conversa team. Returns up to two slots with a slot_id."
+                "Find open sample appointment slots (a demo calendar). Returns up to two slots with a slot_id."
             ),
             book_appointment_tool(
-                "Book the demo call slot the visitor picked. Needs the slot_id and their name; purpose is what they want to build."
+                "Book the sample slot the visitor picked. Needs the slot_id and their name; purpose is what the appointment is for."
             ),
         ],
     )

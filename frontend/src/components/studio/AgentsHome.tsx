@@ -87,7 +87,7 @@ function AgentRow({ agent }: { agent: AgentSummary }) {
 
 /** Studio home: account-wide stats and every agent. */
 export function AgentsHome() {
-  const { handleError } = useStudio();
+  const { handleError, readOnly } = useStudio();
   const [agents, setAgents] = useState<AgentSummary[] | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +126,13 @@ export function AgentsHome() {
           <button type="button" onClick={load} className={buttonClass.secondary} aria-label="Refresh" disabled={refreshing}>
             <RefreshCw size={14} className={cn(refreshing && "animate-spin")} />
           </button>
-          <button type="button" onClick={() => setCreating(true)} className={buttonClass.primary}>
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className={buttonClass.primary}
+            disabled={readOnly}
+            title={readOnly ? "Sign in to create agents" : undefined}
+          >
             <Plus size={15} /> New agent
           </button>
         </div>
@@ -169,7 +175,7 @@ export function AgentsHome() {
             </span>
             <p className="mt-4 text-[15px] font-semibold text-ink">No agents yet</p>
             <p className="mt-1 text-[14px] text-muted">Create one from a template to get started.</p>
-            <button type="button" onClick={() => setCreating(true)} className={cn(buttonClass.primary, "mt-5")}>
+            <button type="button" onClick={() => setCreating(true)} className={cn(buttonClass.primary, "mt-5")} disabled={readOnly}>
               <Plus size={15} /> New agent
             </button>
           </div>

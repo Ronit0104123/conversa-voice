@@ -67,7 +67,7 @@ type SaveError = { message: string; issues: ValidationIssue[] };
 
 /** /studio/agents/[id]: edit every part of an agent's config, test-call it, save versions. */
 export function AgentEditor({ agentId }: { agentId: string }) {
-  const { handleError, setLeaveGuard, navigate } = useStudio();
+  const { handleError, setLeaveGuard, navigate, readOnly } = useStudio();
   const [agent, setAgent] = useState<AgentDetail | null>(null);
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -312,16 +312,22 @@ export function AgentEditor({ agentId }: { agentId: string }) {
                 <PhoneCall size={14} /> <span className="hidden md:inline">Calls</span>
                 <span className="font-mono text-[12px] text-faint">{agent.calls}</span>
               </GuardedLink>
-              <button type="button" onClick={duplicate} disabled={busy !== null} className={buttonClass.ghost} title="Duplicate the saved version">
+              <button
+                type="button"
+                onClick={duplicate}
+                disabled={busy !== null || readOnly}
+                className={buttonClass.ghost}
+                title={readOnly ? "Sign in to duplicate" : "Duplicate the saved version"}
+              >
                 {busy === "duplicate" ? <LoaderCircle size={14} className="animate-spin" /> : <Copy size={14} />}
                 <span className="hidden md:inline">Duplicate</span>
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                disabled={busy !== null || isDemo}
+                disabled={busy !== null || isDemo || readOnly}
                 className={cn(buttonClass.ghost, "hover:text-coral-500")}
-                title={isDemo ? "The demo agent can't be deleted" : "Delete agent"}
+                title={readOnly ? "Sign in to delete" : isDemo ? "The demo agent can't be deleted" : "Delete agent"}
               >
                 <Trash2 size={14} />
                 <span className="hidden md:inline">Delete</span>
@@ -331,7 +337,13 @@ export function AgentEditor({ agentId }: { agentId: string }) {
                   <Undo2 size={14} /> <span className="hidden sm:inline">Discard</span>
                 </button>
               ) : null}
-              <button type="button" onClick={() => void save()} disabled={!dirty || saving} className={buttonClass.primary} title="Save (⌘S)">
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={!dirty || saving || readOnly}
+                className={buttonClass.primary}
+                title={readOnly ? "Read-only demo: sign in to save" : "Save (⌘S)"}
+              >
                 {saving ? <LoaderCircle size={14} className="animate-spin" /> : null}
                 Save
               </button>
@@ -452,6 +464,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
         <aside aria-label="Test call" className="min-w-0 lg:sticky lg:top-[136px] lg:self-start">
           <TestCallPanel
             agentId={agent.id}
+            callable={!readOnly || agent.is_public}
             agentName={config.agent_name || draft.name}
             version={agent.version}
             dirty={dirty}
