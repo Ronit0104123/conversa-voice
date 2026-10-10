@@ -1,7 +1,6 @@
 # Architecture
 
-_Last reviewed 2026-10-10. The build contract is [PLATFORM_SPEC.md](PLATFORM_SPEC.md);
-this document explains how the pieces fit._
+_Last reviewed 2026-10-10. How the pieces fit._
 
 ## 1. Overview
 
@@ -15,7 +14,8 @@ runtime turns it into a Pipecat pipeline at the start of every call.
 ```mermaid
 flowchart LR
   Studio["Studio (/studio)"] -- "PUT /api/agents/{id}" --> API
-  API["FastAPI /api/*"] --> DB[("Postgres<br/>agents · agent_versions<br/>calls · leads")]
+  API["FastAPI /api/*"] --> DB[("MongoDB<br/>agents · agent_versions<br/>calls")]
+  Copilot["Studio Copilot (LLM + tools)"] -- "create / update agents" --> API
   Browser["Browser (WebRTC)"] -- "/start {agent_id, variables}" --> Runner
   Phone["Twilio (media WS)"] -- "/ws (to_number)" --> Runner
   Runner["Pipecat runner :7860"] --> Bot["bot(): resolve agent"]
@@ -83,7 +83,7 @@ Around the pipeline:
   reporting sends names only; tool arguments and results stay on the server.
 - **Metrics observers** collect STT / LLM / TTS time-to-first-byte,
   voice-to-voice latency per turn, token and character usage, and an estimated
-  cost from `config/pricing.yaml`.
+  cost from `config/pricing.yaml` (only providers with a verified rate get a cost).
 
 ### Webhook tools
 
@@ -120,25 +120,24 @@ Timeout 10 s; errors are logged and never affect the call.
 
 ## 3. Data model
 
-PostgreSQL through SQLAlchemy async + asyncpg. Structured, frequently filtered
-fields are columns; documents that evolve with the product are JSONB
-(`JSONDoc`, plain JSON on the SQLite dev fallback).
+MongoDB (Atlas) through PyMongo's native async client. Each collection holds
+documents shaped like the thing they store, so a call's transcript, stages and
+metrics live inside one call document.
 
-| Table | Key columns | Notes |
+| Collection | Fields | Notes |
 |---|---|---|
-| `agents` | `id`, `name`, `description`, `config` (JSONB `AgentConfig`), `version`, `is_public`, `phone_numbers` (JSONB), `archived`, `created_at`, `updated_at` | Every config save bumps `version`. Only the seeded `demo` agent is public. |
-| `agent_versions` | `agent_id`, `version`, `config` (JSONB), `created_at` | Immutable copy of each saved config; unique on (`agent_id`, `version`). |
-| `calls` | `id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack` | One row per call, written at start, checkpointed after actions, finalised at the end. |
-| `leads` | `name`, `email`, `organization`, `role`, `call_volume`, `message` | Website "book a demo" form and the `save_lead` demo tool. |
+| `agents` | `_id`, `name`, `description`, `config` (`AgentConfig`), `version`, `is_public`, `phone_numbers`, `phone_keys` (indexed, last 10 digits), `archived`, `created_at`, `updated_at` | A config change bumps `version` atomically (`$inc`). Only the seeded `demo` agent is public. |
+| `agent_versions` | `agent_id`, `version`, `config`, `created_at` | Immutable copy of each saved config; unique index on (`agent_id`, `version`). |
+| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
+| `meta` | `_id: "benchmark"` | The last provider benchmark run, so it survives restarts. |
 
 **Stages** are ordered codes with timestamps (`connected`, tool calls,
 `idle_check`, `ended_by_agent`, `error`…). **Outcomes** are generic:
 `completed`, `tool_used`, `transferred` (reserved), `abandoned` (no caller
 turns), `idle_timeout`, `time_limit`, `error`.
 
-Startup migration (idempotent, under a Postgres advisory lock so concurrent
-workers don't race): create tables, add new columns, drop tables left over
-from the pre-platform prototype, and seed the `demo` agent if missing.
+Startup (idempotent): create indexes and seed the `demo` agent if missing.
+Tests run against a throwaway database on the same cluster, dropped after each run.
 
 ## 4. Turn-taking mapping
 
@@ -168,22 +167,28 @@ interruption happen mid-sentence.
 ## 5. HTTP API
 
 All under `/api`. 🔒 = `Authorization: Bearer <ADMIN_TOKEN>` (with
-`ADMIN_TOKEN` unset, only 127.0.0.1 / ::1 may call these).
+`ADMIN_TOKEN` unset, only 127.0.0.1 / ::1 may call these). 👁 = readable by
+anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 
 | Endpoint | |
 |---|---|
 | `GET /health` | liveness |
 | `GET /public/demo` | demo agent name and stack, for the landing page (no prompt) |
 | `GET /config` | generic stack summary and feature flags |
-| `POST /leads` | "book a demo" form; emails a notification and a confirmation |
+| `GET /public/studio` | whether the Studio is browsable read-only, and whether the caller is admin |
+| `GET /public/catalog`, `GET /public/templates` | the provider catalog and starter templates, for the landing page |
+| `GET /public/latency` | per-stage latency medians over recent calls, plus the latest call's per-turn times (numbers only) |
+| `GET/POST /public/benchmark` | read / run the live provider benchmark (LLM first token, TTS and STT round trips); cached, rate-limited |
+| `POST /playground/stt`, `/playground/tts`, `/playground/chat` | landing-page playground: one-shot STT, TTS (WAV), streamed chat with the demo agent; rate-limited per IP |
+| 🔒 `POST /copilot` | the Studio Copilot: an LLM tool-calling loop that creates and edits agents |
 | `POST /demo-tools/*` | built-in sample tool endpoints (public) |
-| 🔒 `GET /catalog` | providers per stage: models, voices, languages, key present, latency/free-tier notes, `owns_turn_detection` |
-| 🔒 `GET /templates` | starter agents |
-| 🔒 `GET/POST /agents`, `GET/PUT/DELETE /agents/{id}`, `POST /agents/{id}/duplicate` | agent CRUD; invalid config → 422 with pydantic errors; `demo` can't be deleted (409) |
-| 🔒 `GET /agents/{id}/versions[/{v}]` | version history and a version's config |
-| 🔒 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
-| 🔒 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
-| 🔒 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
+| 👁 `GET /catalog` | providers per stage: models, voices, languages, key present, latency/free-tier notes, `owns_turn_detection` |
+| 👁 `GET /templates` | starter agents |
+| 👁 `GET/POST /agents`, `GET/PUT/DELETE /agents/{id}`, `POST /agents/{id}/duplicate` | agent CRUD; invalid config → 422 with pydantic errors; `demo` can't be deleted (409) |
+| 👁 `GET /agents/{id}/versions[/{v}]` | version history and a version's config |
+| 👁 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
+| 👁 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
+| 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
 
 The web call itself starts at the runner's `POST /start` with
 `{"transport": "webrtc", "body": {"agent_id", "variables", "admin_token"}}`.

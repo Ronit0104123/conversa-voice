@@ -13,6 +13,7 @@ import {
   type Catalog,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { AGENT_UPDATED_EVENT } from "../Copilot";
 import { GuardedLink, useStudio } from "../StudioShell";
 import { Badge, buttonClass, ErrorNote, Field, Skeleton, TextInput } from "../ui";
 import { AgentSection } from "./AgentSection";
@@ -80,6 +81,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
   const [busy, setBusy] = useState<"duplicate" | "delete" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [loadedVersion, setLoadedVersion] = useState<number | null>(null);
+  const [copilotChanged, setCopilotChanged] = useState(false);
   const path = `/api/agents/${encodeURIComponent(agentId)}`;
 
   // ── load ──────────────────────────────────────────────────────────────────
@@ -104,6 +106,18 @@ export function AgentEditor({ agentId }: { agentId: string }) {
     };
   }, [path, handleError]);
 
+  // The Copilot saved a new version of this agent: reload it, unless that would
+  // throw away edits you haven't saved (then offer to reload instead).
+  const reloadFromServer = useCallback(() => {
+    api<AgentDetail>(path)
+      .then((a) => {
+        setAgent(a);
+        setDraft(draftOf(a));
+        setCopilotChanged(false);
+      })
+      .catch((e) => handleError(e));
+  }, [path, handleError]);
+
   const saved = useMemo(() => (agent ? draftOf(agent) : null), [agent]);
   const dirty = useMemo(() => Boolean(draft && saved && !same(draft, saved)), [draft, saved]);
 
@@ -125,6 +139,16 @@ export function AgentEditor({ agentId }: { agentId: string }) {
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
+
+  useEffect(() => {
+    const onUpdated = (e: Event) => {
+      if ((e as CustomEvent<{ agentId: string }>).detail?.agentId !== agentId) return;
+      if (dirtyRef.current) setCopilotChanged(true);
+      else reloadFromServer();
+    };
+    window.addEventListener(AGENT_UPDATED_EVENT, onUpdated);
+    return () => window.removeEventListener(AGENT_UPDATED_EVENT, onUpdated);
+  }, [agentId, reloadFromServer]);
 
   // ── edits ─────────────────────────────────────────────────────────────────
   const update: ConfigUpdate = useCallback((fn) => setDraft((d) => (d ? { ...d, config: fn(d.config) } : d)), []);
@@ -395,6 +419,14 @@ export function AgentEditor({ agentId }: { agentId: string }) {
             ))}
           </nav>
 
+          {copilotChanged ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50/60 px-4 py-3 text-[13.5px]">
+              <span className="text-ink-2">The Copilot saved a new version of this agent while you had unsaved edits.</span>
+              <button type="button" onClick={reloadFromServer} className={buttonClass.secondary}>
+                Load its version (discard my edits)
+              </button>
+            </div>
+          ) : null}
           {saveError ? (
             <ErrorNote>
               <p className="font-medium text-ink">{saveError.message}</p>

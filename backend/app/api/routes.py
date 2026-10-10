@@ -9,8 +9,6 @@ stats) needs the admin token.
 """
 from __future__ import annotations
 
-import hmac
-import os
 import re
 import statistics
 from collections import Counter
@@ -26,46 +24,12 @@ from app.agents.prompting import render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_key
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
-from app.api import demo_tools, playground
+from app.api import copilot, demo_tools, playground
+from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
 
 api = APIRouter(prefix="/api")
-
-
-def require_admin(request: Request) -> None:
-    """Agents, calls and transcripts are private.
-
-    Send `Authorization: Bearer <ADMIN_TOKEN>`. If ADMIN_TOKEN isn't set, only
-    requests from this machine are allowed (local development).
-    """
-    token = os.getenv("ADMIN_TOKEN", "")
-    if not token:
-        if request.client and request.client.host in ("127.0.0.1", "::1", "localhost"):
-            return
-        raise HTTPException(status_code=401, detail="Admin access required")
-    sent = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-    if not hmac.compare_digest(sent, token):
-        raise HTTPException(status_code=401, detail="Admin access required")
-
-
-def public_studio() -> bool:
-    """PUBLIC_STUDIO=1 lets anyone browse the Studio read-only (portfolio demos)."""
-    return os.getenv("PUBLIC_STUDIO", "").lower() in ("1", "true", "yes")
-
-
-def is_admin(request: Request) -> bool:
-    try:
-        require_admin(request)
-        return True
-    except HTTPException:
-        return False
-
-
-def require_viewer(request: Request) -> None:
-    """Reads: open to everyone when the Studio is public, else admin only."""
-    if not public_studio():
-        require_admin(request)
 
 
 async def _db_ready() -> None:
@@ -438,3 +402,4 @@ router = APIRouter()
 router.include_router(api)
 router.include_router(demo_tools.router)
 router.include_router(playground.router)
+router.include_router(copilot.router)

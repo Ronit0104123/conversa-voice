@@ -225,6 +225,13 @@ def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBa
                 params, tool.name, _card_detail(meta), stage="tool_failed", data={**log, "error": meta.get("error")},
                 name=tool.name, error=meta.get("error"),
             )
+        say = result.get("say") if meta["ok"] and isinstance(result, dict) else None
+        if isinstance(say, str) and say.strip() and params.llm is not None:
+            # The endpoint wrote the reply itself: speak it now and skip a second
+            # LLM round (saves ~1 s on every tool turn). It still joins the context.
+            await params.result_callback(result, properties=FunctionCallResultProperties(run_llm=False))
+            await params.llm.push_frame(TTSSpeakFrame(say.strip()[:500]))
+            return
         await params.result_callback(result)
 
     handler.__name__ = f"webhook_{tool.name}"

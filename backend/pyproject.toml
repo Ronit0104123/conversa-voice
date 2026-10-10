@@ -42,7 +42,7 @@ packages = ["app"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# One event loop for the whole run: the app's Postgres pool is process-wide.
+# One event loop for the whole run: the app's MongoDB client is process-wide.
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]

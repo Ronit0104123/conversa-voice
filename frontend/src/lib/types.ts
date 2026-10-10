@@ -2,7 +2,7 @@
  * Types shared by the Studio and the voice components.
  *
  * `AgentConfig` mirrors backend/app/agents/schema.py field for field (that file
- * is the source of truth); the API types mirror docs/PLATFORM_SPEC.md §3.
+ * is the source of truth); the API types mirror backend/app/api/routes.py.
  */
 
 // ── Agent config (schema.py) ──────────────────────────────────────────────────

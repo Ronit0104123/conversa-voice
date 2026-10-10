@@ -211,8 +211,16 @@ def main() -> int:
             http_checks(c)
         if ADMIN:
             with httpx.Client(base_url=BASE, timeout=15) as anon:
+                public = anon.get("/api/public/studio").json().get("public_read_only")
                 r = anon.get("/api/calls")
-                check(r.status_code == 401, "private data needs the admin token", f"anonymous → {r.status_code}")
+                if public:
+                    check(r.status_code == 200, "public read-only Studio: anonymous can read", f"→ {r.status_code}")
+                else:
+                    check(r.status_code == 401, "private data needs the admin token", f"anonymous → {r.status_code}")
+                w = anon.put("/api/agents/demo", json={"name": "x"})
+                check(w.status_code == 401, "writes always need the admin token", f"anonymous PUT → {w.status_code}")
+                cp = anon.post("/api/copilot", json={"messages": [{"role": "user", "content": "hi"}]})
+                check(cp.status_code == 401, "Copilot needs the admin token", f"anonymous → {cp.status_code}")
     except httpx.ConnectError:
         print(f"✗ Server not reachable at {BASE}. Start it with `make dev`.")
         return 1

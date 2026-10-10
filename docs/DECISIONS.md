@@ -16,7 +16,7 @@ added later as another "LLM" kind.
 ## 3. An agent is a config document, not code
 Everything about an agent is one pydantic model, `AgentConfig`, stored as JSON.
 One generic `bot()` builds the pipeline from it for every call. New agents,
-templates and customer changes need no deploy. Every field has a default, so
+templates and per-agent changes need no deploy. Every field has a default, so
 `AgentConfig()` is a working agent, and unknown keys are ignored so older and
 newer Studio builds stay compatible.
 
@@ -27,26 +27,35 @@ A config change bumps `agents.version` and inserts an immutable
 viewed and restored by saving it again. Name, description and phone-number
 edits don't create versions; only the config does.
 
-## 5. Postgres with JSONB documents, not MongoDB
-We considered moving to MongoDB Atlas because agents and calls are documents.
-Postgres JSONB gives the same flexibility for `config`, `transcript`, `stages`,
-`metrics` and `usage`, while keeping real columns, indexes and constraints
-where they matter (agent id, version uniqueness, `started_at`, `outcome`),
-transactions for the version bump, and advisory locks for startup migrations.
-Neon and other managed Postgres hosts are cheap or free. SQLite remains a
-dev-only fallback.
+## 5. MongoDB for agents and calls
+Agents and calls are documents: an agent is one `AgentConfig`, and a call is
+its transcript, stage codes, metrics and usage together. MongoDB stores them as
+they are, with no mapping layer. The few places that need guarantees get them
+from indexes: a unique (`agent_id`, `version`) index for version history, an
+atomic `$inc` for version bumps, and an indexed `phone_keys` array for routing
+inbound numbers. The project started on Postgres with JSONB columns, which
+worked too; Mongo won on simplicity and on Atlas's Mumbai region (about 25–35 ms
+per query from India in testing, against about 70 ms to Neon in Singapore).
+
+## 5b. A Copilot instead of a separate agent framework
+The Studio Copilot is a plain tool-calling loop on the same LLM, whose tools
+map onto the editor's own operations (create from template, patch config, add
+webhook tools). It needs no memory store of its own: the agent document is the
+state, every change is validated against `AgentConfig` and the provider catalog
+(so it can't save a model or voice that would crash a call), and each change is
+a new version you can inspect.
 
 ## 6. Tools are webhooks
-Custom tools are HTTP endpoints the customer owns: name, description, JSON
+Custom tools are HTTP endpoints you own: name, description, JSON
 Schema parameters, URL, method, headers and timeout. The runtime calls them
-and returns the JSON to the LLM. No customer code runs inside Conversa, any
+and returns the JSON to the LLM. No user code runs inside Conversa, any
 language or backend works, and the built-in demo endpoints let templates call
 real tools from day one. Tool failures become `{"error": …}` results, never
 exceptions, so the agent can recover gracefully in conversation.
 
 ## 7. The browser sees tool names, not data
 RTVI function-call reporting is names only; tools emit short action cards
-instead. Arguments and results (which may contain customer data from your API)
+instead. Arguments and results (which may contain data from your API)
 stay on the server and in the call record.
 
 ## 8. Turn-taking is configurable, with a safe default

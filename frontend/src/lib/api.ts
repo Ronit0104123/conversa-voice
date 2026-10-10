@@ -1,5 +1,5 @@
 /**
- * Typed client for the Conversa REST API (docs/PLATFORM_SPEC.md §3).
+ * Typed client for the Conversa REST API (docs/ARCHITECTURE.md, HTTP API).
  *
  * Studio endpoints need the admin token; it lives in localStorage so a
  * reload keeps you signed in. Storage can throw (private mode, blocked

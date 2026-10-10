@@ -209,3 +209,34 @@ def test_register_tools_options():
     _, handlers = tools.build_tools(cfg)
     tools.register_tools(LLM(), cfg, handlers)
     assert dict(calls) == {"lookup": {"timeout_secs": 13}, "end_call": {"cancel_on_interruption": False}}
+
+
+async def test_webhook_say_is_spoken_without_a_second_llm_round():
+    """A tool response with "say" is spoken directly (run_llm=False)."""
+    import httpx
+
+    from app.agent.tools import make_webhook_handler
+    from app.agents.schema import WebhookTool
+
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True, "say": "You're booked for Tuesday."}))
+    handler = make_webhook_handler(WebhookTool(name="book", url="https://example.test/book"), transport=transport)
+    pushed, results = [], []
+
+    class FakeLLM:
+        async def push_frame(self, frame):
+            pushed.append(frame)
+
+    async def result_callback(result, properties=None):
+        results.append((result, properties))
+
+    from types import SimpleNamespace
+
+    from app.agent.state import CallState
+
+    params = SimpleNamespace(
+        app_resources=CallState(session_id="say-test"), arguments={}, llm=FakeLLM(),
+        result_callback=result_callback, pipeline_worker=None, context=None, function_name="book",
+    )
+    await handler(params)
+    assert results[0][1] is not None and results[0][1].run_llm is False
+    assert [getattr(f, "text", None) for f in pushed] == ["You're booked for Tuesday."]

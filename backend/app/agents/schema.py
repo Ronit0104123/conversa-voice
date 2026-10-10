@@ -113,7 +113,9 @@ class WebhookTool(_Base):
 
     Request body: {"tool": name, "arguments": {...}, "call": {"id", "agent_id",
     "variables"}}. The JSON response body is returned to the LLM as the result
-    (a non-JSON body is wrapped as {"result": text}).
+    (a non-JSON body is wrapped as {"result": text}). If the response has a
+    top-level "say" string, the agent speaks it verbatim and skips the second
+    LLM round (about a second faster per tool turn).
     """
 
     name: str

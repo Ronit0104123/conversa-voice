@@ -202,6 +202,10 @@ async def check_availability(request: Request):
                     + ("" if part == "any" else f" in the {part}")
                     + "; these are the next openings."
                 )
+            options = " or ".join(_spoken(s) for s in _pick_two(slots))
+            prefix = f"{_spoken_day(requested)} is full, but " if requested and day != requested else ""
+            many = len(result["slots"]) > 1
+            result["say"] = f"{prefix}I have {options}. {'Which works better?' if many else 'Does that work?'}"
             return result
     return {"slots": [], "note": "No openings in the next two weeks."}
 
@@ -236,6 +240,7 @@ async def book_appointment(request: Request):
         "starts_at": dt.isoformat(),
         "minutes": SLOT_MINUTES,
         "spoken": f"{_spoken(dt)}, confirmation code {confirmation}",
+        "say": f"You're booked for {_spoken(dt)}. Your confirmation code is {' '.join(confirmation.replace('-', ''))}. Anything else?",
     }
 
 
@@ -292,4 +297,6 @@ async def reserve_table(request: Request):
         "starts_at": when.isoformat(),
         "party_size": party,
         "spoken": f"a table for {party} on {_spoken_day(day)} at {_hour_words(at)}, confirmation code {confirmation}",
+        "say": f"Done, a table for {party} on {_spoken_day(day)} at {_hour_words(at)}. "
+        f"Your confirmation code is {' '.join(confirmation.replace('-', ''))}. Anything else?",
     }
