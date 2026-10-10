@@ -5,11 +5,12 @@ import { useState, type FormEvent } from "react";
 import { Reveal } from "@/components/ui/Reveal";
 import { API_URL, cn } from "@/lib/utils";
 
-const VOLUMES = ["< 1,000 calls / mo", "1,000 – 5,000", "5,000 – 25,000", "25,000+"];
+// Free text on the backend (leads.call_volume); these are just quick picks.
+const VOLUMES = ["Just exploring", "< 1k calls/mo", "1k – 10k", "10k+"];
 
 export function DemoCta() {
   const [status, setStatus] = useState<"idle" | "sending" | "done" | "error">("idle");
-  const [volume, setVolume] = useState(VOLUMES[1]);
+  const [volume, setVolume] = useState(VOLUMES[0]);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -44,14 +45,14 @@ export function DemoCta() {
             <div>
               <p className="eyebrow">Book a demo</p>
               <h2 className="h-section mt-3">
-                Hear Ava answer <span className="serif-accent text-brand-700">your</span> phone line.
+                Let&apos;s build <span className="text-brand-700">your</span> first agent together.
               </h2>
               <p className="lead mt-5">
-                In 30 minutes we&apos;ll configure Ava with your hours, providers and insurance list, then call her live
-                together. No slides.
+                In 30 minutes we&apos;ll set up an agent for your use case in the Studio, pick a stack for your latency
+                and budget, and call it live. No slides.
               </p>
               <ul className="mt-8 space-y-3 text-[15px] text-ink-2">
-                {["Your clinic's real call types", "Integration plan for your scheduling system", "Pilot proposal with clear success metrics"].map(
+                {["A working agent for your use case", "A provider stack sized to your latency and budget", "A plan for connecting your APIs and phone numbers"].map(
                   (x) => (
                     <li key={x} className="flex items-center gap-2.5">
                       <CircleCheck size={18} className="text-brand-600" /> {x}
@@ -73,10 +74,10 @@ export function DemoCta() {
                   <input name="name" required placeholder="Full name" autoComplete="name" className={input} />
                   <input name="email" required type="email" placeholder="Work email" autoComplete="email" className={input} />
                 </div>
-                <input name="organization" placeholder="Practice or health system" autoComplete="organization" className={input} />
-                <input name="role" placeholder="Your role (e.g. Practice manager)" className={input} />
+                <input name="organization" placeholder="Company" autoComplete="organization" className={input} />
+                <input name="role" placeholder="Your role (e.g. Founder, Engineer)" className={input} />
                 <div>
-                  <p className="mb-2 text-[13px] font-medium text-muted">Monthly inbound calls</p>
+                  <p className="mb-2 text-[13px] font-medium text-muted">Expected call volume</p>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {VOLUMES.map((v) => (
                       <button

@@ -1,8 +1,7 @@
 """
 Conversa Ai — configuration loader.
 
-Reads config/models.yaml, config/app.yaml, config/pricing.yaml, config/clinic.yaml
-and .env. Everything else in the app imports from here; no direct yaml/os.getenv
+Reads config/models.yaml, config/app.yaml, config/pricing.yaml and .env. Everything else in the app imports from here; no direct yaml/os.getenv
 calls outside this module.
 """
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import yaml
 from dotenv import load_dotenv
@@ -73,22 +72,6 @@ class AppConfig(BaseModel):
         p.parent.mkdir(parents=True, exist_ok=True)
         return p
 
-    @property
-    def vad_stop_secs(self) -> float:
-        return float(self.pipeline.get("vad_stop_secs", 0.2))
-
-    @property
-    def max_session_minutes(self) -> float:
-        return float(self.caps.get("max_session_minutes", 10))
-
-    @property
-    def max_tokens_per_turn(self) -> int:
-        return int(self.caps.get("max_tokens_per_turn", 400))
-
-    @property
-    def user_idle_secs(self) -> float:
-        return float(self.caps.get("user_idle_secs", 12))
-
     def feature(self, name: str, default: bool = False) -> bool:
         return bool(self.features.get(name, default))
 
@@ -127,46 +110,6 @@ class ModelsConfig(BaseModel):
 
     def tts_provider(self) -> str:
         return self.provider("tts")
-
-
-# ── Clinic config ─────────────────────────────────────────────────────────────
-
-class Provider(BaseModel):
-    id: str
-    name: str
-    title: str
-    specialties: List[str] = Field(default_factory=list)
-    days: List[str] = Field(default_factory=list)
-
-
-class VisitType(BaseModel):
-    label: str
-    minutes: int
-
-
-class ClinicConfig(BaseModel):
-    """Parsed clinic.yaml — the practice the agent answers for."""
-
-    name: str
-    agent_name: str = "Ava"
-    timezone: str = "America/Los_Angeles"
-    phone: str = ""
-    address: str = ""
-    parking: str = ""
-    hours: Dict[str, str] = Field(default_factory=dict)
-    after_hours: str = ""
-    insurance_accepted: List[str] = Field(default_factory=list)
-    self_pay: str = ""
-    new_patient_notes: str = ""
-    providers: List[Provider] = Field(default_factory=list)
-    visit_types: Dict[str, VisitType] = Field(default_factory=dict)
-    escalation: Dict[str, str] = Field(default_factory=dict)
-    # Spoken in emergencies: "911" / "988" (US), "112" / "14416 Tele-MANAS" (India).
-    emergency_number: str = "911"
-    crisis_line: str = "988"
-
-    def provider_by_id(self, provider_id: str) -> Optional[Provider]:
-        return next((p for p in self.providers if p.id == provider_id), None)
 
 
 class PricingConfig(BaseModel):
@@ -239,11 +182,6 @@ def get_models_config() -> ModelsConfig:
 
 
 @lru_cache(maxsize=1)
-def get_clinic_config() -> ClinicConfig:
-    return ClinicConfig(**_load_yaml("clinic.yaml"))
-
-
-@lru_cache(maxsize=1)
 def get_pricing_config() -> PricingConfig:
     return PricingConfig(**_load_yaml("pricing.yaml"))
 
@@ -292,15 +230,20 @@ def database_kind() -> str:
     return "postgresql" if os.getenv("DATABASE_URL", "").strip() else "sqlite"
 
 
-def effective_mode(service: str) -> str:
-    """Resolve mock|live for a service, applying 'auto' against available keys."""
+def provider_mode(service: str, provider: str) -> str:
+    """Resolve mock|live for one provider of a service (an agent picks its own
+    providers): 'auto' goes live only when that provider's key is available."""
     requested = get_app_config().requested_mode(service)
-    provider = get_models_config().provider(service)
     if provider == "mock":
         return "mock"
     if requested == "auto":
         return "live" if get_secrets().has_key(provider) else "mock"
     return requested
+
+
+def effective_mode(service: str) -> str:
+    """Resolve mock|live for the service's default provider (models.yaml)."""
+    return provider_mode(service, get_models_config().provider(service))
 
 
 def stack_summary() -> Dict[str, Any]:

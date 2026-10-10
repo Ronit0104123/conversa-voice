@@ -1,4 +1,7 @@
-from app.agent.sanitizer import clean_chunk, is_noise_transcript
+from pipecat.frames.frames import LLMFullResponseStartFrame, LLMTextFrame
+from pipecat.processors.frame_processor import FrameDirection
+
+from app.agent.sanitizer import SpeechSanitizer, clean_chunk, is_noise_transcript, limit_reply
 
 
 def run(chunks):
@@ -10,8 +13,8 @@ def run(chunks):
 
 
 def test_leaked_tool_call_is_removed_across_chunks():
-    chunks = ["May I have your name? ", '{"name":"verify', '_patient","arguments":{"first_name":"John",', '"last_name":"Doe"}}', " Thanks."]
-    assert run(chunks) == "May I have your name?  Thanks."
+    chunks = ["What's the party size? ", '{"name":"reserve', '_table","arguments":{"name":"John",', '"party_size":4}}', " Thanks."]
+    assert run(chunks) == "What's the party size?  Thanks."
 
 
 def test_dot_runs_and_control_tokens():
@@ -27,17 +30,38 @@ def test_noise_transcripts_are_dropped_but_real_answers_kept():
 
 
 def test_reply_stops_at_first_question():
-    from app.agent.sanitizer import limit_reply
-
     kept, done = limit_reply("Could you spell it? Also your phone number?", "")
     assert kept == "Could you spell it?" and done
 
 
-def test_reply_capped_at_sentence_after_max_words():
-    from app.agent.sanitizer import limit_reply
+def test_questions_allowed_when_one_question_is_off():
+    kept, done = limit_reply("Could you spell it? Also your phone number?", "", one_question=False)
+    assert kept == "Could you spell it? Also your phone number?" and not done
 
+
+def test_reply_capped_at_sentence_after_max_words():
     said = " ".join(["word"] * 34)
-    kept, done = limit_reply(" more words here. And another sentence", said)
+    kept, done = limit_reply(" more words here. And another sentence", said, max_words=35)
     assert kept == " more words here." and done
-    kept, done = limit_reply("Dr. Patel sees patients on Monday", "")
-    assert kept == "Dr. Patel sees patients on Monday" and not done
+    kept, done = limit_reply("Dr. Patel sees clients on Monday", "", max_words=35)
+    assert kept == "Dr. Patel sees clients on Monday" and not done
+
+
+def test_zero_max_words_means_no_cap():
+    long = " ".join(["word"] * 200) + ". More."
+    kept, done = limit_reply(long, "", max_words=0, one_question=False)
+    assert kept == long and not done
+
+
+async def test_sanitizer_uses_call_config_limits():
+    pushed = []
+    sanitizer = SpeechSanitizer(max_words=3, one_question=False)
+
+    async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+        pushed.append(frame)
+
+    sanitizer.push_frame = capture
+    for frame in [LLMFullResponseStartFrame(), LLMTextFrame("One two three four. "), LLMTextFrame("Dropped.")]:
+        await sanitizer.process_frame(frame, FrameDirection.DOWNSTREAM)
+    texts = [f.text for f in pushed if isinstance(f, LLMTextFrame)]
+    assert texts == ["One two three four."]

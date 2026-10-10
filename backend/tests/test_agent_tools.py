@@ -1,11 +1,13 @@
-"""Tool handlers enforce the safety rails without relying on the LLM."""
+"""Built-in end_call guard + webhook tools (via a local httpx mock transport)."""
+import json
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.agent import tools
 from app.agent.state import CallState
-from app.core.store import init_db
+from app.agents.schema import AgentConfig, WebhookTool
 
 
 class FakeContext:
@@ -19,153 +21,191 @@ class FakeContext:
         self.messages.append({"role": "user", "content": text})
 
 
-def make_params(state: CallState):
+class FakeLLM:
+    def __init__(self):
+        self.frames = []
+
+    async def push_frame(self, frame):
+        self.frames.append(frame)
+
+
+def make_params(state: CallState, arguments=None, llm=None):
     results = []
 
     async def result_callback(result, properties=None):
         results.append(result)
 
     params = SimpleNamespace(
-        app_resources=state, result_callback=result_callback, pipeline_worker=None, llm=None, context=FakeContext()
+        app_resources=state,
+        arguments=arguments or {},
+        result_callback=result_callback,
+        pipeline_worker=None,
+        llm=llm,
+        context=FakeContext(),
     )
     return params, results
 
 
 @pytest.fixture
-async def state():
-    await init_db()
-    return CallState(session_id="test-session")
+def state():
+    return CallState(session_id="call-1", agent_id="agent-1", agent_version=3, variables={"name": "Ronit"})
 
 
-async def test_booking_requires_verification(state):
-    params, results = make_params(state)
-    await tools.book_appointment(params, slot_id="dr-patel|2030-01-01T09:00", visit_type="follow_up", reason="x")
-    assert results[-1]["error"] == "not_verified"
+def tool(**kw):
+    return WebhookTool(**{"name": "lookup", "description": "Look something up", "url": "https://hooks.test/lookup", **kw})
 
 
-async def test_verify_unknown_patient(state):
-    params, results = make_params(state)
-    params.context.caller_says("Nobody Here, 1990")
-    await tools.verify_patient(params, "1990-01-01", "Nobody", "Here")
-    assert results[-1]["found"] is False
-    assert not state.verified
+# ── end_call ──────────────────────────────────────────────────────────────────
 
-
-async def test_bad_date_is_reported_not_raised(state):
-    params, results = make_params(state)
-    params.context.caller_says("Jordan Lee")
-    await tools.verify_patient(params, "March 3rd", "Jordan", "Lee")
-    assert "error" in results[-1]
-
-
-async def test_invented_name_is_rejected(state):
-    params, results = make_params(state)
-    params.context.caller_says("Okay, uh, my name is")
-    await tools.verify_patient(params, "2004-04-01", "John", "Doe")
-    assert results[-1]["error"] == "name_not_heard"
-
-
-async def test_full_booking_flow(state):
-    params, results = make_params(state)
-    params.context.caller_says("It's Jordan Lee, born March 3rd 1988")
-    await tools.verify_patient(params, "1988-03-03", "Jordan", "lee")
-    assert results[-1]["found"] is True and state.verified
-
-    await tools.check_availability(params, visit_type="annual_physical", time_of_day="morning")
-    slots = results[-1]["slots"]
-    assert slots and all(s["starts_at"][11:13] < "12" for s in slots)
-
-    # Consent guard: can't book in the same turn the slots were offered.
-    await tools.book_appointment(params, slot_id=slots[0]["slot_id"], visit_type="annual_physical", reason="physical")
-    assert results[-1]["error"] == "caller_has_not_chosen"
-    # Small talk or a stray fragment doesn't count as choosing a time.
-    params.context.caller_says("Hello.")
-    params.context.caller_says("3.")
-    await tools.book_appointment(params, slot_id=slots[0]["slot_id"], visit_type="annual_physical", reason="physical")
-    assert results[-1]["error"] == "caller_has_not_chosen"
-    params.context.caller_says("The first one works.")
-
-    # Can't book a slot the agent never offered.
-    await tools.book_appointment(params, slot_id="dr-patel|2031-01-07T09:00", visit_type="annual_physical", reason="physical")
-    assert results[-1]["error"] == "unknown_slot"
-
-    slot = slots[0]
-    await tools.book_appointment(params, slot_id=slot["slot_id"], visit_type="annual_physical", reason="physical")
-    assert results[-1]["booked"] is True
-
-    # Same slot can't be double-booked.
-    await tools.book_appointment(params, slot_id=slot["slot_id"], visit_type="annual_physical", reason="physical")
-    assert results[-1]["error"] == "slot_taken"
-
-    assert state.record.outcome == "booked"
-    assert [s["code"] for s in state.record.stages] == ["verified", "slots_offered", "booked"]
-    assert any(a["kind"] == "booked" for a in state.actions)
-
-
-async def test_cancel_only_own_appointments(state):
-    params, results = make_params(state)
-    params.context.caller_says("Priya Shah, November 21 1975")
-    await tools.verify_patient(params, "1975-11-21", "Priya", "Shah")
-    upcoming = results[-1]["upcoming_appointments"]
-    assert upcoming
-    params.context.caller_says("Please cancel my physical")
-    await tools.cancel_appointment(params, appointment_id="someone-elses")
-    assert results[-1]["error"] == "not_found"
-    await tools.cancel_appointment(params, appointment_id=upcoming[0]["appointment_id"])
-    assert results[-1]["cancelled"] is True
-
-
-async def test_choice_must_match_the_slot(state):
-    from datetime import datetime
-
-    params, results = make_params(state)
-    params.context.caller_says("Jordan Lee, 1988")
-    await tools.verify_patient(params, "1988-03-03", "Jordan", "Lee")
-    await tools.check_availability(params, visit_type="annual_physical")
-    first, second = results[-1]["slots"]
-    day2 = datetime.fromisoformat(second["starts_at"]).strftime("%A")
-    params.context.caller_says(f"{day2} please")
-    # Caller named the second slot's day → booking the first must be refused...
-    if datetime.fromisoformat(first["starts_at"]).strftime("%A") != day2:
-        await tools.book_appointment(params, slot_id=first["slot_id"], visit_type="annual_physical", reason="x")
-        assert results[-1]["error"] == "caller_has_not_chosen"
-    # ...and booking the one they named succeeds.
-    await tools.book_appointment(params, slot_id=second["slot_id"], visit_type="annual_physical", reason="x")
-    assert results[-1]["booked"] is True
-
-
-async def test_registration_is_idempotent(state):
-    params, results = make_params(state)
-    params.context.caller_says("Ronit Jain, born April 1 2004, I'm new")
-    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
-    assert results[-1]["error"] == "verify_first"
-    await tools.verify_patient(params, "2004-04-01", "Ronit", "Jain")
-    assert results[-1]["found"] is False
-    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
-    first_id = state.patient_id
-    await tools.register_new_patient(params, "Ronit", "Jain", "2004-04-01", "9999999999")
-    assert results[-1]["already_registered"] is True
-    assert state.patient_id == first_id
-    assert sum(1 for a in state.actions if a["title"] == "New patient registered") == 1
-
-
-async def test_cannot_hang_up_until_caller_is_done(state):
-    params, results = make_params(state)
-    params.context.caller_says("I need to book something")
-    await tools.end_call(params, farewell="Bye!")
+async def test_end_call_refused_until_caller_is_done(state):
+    llm = FakeLLM()
+    params, results = make_params(state, {"farewell": "Bye!"}, llm)
+    params.context.caller_says("Can you also check Friday?")
+    await tools.end_call(params)
     assert results[-1]["error"] == "caller_not_done"
+    assert not state.ending and llm.frames == []
 
 
-async def test_verify_by_phone_when_name_is_misheard(state):
+async def test_end_call_hangs_up_after_closing(state):
+    llm = FakeLLM()
+    params, results = make_params(state, {"farewell": "Take care!"}, llm)
+    params.context.caller_says("No, that's all, thanks.")
+    await tools.end_call(params)
+    assert results[-1] == {"ended": True} and state.ending
+    assert [type(f).__name__ for f in llm.frames] == ["TTSSpeakFrame", "EndWorkerFrame"]
+    assert llm.frames[0].text == "Take care!"
+    assert state.record.has_stage("ended_by_agent")
+    assert state.record.transcript[-1]["role"] == "tool"
+
+
+# ── webhook tools ─────────────────────────────────────────────────────────────
+
+async def test_webhook_post_success(state):
+    seen = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["auth"] = request.headers.get("authorization")
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"slots": ["10 AM"]})
+
+    llm = FakeLLM()
+    t = tool(headers={"Authorization": "Bearer s3cret"}, speak_on_start="One moment.")
+    handler = tools.make_webhook_handler(t, transport=httpx.MockTransport(handle))
+    params, results = make_params(state, {"date": "2030-01-02"}, llm)
+    await handler(params)
+
+    assert results[-1] == {"slots": ["10 AM"]}
+    assert seen["method"] == "POST" and seen["auth"] == "Bearer s3cret"
+    assert seen["body"] == {
+        "tool": "lookup",
+        "arguments": {"date": "2030-01-02"},
+        "call": {"id": "call-1", "agent_id": "agent-1", "variables": {"name": "Ronit"}},
+    }
+    # speak_on_start plays while the request runs, without touching the context.
+    assert llm.frames[0].text == "One moment." and llm.frames[0].append_to_context is False
+    rec = state.record
+    assert rec.outcome == "tool_used"
+    assert rec.stages[-1]["code"] == "tool_called" and rec.stages[-1]["name"] == "lookup"
+    line = rec.transcript[-1]
+    assert line["role"] == "tool" and line["data"]["ok"] is True
+    # The card the browser gets carries no arguments or results.
+    assert state.actions[-1]["detail"].startswith("200 · ")
+    assert "2030" not in json.dumps(state.actions) and "10 AM" not in json.dumps(state.actions)
+
+
+async def test_webhook_get_sends_query_params(state):
+    seen = {}
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen["method"] = request.method
+        seen["params"] = dict(request.url.params)
+        seen["body"] = request.content
+        return httpx.Response(200, json={"ok": True})
+
+    handler = tools.make_webhook_handler(tool(method="GET"), transport=httpx.MockTransport(handle))
+    params, results = make_params(state, {"city": "Pune", "party_size": 4, "vip": True})
+    await handler(params)
+    assert results[-1] == {"ok": True}
+    assert seen["method"] == "GET" and seen["body"] == b""
+    assert seen["params"] == {
+        "city": "Pune", "party_size": "4", "vip": "true", "tool": "lookup", "call_id": "call-1", "agent_id": "agent-1"
+    }
+
+
+async def test_webhook_non_json_is_wrapped(state):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="Booked for 4 people."))
+    handler = tools.make_webhook_handler(tool(), transport=transport)
     params, results = make_params(state)
-    # ASR mangled the name, but the mobile number + date of birth identify the chart.
-    params.context.caller_says("It's Jordan Lea, my number is 415 555 0181, born March 3 1988")
-    await tools.verify_patient(params, "1988-03-03", "Jordan", "Lea", phone_number="4155550181")
-    assert results[-1]["found"] is True and state.verified
+    await handler(params)
+    assert results[-1] == {"result": "Booked for 4 people."}
 
 
-async def test_phone_must_be_heard(state):
+async def test_webhook_timeout_is_an_error_result(state):
+    def handle(request):
+        raise httpx.ReadTimeout("slow", request=request)
+
+    handler = tools.make_webhook_handler(tool(timeout_secs=2), transport=httpx.MockTransport(handle))
     params, results = make_params(state)
-    params.context.caller_says("born March 3 1988")
-    await tools.verify_patient(params, "1988-03-03", phone_number="4155550181")
-    assert results[-1]["error"] == "number_not_heard"
+    await handler(params)  # must not raise
+    assert "timed out" in results[-1]["error"]
+    assert state.record.outcome is None  # a failed tool isn't "tool_used"
+    assert state.record.stages[-1]["code"] == "tool_failed"
+    assert state.actions[-1]["detail"].startswith("Timed out")
+
+
+async def test_webhook_http_error_and_unreachable(state):
+    handler = tools.make_webhook_handler(
+        tool(), transport=httpx.MockTransport(lambda r: httpx.Response(503, json={"message": "down"}))
+    )
+    params, results = make_params(state)
+    await handler(params)
+    assert results[-1]["error"] == "The tool returned HTTP 503." and results[-1]["response"] == {"message": "down"}
+
+    def refuse(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    handler = tools.make_webhook_handler(tool(), transport=httpx.MockTransport(refuse))
+    await handler(params)
+    assert results[-1] == {"error": "The tool could not be reached."}
+
+
+async def test_large_responses_are_truncated(state):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, json={"blob": "x" * 10_000}))
+    result, meta = await tools.call_webhook(tool(), {}, {"id": "c"}, transport=transport)
+    assert meta["ok"] and result["truncated"] and len(result["result"]) == tools.MAX_RESULT_CHARS
+
+
+# ── assembly ──────────────────────────────────────────────────────────────────
+
+def test_build_tools_schemas_and_handlers():
+    cfg = AgentConfig(
+        tools=[
+            tool(parameters={"type": "object", "properties": {"date": {"type": "string"}}, "required": ["date", "ghost"]}),
+            tool(name="disabled_one", enabled=False),
+        ]
+    )
+    schema, handlers = tools.build_tools(cfg)
+    names = [s.name for s in schema.standard_tools]
+    assert names == ["lookup", "end_call"] and set(handlers) == {"lookup", "end_call"}
+    lookup = schema.standard_tools[0]
+    assert lookup.properties == {"date": {"type": "string"}} and lookup.required == ["date"]
+
+
+def test_no_tools_at_all():
+    cfg = AgentConfig()
+    cfg.call.end_call_enabled = False
+    assert tools.build_tools(cfg) == (None, {})
+
+
+def test_register_tools_options():
+    calls = []
+
+    class LLM:
+        def register_function(self, name, handler, **kw):
+            calls.append((name, kw))
+
+    cfg = AgentConfig(tools=[tool(timeout_secs=8)])
+    _, handlers = tools.build_tools(cfg)
+    tools.register_tools(LLM(), cfg, handlers)
+    assert dict(calls) == {"lookup": {"timeout_secs": 13}, "end_call": {"cancel_on_interruption": False}}

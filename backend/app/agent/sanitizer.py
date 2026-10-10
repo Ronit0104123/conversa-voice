@@ -3,17 +3,18 @@ Speech sanitizer: sits between the LLM and TTS.
 
 Some open models (gpt-oss via Ollama in particular) occasionally write a tool
 call into their spoken reply instead of making a real tool call, e.g.
-`{"name":"verify_patient","arguments":{...}}`, or emit runs of dots. None of
+`{"name":"book_table","arguments":{...}}`, or emit runs of dots. None of
 that should ever be spoken or shown, and the guessed arguments in a leaked
 call can't be trusted, so it is dropped rather than executed.
 
 Works on streamed tokens: JSON can span many LLMTextFrames, so we track brace
 depth across frames within one response.
 
-It also keeps replies phone-short no matter what the model writes: a reply
-ends at its first question (one question per turn), or at the first sentence
-end after ~35 words. The rest is dropped, so the caller never hears a
-monologue and the conversation history holds only what was actually said.
+It also keeps replies voice-short no matter what the model writes, per the
+agent's CallConfig: a reply ends at its first question (one_question_per_turn)
+and/or at the first sentence end after `max_reply_words` words (0 = no cap).
+The rest is dropped, so the caller never hears a monologue and the
+conversation history holds only what was actually said.
 """
 from __future__ import annotations
 
@@ -30,17 +31,17 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 _DOT_RUN = re.compile(r"(?:\s*\.){3,}")
-MAX_WORDS = 35
 _CONTROL_TOKENS = re.compile(r"<\|[^|>]*\|>|```(?:json)?")
 
 
-def limit_reply(chunk: str, said_so_far: str, max_words: int = MAX_WORDS) -> tuple[str, bool]:
-    """Trim `chunk` so the reply ends at its first question mark, or at the first
-    sentence end once it passes `max_words`. Returns (kept_text, reply_done)."""
+def limit_reply(chunk: str, said_so_far: str, max_words: int = 0, one_question: bool = True) -> tuple[str, bool]:
+    """Trim `chunk` so the reply ends at its first question mark (one_question),
+    or at the first sentence end once it passes `max_words` (0 = no word cap).
+    Returns (kept_text, reply_done)."""
     for i, ch in enumerate(chunk):
-        if ch == "?":
+        if ch == "?" and one_question:
             return chunk[: i + 1], True
-        if ch in ".!" and len((said_so_far + chunk[:i]).split()) >= max_words:
+        if max_words and ch in ".!?" and len((said_so_far + chunk[:i]).split()) >= max_words:
             # Don't cut inside numbers / abbreviations ("4.5", "Dr.") – need a space or end next.
             nxt = chunk[i + 1 : i + 2]
             if nxt in ("", " ", "\n"):
@@ -66,8 +67,12 @@ def clean_chunk(text: str, depth: int) -> tuple[str, int]:
 
 
 class SpeechSanitizer(FrameProcessor):
-    def __init__(self, **kwargs) -> None:
+    """Between LLM and TTS: drop leaked tool JSON / junk, enforce reply length."""
+
+    def __init__(self, max_words: int = 0, one_question: bool = True, **kwargs) -> None:
         super().__init__(**kwargs)
+        self._max_words = max(0, int(max_words))
+        self._one_question = one_question
         self._depth = 0
         self._last_char = ""
         self._said = ""
@@ -84,7 +89,7 @@ class SpeechSanitizer(FrameProcessor):
             if self._done:
                 return
             cleaned, self._depth = clean_chunk(frame.text, self._depth)
-            cleaned, self._done = limit_reply(cleaned, self._said)
+            cleaned, self._done = limit_reply(cleaned, self._said, self._max_words, self._one_question)
             self._said += cleaned
             # Avoid ".." when a dot run was collapsed right after a period.
             if cleaned.startswith(".") and self._last_char == ".":

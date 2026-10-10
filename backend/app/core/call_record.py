@@ -18,13 +18,14 @@ from app.core.store import CallRepo
 if TYPE_CHECKING:
     from app.core.writer import CallWriter
 
-# Stronger outcomes win over weaker ones (a booking beats "info").
-_OUTCOME_PRIORITY = ["transferred", "booked", "rescheduled", "cancelled", "refill", "info"]
+# Outcomes, strongest first: one that says more about the call wins over a
+# weaker one (a successful tool call beats a plain "completed"; an error beats
+# a normal ending). `completed` / `abandoned` are only defaults at hang-up.
+OUTCOMES = ["transferred", "tool_used", "error", "time_limit", "idle_timeout", "completed", "abandoned"]
 
 # Stage codes recorded on the call (in order of occurrence):
-#   connected, identified_by_phone, verified, not_found, registered,
-#   slots_offered, booked, rescheduled, cancelled, refill_requested,
-#   transferred, emergency, ended_by_agent, caller_idle, time_cap, ended
+#   connected, tool_called (name), tool_failed (name, error), idle_check,
+#   idle_timeout, time_limit, ended_by_agent, error (detail), ended
 
 
 def _now() -> datetime:
@@ -48,14 +49,20 @@ class CallRecord:
         channel: str = "web",
         caller_number: Optional[str] = None,
         stack: Optional[Dict[str, Any]] = None,
+        agent_id: Optional[str] = None,
+        agent_version: Optional[int] = None,
+        agent_name: Optional[str] = None,
     ) -> None:
         self.call_id = call_id
         self.channel = channel
         self.caller_number = caller_number
+        self.agent_id = agent_id
+        self.agent_version = agent_version
+        # Display name, for the post-call webhook only (the row keys on agent_id).
+        self.agent_name = agent_name
         self.stack: Dict[str, Any] = stack or {}
         self.started_at = _now()
         self.ended_at: Optional[datetime] = None
-        self.patient_id: Optional[str] = None
         self.outcome: Optional[str] = None
         self.stages: List[Dict[str, Any]] = []
         self.transcript: List[Dict[str, Any]] = []
@@ -79,7 +86,9 @@ class CallRecord:
         self.checkpoint()
 
     def mark_stage(self, code: str, **detail: Any) -> None:
-        if self.stages and self.stages[-1]["code"] == code:
+        """Append a stage; an exact repeat of the previous one is ignored."""
+        last = self.stages[-1] if self.stages else None
+        if last and last["code"] == code and {k: v for k, v in last.items() if k not in ("code", "at")} == detail:
             return
         self.stages.append({"code": code, "at": _iso(_now()), **detail})
 
@@ -87,9 +96,9 @@ class CallRecord:
         return any(s["code"] == code for s in self.stages)
 
     def set_outcome(self, outcome: str) -> None:
-        if outcome not in _OUTCOME_PRIORITY:
+        if outcome not in OUTCOMES:
             return
-        if self.outcome is None or _OUTCOME_PRIORITY.index(outcome) < _OUTCOME_PRIORITY.index(self.outcome):
+        if self.outcome is None or OUTCOMES.index(outcome) < OUTCOMES.index(self.outcome):
             self.outcome = outcome
 
     def add_latency(self, ms: float) -> None:
@@ -124,8 +133,7 @@ class CallRecord:
         """Final save at hang-up, after every queued write has landed."""
         self.ended_at = _now()
         self.mark_stage(reason)
-        if self.outcome is None:
-            self.outcome = "info" if self.turn_count else "abandoned"
+        self.set_outcome("completed" if self.turn_count else "abandoned")
         if self._writer is not None:
             self._writer.submit(self._save)
             await self._writer.close()
@@ -139,20 +147,58 @@ class CallRecord:
         out["stages"] = {k: round(statistics.median(v), 1) for k, v in self.stage_ms.items() if v}
         return out
 
+    def duration_secs(self) -> Optional[float]:
+        return round((self.ended_at - self.started_at).total_seconds(), 1) if self.ended_at else None
+
     def fields(self) -> Dict[str, Any]:
-        duration = round((self.ended_at - self.started_at).total_seconds(), 1) if self.ended_at else None
-        usage = {k: round(v, 6) for k, v in self.usage.items()}
         return {
+            "agent_id": self.agent_id,
+            "agent_version": self.agent_version,
             "ended_at": self.ended_at,
-            "duration_secs": duration,
+            "duration_secs": self.duration_secs(),
             "channel": self.channel,
             "caller_number": self.caller_number,
-            "patient_id": self.patient_id,
             "outcome": self.outcome,
             "stages": list(self.stages),
             "transcript": list(self.transcript),
             "turn_count": self.turn_count,
             "metrics": self.metrics(),
-            "usage": usage,
+            "usage": {k: round(v, 6) for k, v in self.usage.items()},
             "stack": self.stack,
+        }
+
+    # ── reporting ─────────────────────────────────────────────────────────────
+    def summary(self) -> Dict[str, Any]:
+        """The call as a CallSummary (same shape as GET /api/calls)."""
+        metrics = self.metrics()
+        cost = self.usage.get("cost_usd")
+        return {
+            "id": self.call_id,
+            "agent_id": self.agent_id,
+            "agent_name": self.agent_name,
+            "agent_version": self.agent_version,
+            "started_at": _iso(self.started_at),
+            "ended_at": _iso(self.ended_at) if self.ended_at else None,
+            "channel": self.channel,
+            "caller_number": self.caller_number,
+            "outcome": self.outcome,
+            "stages": [s["code"] for s in self.stages],
+            "duration_secs": self.duration_secs(),
+            "turn_count": self.turn_count,
+            "latency_p50_ms": metrics.get("p50_ms"),
+            "latency_p95_ms": metrics.get("p95_ms"),
+            "estimated_cost_usd": round(cost, 6) if cost else None,
+            "stack": self.stack,
+        }
+
+    def webhook_payload(self, variables: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """Body of the post-call webhook (event "call.ended")."""
+        return {
+            "event": "call.ended",
+            "call": self.summary(),
+            "transcript": list(self.transcript),
+            "stages": list(self.stages),
+            "metrics": self.metrics(),
+            "usage": {k: round(v, 6) for k, v in self.usage.items()},
+            "variables": dict(variables or {}),
         }

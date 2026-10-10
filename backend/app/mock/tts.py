@@ -1,5 +1,5 @@
 """
-Mock TTS service for Conversa Ai.
+Mock TTS service for Conversa.
 
 Subclasses Pipecat's TTSService, so sentence aggregation, TTSStarted/Stopped,
 word-level TTSTextFrames (which feed the transcript and LLM context),

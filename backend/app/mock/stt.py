@@ -1,8 +1,8 @@
 """
-Mock STT service for Conversa Ai.
+Mock STT service for Conversa.
 
 Each time the caller stops talking (VAD stop, broadcast upstream by the user
-aggregator), emits the next line of a scripted patient call as interim +
+aggregator), emits the next line of a scripted caller as interim +
 final transcripts — the same frames DeepgramSTTService produces.
 
 Audio frames pass straight through so VAD and turn detection downstream keep
@@ -31,10 +31,9 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 logger = structlog.get_logger(__name__)
 
 _DEFAULT_PHRASES = [
-    "Hi, I'd like to book an appointment please.",
-    "It's Jordan Lee, date of birth March third, 1988.",
-    "Just my annual physical. Something next week in the morning would be great.",
-    "Yes, the first one works.",
+    "Hi, what can you help me with?",
+    "Can you tell me a bit more about that?",
+    "Great, tomorrow morning works for me.",
     "No, that's everything. Thank you!",
 ]
 

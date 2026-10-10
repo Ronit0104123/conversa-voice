@@ -4,8 +4,9 @@ End-to-end smoke test against a RUNNING server (make dev / make backend).
     make smoke                       # http://localhost:7860
     BASE=https://api.example.com make smoke
 
-Checks every HTTP route (happy path + bad input), CORS, and a full WebRTC call
-(handshake → greeting → caller turn → agent reply), and prints latency.
+Checks every HTTP route (happy path + bad input): agents CRUD and versioning,
+catalog, templates, calls, demo tools, CORS; then a full WebRTC call with the
+demo agent (handshake → greeting → caller turn → agent reply), and prints latency.
 """
 from __future__ import annotations
 
@@ -48,25 +49,71 @@ def http_checks(c: httpx.Client) -> None:
 
     r = c.get("/api/config")
     cfg = r.json()
-    check(r.status_code == 200 and {"stack", "clinic", "features"} <= cfg.keys(), "GET /api/config shape")
+    check(r.status_code == 200 and {"stack", "features"} <= cfg.keys(), "GET /api/config shape")
     check(not any(s in r.text for s in ("sk-", "gsk_", "API_KEY")), "GET /api/config leaks no secrets")
-    stack = cfg["stack"]
-    print(f"   stack: STT={stack['stt']['provider']}  LLM={stack['llm']['provider']}:{stack['llm']['model']}  TTS={stack['tts']['provider']}")
+
+    r = c.get("/api/public/demo")
+    demo = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and demo.get("agent_id") == "demo", "GET /api/public/demo")
+    check("system_prompt" not in r.text, "public demo exposes no prompt")
+    if demo:
+        s = demo["stack"]
+        print(f"   demo stack: STT={s['stt']['provider']}  LLM={s['llm']['provider']}:{s['llm']['model']}  TTS={s['tts']['provider']}:{s['tts']['voice']}")
+
+    r = c.get("/api/catalog")
+    cat = r.json() if r.status_code == 200 else {}
+    check(r.status_code == 200 and {"stt", "llm", "tts"} <= cat.keys(), "GET /api/catalog")
+    if cat:
+        missing = [f"{svc}:{p['id']}" for svc in ("stt", "llm", "tts") for p in cat[svc] if not p["key_present"]]
+        print(f"   providers without a key (would use mock): {', '.join(missing) or 'none'}")
+    r = c.get("/api/templates")
+    check(r.status_code == 200 and len(r.json()["templates"]) >= 5, "GET /api/templates")
 
     r = c.get("/api/stats")
     check(r.status_code == 200 and "total_calls" in r.json(), "GET /api/stats")
 
-    r = c.get("/api/sessions?limit=5")
-    check(r.status_code == 200 and isinstance(r.json()["sessions"], list), "GET /api/sessions")
-    r = c.get("/api/sessions?limit=100000")
-    check(r.status_code == 200 and len(r.json()["sessions"]) <= 200, "GET /api/sessions caps limit at 200")
-    r = c.get("/api/sessions/does-not-exist")
-    check(r.status_code == 404, "GET /api/sessions/{bad id} → 404")
+    # Agent lifecycle on a throwaway agent.
+    r = c.post("/api/agents", json={"name": "Smoke test agent", "template_id": "appointment_booking"})
+    check(r.status_code == 201 and r.json().get("version") == 1, "POST /api/agents (from template) → 201")
+    if r.status_code == 201:
+        agent = r.json()
+        aid, config = agent["id"], agent["config"]
+        config["turn_taking"]["interruption_min_words"] = 2
+        r = c.put(f"/api/agents/{aid}", json={"config": config})
+        check(r.status_code == 200 and r.json()["version"] == 2, "PUT /api/agents/{id} config → version 2")
+        r = c.put(f"/api/agents/{aid}", json={"config": {"turn_taking": {"interruption_min_words": 99}}})
+        check(r.status_code == 422, "PUT /api/agents/{id} invalid config → 422")
+        r = c.get(f"/api/agents/{aid}/versions")
+        check(r.status_code == 200 and [v["version"] for v in r.json()["versions"]] == [2, 1], "GET versions")
+        r = c.get(f"/api/agents/{aid}/prompt")
+        check(r.status_code == 200 and "Studio Lumen" in r.json()["system_prompt"], "GET rendered prompt")
+        r = c.post(f"/api/agents/{aid}/duplicate")
+        check(r.status_code == 201 and r.json()["name"].endswith("(copy)"), "POST duplicate → 201")
+        if r.status_code == 201:
+            c.delete(f"/api/agents/{r.json()['id']}")
+        r = c.delete(f"/api/agents/{aid}")
+        check(r.status_code == 200 and r.json() == {"ok": True}, "DELETE /api/agents/{id}")
+        check(c.get(f"/api/agents/{aid}").status_code == 404, "deleted agent → 404")
+    r = c.delete("/api/agents/demo")
+    check(r.status_code == 409, "DELETE demo agent → 409")
 
-    r = c.get("/api/appointments")
-    appts = r.json()["appointments"]
-    check(r.status_code == 200, "GET /api/appointments")
-    check(all(a["patient"].endswith(".") and "dob" not in a for a in appts), "appointments are PHI-minimised")
+    r = c.get("/api/calls?limit=5")
+    check(r.status_code == 200 and isinstance(r.json()["calls"], list), "GET /api/calls")
+    r = c.get("/api/calls?limit=100000")
+    check(r.status_code == 200 and len(r.json()["calls"]) <= 200, "GET /api/calls caps limit at 200")
+    r = c.get("/api/calls?agent_id=demo&limit=5")
+    check(r.status_code == 200 and all(x["agent_id"] == "demo" for x in r.json()["calls"]), "GET /api/calls?agent_id filters")
+    r = c.get("/api/calls/does-not-exist")
+    check(r.status_code == 404, "GET /api/calls/{bad id} → 404")
+
+    # Built-in demo tools (public; what the demo agent calls mid-conversation).
+    r = c.post("/api/demo-tools/check_availability", json={"arguments": {"time_of_day": "afternoon"}})
+    slots = r.json().get("slots", []) if r.status_code == 200 else []
+    check(bool(slots), "POST /api/demo-tools/check_availability", slots[0]["spoken"] if slots else r.text[:80])
+    r = c.post("/api/demo-tools/check_availability", content="{not json", headers={"content-type": "application/json"})
+    check(r.status_code == 200, "demo tool with malformed JSON → 200, no crash")
+    r = c.post("/api/demo-tools/book_appointment", json={"arguments": {"slot_id": "nope", "name": "Smoke"}})
+    check(r.status_code == 200 and r.json().get("error") == "invalid_slot", "demo book_appointment bad slot → error")
 
     r = c.post("/api/leads", json={"name": "Smoke Test", "email": "smoke@example.com", "organization": "QA"})
     check(r.status_code == 201 and r.json().get("ok"), "POST /api/leads valid → 201")
@@ -85,7 +132,7 @@ def http_checks(c: httpx.Client) -> None:
     )
     check(r.status_code == 200 and "access-control-allow-origin" in r.headers, "CORS preflight /start")
 
-    r = c.post("/start", json={"transport": "webrtc"})
+    r = c.post("/start", json={"transport": "webrtc", "body": {"agent_id": "demo"}})
     check(r.status_code == 200 and "sessionId" in r.json(), "POST /start (webrtc)")
     r = c.post("/start", json={"transport": "carrier-pigeon"})
     check(r.status_code == 400, "POST /start unknown transport → 400")
@@ -103,7 +150,8 @@ async def call_check() -> None:
         return
 
     async with httpx.AsyncClient(base_url=BASE, timeout=30, headers=ADMIN) as c:
-        sid = (await c.post("/start", json={"transport": "webrtc"})).json()["sessionId"]
+        start = {"transport": "webrtc", "body": {"agent_id": "demo"}}
+        sid = (await c.post("/start", json=start)).json()["sessionId"]
         pc = RTCPeerConnection()
         pc.addTrack(AudioStreamTrack())  # silence
         dc = pc.createDataChannel("rtvi")
@@ -143,7 +191,7 @@ async def call_check() -> None:
         await asyncio.sleep(0.5)
         sent = time.monotonic() - t0
         dc.send(json.dumps({"label": "rtvi-ai", "type": "send-text", "id": "2",
-                            "data": {"content": "What are your hours on Saturday?", "options": {"run_immediately": True}}}))
+                            "data": {"content": "What can I build with Conversa?", "options": {"run_immediately": True}}}))
         for _ in range(60):
             if "reply_audio" in events:
                 break
@@ -156,11 +204,14 @@ async def call_check() -> None:
         d = {}
         for _ in range(30):  # the call summary is saved after hang-up
             await asyncio.sleep(0.5)
-            d = (await c.get(f"/api/sessions/{sid}")).json()
-            if d.get("session", {}).get("ended_at"):
+            r = await c.get(f"/api/calls/{sid}")
+            d = r.json() if r.status_code == 200 else {}
+            if d.get("call", {}).get("ended_at"):
                 break
+        call = d.get("call", {})
         check(len(d.get("transcript", [])) >= 2, "call transcript persisted", f"{len(d.get('transcript', []))} lines")
-        check(bool(d["session"].get("ended_at")), "session closed with duration", f"{d['session'].get('duration_secs')}s")
+        check(bool(call.get("ended_at")), "call closed with duration", f"{call.get('duration_secs')}s")
+        check(call.get("agent_id") == "demo", "call recorded against the demo agent", f"agent_id={call.get('agent_id')}")
 
 
 def main() -> int:
@@ -170,7 +221,7 @@ def main() -> int:
             http_checks(c)
         if ADMIN:
             with httpx.Client(base_url=BASE, timeout=15) as anon:
-                r = anon.get("/api/sessions")
+                r = anon.get("/api/calls")
                 check(r.status_code == 401, "private data needs the admin token", f"anonymous → {r.status_code}")
     except httpx.ConnectError:
         print(f"✗ Server not reachable at {BASE}. Start it with `make dev`.")

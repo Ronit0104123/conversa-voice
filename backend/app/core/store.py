@@ -1,14 +1,14 @@
 """
-Conversa Ai — persistence layer (SQLAlchemy async, PostgreSQL via asyncpg).
+Conversa — persistence layer (SQLAlchemy async, PostgreSQL via asyncpg).
 
 Four tables:
-  patients      — customer records (the EHR / PM stand-in); looked up by caller
-                  phone at the start of a call
-  calls         — ONE row per call: stage codes, outcome, full transcript,
-                  actions, latency summary and usage, as JSONB documents
-  appointments  — bookings; a partial unique index makes double-booking a
-                  provider's slot impossible, even under concurrent calls
-  leads         — "book a demo" requests from the website
+  agents          — one row per voice agent; `config` is the AgentConfig JSON
+                    document (app/agents/schema.py), `version` its current version
+  agent_versions  — an immutable copy of every saved config (history / rollback)
+  calls           — ONE row per call: which agent (and version) served it, stage
+                    codes, outcome, full transcript, latency summary and usage,
+                    as JSONB documents
+  leads           — "book a demo" requests (website form + the save_lead demo tool)
 
 A call is written twice (created at start, saved at the end) plus small
 checkpoints after actions, instead of one row per transcript line.
@@ -24,16 +24,16 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
+import structlog
 from sqlalchemy import (
     JSON,
-    Index,
-    Date,
+    Boolean,
     DateTime,
     Float,
-    ForeignKey,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     inspect,
     select,
@@ -42,9 +42,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, defer, mapped_column
 
 from app.config import database_url
+
+logger = structlog.get_logger(__name__)
 
 
 def _utcnow() -> datetime:
@@ -65,20 +67,53 @@ class Base(DeclarativeBase):
     pass
 
 
+class Agent(Base):
+    """A voice agent: its current config document plus deployment settings."""
+    __tablename__ = "agents"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: uuid.uuid4().hex)
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    # AgentConfig.model_dump() — validated on the way in and out (app/agents/repo.py).
+    config: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # Anyone may start a web call with a public agent (only the landing-page demo).
+    is_public: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Inbound phone calls to these numbers are answered by this agent.
+    phone_numbers: Mapped[List] = mapped_column(JSONDoc, default=list)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+
+class AgentVersion(Base):
+    """Immutable snapshot of an agent's config at one version."""
+    __tablename__ = "agent_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    agent_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    config: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    __table_args__ = (UniqueConstraint("agent_id", "version", name="uq_agent_versions_agent_version"),)
+
+
 class Call(Base):
     """One call = one document-style record (the "call report")."""
     __tablename__ = "calls"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
+    agent_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
+    agent_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_secs: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     channel: Mapped[str] = mapped_column(String, default="web")  # web | phone
     caller_number: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    patient_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
-    # booked | rescheduled | cancelled | refill | transferred | info | abandoned
+    # completed | tool_used | transferred | abandoned | idle_timeout | time_limit | error
     outcome: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
-    # Stage codes in order, e.g. [{"code": "verified", "at": "..."}, {"code": "booked", ...}]
+    # Stage codes in order, e.g. [{"code": "connected", "at": "..."}, {"code": "tool_called", ...}]
     stages: Mapped[List] = mapped_column(JSONDoc, default=list)
     # [{"role": "user"|"assistant"|"tool", "text": ..., "at": ..., "interrupted"?, "data"?}]
     transcript: Mapped[List] = mapped_column(JSONDoc, default=list)
@@ -91,54 +126,8 @@ class Call(Base):
     stack: Mapped[Dict] = mapped_column(JSONDoc, default=dict)
 
 
-class Patient(Base):
-    """Demo patient record (stands in for the EHR / PM system)."""
-    __tablename__ = "patients"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    first_name: Mapped[str] = mapped_column(String, nullable=False)
-    last_name: Mapped[str] = mapped_column(String, nullable=False)
-    dob: Mapped[date] = mapped_column(Date, nullable=False)
-    phone: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
-    insurance: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    primary_provider_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    medications: Mapped[Optional[List]] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class Appointment(Base):
-    """A booked visit."""
-    __tablename__ = "appointments"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
-    patient_id: Mapped[str] = mapped_column(String, ForeignKey("patients.id"), nullable=False, index=True)
-    provider_id: Mapped[str] = mapped_column(String, nullable=False)
-    visit_type: Mapped[str] = mapped_column(String, nullable=False)
-    reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    # Naive local clinic time (clinic.yaml timezone)
-    starts_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
-    minutes: Mapped[int] = mapped_column(Integer, default=20)
-    status: Mapped[str] = mapped_column(String, default="booked")  # booked | cancelled
-    source: Mapped[str] = mapped_column(String, default="seed")  # seed | voice_agent
-    session_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-    __table_args__ = (
-        # A provider can't have two booked appointments at the same start time.
-        Index(
-            "uq_appointments_provider_slot",
-            "provider_id",
-            "starts_at",
-            unique=True,
-            postgresql_where=text("status = 'booked'"),
-            sqlite_where=text("status = 'booked'"),
-        ),
-    )
-
-
 class Lead(Base):
-    """A 'book a demo' request from the landing page."""
+    """A 'book a demo' request from the landing page (or the save_lead demo tool)."""
     __tablename__ = "leads"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=_new_id)
@@ -172,6 +161,16 @@ def _add_missing_columns(sync_conn) -> None:
 
 
 _LEGACY_TABLES = ("metrics", "usage", "turns", "transcript", "sessions")
+# Tables from before the platform pivot; nothing reads them any more.
+# Order matters: appointments references patients.
+_RETIRED_TABLES = ("appointments", "patients")
+
+
+def _drop_retired_tables(sync_conn) -> None:
+    insp = inspect(sync_conn)
+    for table in _RETIRED_TABLES:
+        if insp.has_table(table):
+            sync_conn.execute(text(f"DROP TABLE {table}"))
 
 
 def _migrate_legacy_schema(sync_conn) -> None:
@@ -225,12 +224,28 @@ def _ensure_indexes(sync_conn) -> None:
                 pass
 
 
+async def _seed() -> None:
+    """Create the public demo agent (the one the landing page talks to) if missing."""
+    from app.agents.repo import AgentRepo
+    from app.agents.templates import DEMO_AGENT_ID, DEMO_AGENT_DESCRIPTION, DEMO_AGENT_NAME, demo_agent_config
+
+    if await AgentRepo.get(DEMO_AGENT_ID) is None:
+        await AgentRepo.create(
+            DEMO_AGENT_NAME,
+            DEMO_AGENT_DESCRIPTION,
+            config=demo_agent_config(),
+            is_public=True,
+            agent_id=DEMO_AGENT_ID,
+        )
+        logger.info("seeded_demo_agent", agent_id=DEMO_AGENT_ID)
+
+
 _init_lock = asyncio.Lock()
 _SCHEMA_LOCK_ID = 727_274  # pg_advisory_lock key: one instance migrates/seeds at a time
 
 
 async def init_db() -> None:
-    """Connect, create tables (idempotent) and seed demo data. Safe to call repeatedly."""
+    """Connect, create tables (idempotent) and seed the demo agent. Safe to call repeatedly."""
     global _engine, _session_factory
     if _engine is not None:
         return
@@ -270,14 +285,13 @@ async def init_db() -> None:
                 await lock_conn.execute(text(f"SELECT pg_advisory_lock({_SCHEMA_LOCK_ID})"))
             try:
                 async with engine.begin() as conn:
+                    await conn.run_sync(_drop_retired_tables)
                     await conn.run_sync(Base.metadata.create_all)
                     await conn.run_sync(_add_missing_columns)
                     await conn.run_sync(_migrate_legacy_schema)
                     await conn.run_sync(_ensure_indexes)
                 _engine, _session_factory = engine, factory
-                from app.clinic.seed import seed_demo_data
-
-                await seed_demo_data()
+                await _seed()
             finally:
                 if is_pg:
                     await lock_conn.execute(text(f"SELECT pg_advisory_unlock({_SCHEMA_LOCK_ID})"))
@@ -327,6 +341,18 @@ def to_dict(row: Base) -> Dict[str, Any]:
 
 # ── Repository helpers ────────────────────────────────────────────────────────
 
+_CALL_COLUMNS = frozenset(c.name for c in Call.__table__.columns)
+
+
+def _call_fields(fields: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep only real columns, so a caller passing a retired field (e.g. the old
+    `patient_id`) can't crash the save that records a finished call."""
+    unknown = set(fields) - _CALL_COLUMNS
+    if unknown:
+        logger.warning("call_fields_ignored", fields=sorted(unknown))
+    return {k: v for k, v in fields.items() if k in _CALL_COLUMNS}
+
+
 class CallRepo:
     """The call record: created at call start, checkpointed, finished at hang-up."""
 
@@ -334,14 +360,17 @@ class CallRepo:
     async def create(call_id: str, **fields: Any) -> None:
         async with get_session() as db:
             if await db.get(Call, call_id) is None:
-                db.add(Call(id=call_id, **fields))
+                db.add(Call(id=call_id, **_call_fields(fields)))
                 await db.commit()
 
     @staticmethod
     async def save(call_id: str, **fields: Any) -> None:
         """Overwrite the given fields (transcript/stages/... are whole documents)."""
+        values = _call_fields(fields)
+        if not values:
+            return
         async with get_session() as db:
-            await db.execute(update(Call).where(Call.id == call_id).values(**fields))
+            await db.execute(update(Call).where(Call.id == call_id).values(**values))
             await db.commit()
 
     @staticmethod
@@ -350,19 +379,38 @@ class CallRepo:
             return await db.get(Call, call_id)
 
     @staticmethod
-    async def recent(limit: int = 50) -> List[Call]:
+    async def recent(limit: int = 50, agent_id: Optional[str] = None) -> List[Call]:
+        """Newest first, without transcripts (list views never need them)."""
+        query = select(Call).options(defer(Call.transcript)).order_by(Call.started_at.desc()).limit(limit)
+        if agent_id:
+            query = query.where(Call.agent_id == agent_id)
         async with get_session() as db:
-            rows = await db.execute(select(Call).order_by(Call.started_at.desc()).limit(limit))
-            return list(rows.scalars())
+            return list((await db.execute(query)).scalars())
 
     @staticmethod
-    async def all_for_stats() -> List[Any]:
+    async def all_for_stats(agent_id: Optional[str] = None) -> List[Any]:
         """Lightweight columns only (no transcripts) for dashboard stats."""
+        query = select(
+            Call.started_at,
+            Call.ended_at,
+            Call.outcome,
+            Call.duration_secs,
+            Call.metrics["p50_ms"].as_float().label("p50"),
+            Call.usage["cost_usd"].as_float().label("cost"),
+        )
+        if agent_id:
+            query = query.where(Call.agent_id == agent_id)
+        async with get_session() as db:
+            return list((await db.execute(query)).all())
+
+    @staticmethod
+    async def counts_by_agent() -> Dict[str, int]:
+        """{agent_id: number of calls} for the agent list."""
         async with get_session() as db:
             rows = await db.execute(
-                select(Call.started_at, Call.ended_at, Call.outcome, Call.duration_secs, Call.metrics["p50_ms"].as_float().label("p50"))
+                select(Call.agent_id, func.count(Call.id)).where(Call.agent_id.is_not(None)).group_by(Call.agent_id)
             )
-            return list(rows.all())
+            return {agent_id: count for agent_id, count in rows.all()}
 
 
 class LeadRepo:

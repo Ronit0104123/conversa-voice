@@ -1,11 +1,6 @@
-import type { Metadata } from "next";
-import { Dashboard } from "@/components/dashboard/Dashboard";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = {
-  title: "Dashboard — Conversa",
-  description: "Calls, outcomes, latency and bookings handled by Ava.",
-};
-
+/** The old operator dashboard now lives in the Studio. */
 export default function DashboardPage() {
-  return <Dashboard />;
+  redirect("/studio");
 }

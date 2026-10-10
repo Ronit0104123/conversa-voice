@@ -1,115 +1,81 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Provider / model / voice definitions for Conversa Ai.
+# Provider defaults for Conversa.
 #
-# This is the SINGLE place to swap models.  The service factory (services.py)
-# reads this file and builds the correct Pipecat service object.
+# Every agent picks its own STT / LLM / TTS provider in the Studio. This file
+# holds each provider's defaults (model, voice, language, tuning); an agent's
+# config overrides any of them, and anything it leaves unset comes from here.
+# `default` / `fallback` pick the stack for /api/config and for a fresh agent.
 #
-#   - Changing a model or voice here requires NO code changes.
-#   - Every provider below is a cloud API — nothing is downloaded or run locally.
+#   - Every provider below is a cloud API; nothing is downloaded or run locally
+#     (except Pipecat's Smart Turn model, which ships with Pipecat).
 #   - Model IDs verified against Pipecat 1.12 + provider docs on 2026-10-05.
+#   - Missing key + PROVIDER_MODE=auto → that service falls back to the mock.
 #
-# Default stack = free for now:
-#   STT  Deepgram Flux STT   $200 signup credit, no card. Transcription + end-of-
-#                            turn detection in one model (<300 ms median EOT).
-#   LLM  gpt-oss-120b        Ollama Cloud free tier via the local Ollama app
-#                            (already signed in). ~0.6 s first token, tool calling.
-#   TTS  Deepgram Flux TTS   same key + credit as STT. Streams LLM tokens directly
-#                            (no sentence buffering) and keeps prosody across turns.
-#
-# Paid upgrades when a client signs: LLM → anthropic (Claude Haiku 4.5),
-# TTS → cartesia (Sonic). Switch with LLM_PROVIDER / TTS_PROVIDER in .env.
+# Free default stack:
+#   STT  Deepgram Flux       $200 signup credit, no card. Transcription + end-of-
+#                            turn detection in one model.
+#   LLM  gpt-oss-120b        Ollama Cloud free tier via the local Ollama app.
+#   TTS  Sarvam Bulbul v3    free credits; natural Indian-English voices.
 # ──────────────────────────────────────────────────────────────────────────────
 
 # ── STT ───────────────────────────────────────────────────────────────────────
 stt:
-  # Deepgram Flux: the most accurate in every test (Indian-accent clips and full
-  # spoken calls); streams continuously and decides end-of-turn itself. Sarvam
-  # (India servers, Hindi) is faster but clipped sentence starts in streaming.
-  # Measured 2026-10-06. Set STT_PROVIDER=sarvam for Hindi-heavy clinics.
   default: deepgram_flux
   fallback: [sarvam]
   providers:
     deepgram_flux:
-      # DeepgramFluxSTTService (v2/listen). Owns turn detection, so the bot
-      # uses ExternalUserTurnStrategies with it.
+      # DeepgramFluxSTTService (v2/listen). Detects end of turn itself, so the
+      # runtime lets it drive turn-taking when end_of_turn is auto/stt.
+      # eot_threshold / eot_timeout_ms come from each agent's turn_taking config.
       model: flux-general-en
-      # End-of-turn confidence. Lower = snappier, higher = fewer cut-offs.
-      # 0.8 = more patient: callers pause while recalling names and dates of birth.
-      eot_threshold: 0.7
-      # Speculative end-of-turn (eager_eot_threshold) is OFF: with callers who
-      # pause mid-answer (dates, names) the speculative replies stacked up into
-      # long multi-question monologues. Reliability > ~200 ms.
-      eot_timeout_ms: 5000
-      keyterm:
-        - appointment
-        - reschedule
-        - prescription
-        - refill
-        - copay
-        - telehealth
-        - lisinopril
-        - metformin
-        - atorvastatin
 
     deepgram:
-      # DeepgramSTTService (Nova-3 Medical) + Pipecat Smart Turn v3.
-      model: nova-3-medical
+      # DeepgramSTTService (Nova-3) + Pipecat Smart Turn v3 or silence timeout.
+      model: nova-3
       language: en-US
 
     sarvam:
-      # SarvamRealtimeSTTService, manual endpointing (our VAD/Smart Turn drive turns),
-      # with a vocabulary prompt (clinic + provider names added automatically).
+      # SarvamRealtimeSTTService with manual endpointing: the runtime's VAD +
+      # turn detection decide when the caller is done, Sarvam transcribes the
+      # whole utterance in one piece. Good for Hindi and Indian languages.
       model: saaras:v3-realtime
-      language: en-IN          # "auto" to detect Hindi / other Indian languages
+      language: en-IN          # "auto" to detect the language per utterance
       stream_type: balanced
       prefix_padding_ms: 300   # keep audio just before speech onset (no clipped first words)
-      prompt_terms: [appointment, reschedule, cancel, date of birth, prescription refill,
-                     annual physical, follow-up, insurance, metformin, lisinopril]
 
     mock:
       fake_delay_ms: 250
       interim_count: 3
       canned_phrases:
-        - "Hi, I'd like to book an appointment please."
-        - "It's Jordan Lee, date of birth March third, 1988."
-        - "Just my annual physical. Something next week in the morning would be great."
-        - "Yes, the first one works."
+        - "Hi, what can you help me with?"
+        - "Can you tell me a bit more about that?"
+        - "Great, tomorrow morning works for me."
         - "No, that's everything. Thank you!"
 
 # ── LLM ───────────────────────────────────────────────────────────────────────
 llm:
-  # Free default: gpt-oss-120b on Ollama Cloud (no per-minute token cap hit in testing).
-  # Groq is faster, but its FREE tier allows only ~8k tokens/minute (about 2 requests
-  # of our ~3.3k-token prompt), so it can't sustain a call. On Groq's paid tier
-  # (~$0.15/M input tokens, roughly ₹1 per call) set LLM_PROVIDER=groq.
   default: ollama
   providers:
     ollama:
       # OLLamaLLMService → local Ollama app → Ollama Cloud (free tier).
-      # Requires the Ollama app running and `ollama signin` (already done).
+      # Requires the Ollama app running and `ollama signin`.
       # For a server deploy, use OLLAMA_HOST=https://ollama.com + OLLAMA_API_KEY.
       model: gpt-oss:120b-cloud
       max_tokens: 400
       reasoning_effort: low
 
     groq:
-      # GroqLLMService. Free tier: 8k tokens/min → too low for calls; use paid tier.
+      # GroqLLMService. Free tier is ~8k tokens/min: fine for testing, use the
+      # paid tier for real traffic.
       model: openai/gpt-oss-120b
       max_tokens: 400
       reasoning_effort: low
 
     anthropic:
-      # Paid: Claude Haiku 4.5 ($1 / $5 per MTok). Prompt caching on.
+      # Claude Haiku 4.5. Prompt caching on.
       model: claude-haiku-4-5
       max_tokens: 400
       enable_prompt_caching: true
-      temperature: 0.4
-
-    anthropic_sonnet:
-      model: claude-sonnet-5-5
-      max_tokens: 400
-      enable_prompt_caching: true
-      thinking: between_tools
 
     openai:
       model: gpt-4.1
@@ -128,10 +94,15 @@ tts:
   default: sarvam
   fallback: [deepgram_flux]
   providers:
+    sarvam:
+      # Bulbul v3, Indian-English voice "priya" (female).
+      model: bulbul:v3
+      language: en-IN
+      voice: priya
+
     deepgram_flux:
       # DeepgramFluxTTSService (v2/speak), same Deepgram key as STT.
       voice: flux-heather-en
-      speed: 1.0
       aggregation: sentence   # smooth speech; "token" = lowest latency but can sound choppy
 
     deepgram:
@@ -139,21 +110,19 @@ tts:
       voice: aura-2-thalia-en
 
     cartesia:
-      # Paid upgrade: Sonic 3.6, voice "Katie".
-      voice_id: "f786b574-daa5-4673-aa0c-cbe3e8534c02"
+      # Sonic 3.6, voice "Katie".
+      voice: "f786b574-daa5-4673-aa0c-cbe3e8534c02"
       model: sonic-3.6
       language: en
-      speed: 1.0
 
     elevenlabs:
-      voice_id: "21m00Tcm4TlvDq8ikWAM"
+      # Flash v2.5, voice "Rachel".
+      voice: "21m00Tcm4TlvDq8ikWAM"
       model: eleven_flash_v2_5
 
-    sarvam:
-      # Bulbul v3, Indian-English voice "priya" (female). Others: ritu, neha, pooja.
-      model: bulbul:v3
-      language: en-IN
-      voice: priya
+    inworld:
+      voice: Ashley
+      model: inworld-tts-2
 
     mock:
       fake_ttfb_ms: 90

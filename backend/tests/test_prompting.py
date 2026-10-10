@@ -1,0 +1,62 @@
+"""Prompt + first message rendering for one call."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from app.agents.prompting import (
+    VOICE_STYLE_RULES,
+    call_variables,
+    render_first_message,
+    render_system_prompt,
+)
+from app.agents.schema import AgentConfig, WebhookTool
+
+NOW = datetime(2026, 10, 12, 15, 5, tzinfo=ZoneInfo("Asia/Kolkata"))  # a Monday
+
+
+def agent(**kw) -> AgentConfig:
+    return AgentConfig.model_validate(kw)
+
+
+def test_variables_precedence():
+    cfg = agent(agent_name="Ava", variables={"name": "there", "agent_name": "Custom"})
+    values = call_variables(cfg, {"name": "Ronit", "skip": None}, NOW)
+    assert values["name"] == "Ronit"  # per-call override wins
+    assert values["agent_name"] == "Custom"  # agent default beats the built-in
+    assert values["today"] == "Monday, October 12, 2026" and values["now"] == "3:05 PM"
+    assert "skip" not in values
+
+
+def test_system_prompt_sections():
+    cfg = agent(
+        agent_name="Ava",
+        system_prompt="You are {{agent_name}} helping {{name}}. Unknown {{missing}} stays.",
+        knowledge="Open {{today}}.",
+        tools=[WebhookTool(name="check_order", description="Look up an order", url="https://x.test")],
+    )
+    prompt = render_system_prompt(cfg, {"name": "Ronit"}, NOW)
+    assert prompt.startswith("You are Ava helping Ronit. Unknown {{missing}} stays.")
+    assert VOICE_STYLE_RULES in prompt
+    assert "Monday October 12 = 2026-10-12 (today)" in prompt and "2026-10-13 (tomorrow)" in prompt
+    assert "Open Monday, October 12, 2026." in prompt
+    assert "- check_order: Look up an order" in prompt and "- end_call:" in prompt
+
+
+def test_minimal_prompt_without_rules_or_tools():
+    cfg = agent(system_prompt="Hi.", voice_style_rules=False)
+    cfg.call.end_call_enabled = False
+    prompt = render_system_prompt(cfg, None, NOW)
+    assert VOICE_STYLE_RULES not in prompt and "# Tools" not in prompt and "# Reference" not in prompt
+    disabled = agent(tools=[{"name": "t", "url": "https://x.test", "enabled": False}])
+    disabled.call.end_call_enabled = False
+    assert "# Tools" not in render_system_prompt(disabled, None, NOW)
+
+
+def test_first_message():
+    cfg = agent(agent_name="Ava", first_message="Hi {{name}}, this is {{agent_name}}.", variables={"name": "there"})
+    assert render_first_message(cfg, None, NOW) == "Hi there, this is Ava."
+    assert render_first_message(cfg, {"name": "Ronit"}, NOW) == "Hi Ronit, this is Ava."
+
+
+def test_bad_timezone_falls_back_to_utc():
+    cfg = agent(timezone="Not/AZone")
+    assert "(Not/AZone)" in render_system_prompt(cfg, None, NOW)

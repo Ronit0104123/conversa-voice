@@ -5,43 +5,44 @@ const STEPS = [
   {
     n: "1",
     title: "Book a 30-minute demo",
-    body: "We set Ava up with your clinic's name, doctors and timings, and you hear her answer your calls live.",
+    body: "Tell us what your agent should do. We build a first version in the Studio with you and call it together.",
   },
   {
     n: "2",
-    title: "Run a free pilot",
-    body: "Start with after-hours and overflow calls. Every call is logged with a transcript and outcome, so you see exactly what she handles.",
+    title: "Pilot on real calls",
+    body: "Run it on a slice of your traffic. Every call is logged with its transcript, outcome, latency and cost, so you can judge it on data.",
   },
   {
     n: "3",
-    title: "Get a plan sized to you",
-    body: "Pricing is based on your call volume, languages and integrations. No per-seat licences, no long lock-in.",
+    title: "Get a plan sized to your usage",
+    body: "Pricing depends on call minutes and the providers you choose. No per-seat licences and no long lock-in.",
   },
 ];
 
 const INCLUDED = [
-  "Setup and configuration done for you",
-  "Booking, rescheduling, cancellations and FAQs",
-  "Hindi, English and Hinglish",
-  "Call transcripts and outcomes for your team",
-  "Callback requests to your staff when needed",
-  "Changes to timings, doctors and greeting anytime",
+  "Every STT, LLM and TTS provider in the Studio",
+  "Unlimited agents, versions and test calls",
+  "Webhook tools and post-call webhooks",
+  "Call logs with per-stage latency and cost",
+  "Bring your own provider keys",
+  "Help choosing models for your latency and budget",
 ];
 
 export function Pricing() {
   return (
-    <section id="pricing" className="border-t border-line-2 py-24 sm:py-32">
+    <section id="pricing" className="py-24 sm:py-32">
       <div className="container-x">
         <Reveal className="mx-auto max-w-[640px] text-center">
           <p className="eyebrow">Pricing</p>
-          <h2 className="h-section mt-3">Priced for your clinic.</h2>
+          <h2 className="h-section mt-3">Priced for what you build.</h2>
           <p className="lead mt-5">
-            Every practice gets different calls. We scope Ava with you on a demo and quote a plan that fits your volume.
+            A busy support line and a quiet reservations line cost very different amounts to run. We scope your agent with you
+            on a demo and quote a plan that fits.
           </p>
         </Reveal>
 
         <div className="mt-14 grid grid-cols-1 gap-5 lg:grid-cols-[1.4fr_1fr]">
-          <Reveal className="rounded-2xl border border-line bg-white p-8 sm:p-10">
+          <Reveal className="rounded-2xl border border-line bg-white p-7 sm:p-10">
             <ol className="space-y-8">
               {STEPS.map((s) => (
                 <li key={s.n} className="flex gap-5">
@@ -57,7 +58,7 @@ export function Pricing() {
             </ol>
           </Reveal>
 
-          <Reveal delay={0.06} className="flex flex-col rounded-2xl border border-ink bg-ink p-8 text-white sm:p-10">
+          <Reveal delay={0.06} className="flex flex-col rounded-2xl border border-ink bg-ink p-7 text-white sm:p-10">
             <p className="text-[15px] font-semibold">Custom plan</p>
             <p className="mt-1 text-[14px] text-white/60">Quoted after your demo</p>
             <ul className="mt-8 flex-1 space-y-3">

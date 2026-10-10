@@ -1,150 +1,240 @@
-# Architecture & research
+# Architecture
 
-_Last reviewed 2026-10-05._
+_Last reviewed 2026-10-10. The build contract is [PLATFORM_SPEC.md](PLATFORM_SPEC.md);
+this document explains how the pieces fit._
 
-## 1. Market context: what we're building against
+## 1. Overview
 
-Healthcare is the fastest-growing segment of the voice-agent market (~38% CAGR;
-roughly $0.65B in 2025 → $11.6B by 2034 per industry estimates). Scheduling is
-the dominant use case because it's the highest-volume call type.
+Conversa has one idea at its centre: **an agent is a document, not code.**
+`AgentConfig` ([backend/app/agents/schema.py](../backend/app/agents/schema.py))
+describes everything about a voice agent: persona and prompt, the STT / LLM / TTS
+choice, turn-taking, call rules, webhook tools and the post-call webhook. The
+Studio edits it, the API validates and versions it, and a single generic
+runtime turns it into a Pipecat pipeline at the start of every call.
 
-| Company | Focus | Notes |
+```mermaid
+flowchart LR
+  Studio["Studio (/studio)"] -- "PUT /api/agents/{id}" --> API
+  API["FastAPI /api/*"] --> DB[("Postgres<br/>agents · agent_versions<br/>calls · leads")]
+  Browser["Browser (WebRTC)"] -- "/start {agent_id, variables}" --> Runner
+  Phone["Twilio (media WS)"] -- "/ws (to_number)" --> Runner
+  Runner["Pipecat runner :7860"] --> Bot["bot(): resolve agent"]
+  Bot -- "AgentRepo.get / by_phone_number" --> DB
+  Bot --> Pipeline["Per-call pipeline<br/>built from AgentConfig"]
+  Pipeline -- "webhook tools" --> YourAPI["Your APIs"]
+  Pipeline -- "CallRecord" --> DB
+  Pipeline -- "post-call webhook" --> YourAPI
+```
+
+**One process, one port.** `app/server.py` mounts the REST API on the Pipecat
+runner's FastAPI app, so WebRTC signalling (`/start`), phone media streams
+(`/ws`) and `/api/*` share `:7860`. `app/api/main.py` is a standalone API app
+for tests and split deployments.
+
+## 2. From agent config to a running call
+
+1. **Resolve the agent.** Web calls use `body.agent_id` (default `demo`); phone
+   calls look up the dialled number with `AgentRepo.by_phone_number` (last 10
+   digits), falling back to the demo agent. Archived agents are refused; a
+   non-public agent on the web requires `body.admin_token == ADMIN_TOKEN`. A
+   refused call speaks a short message and ends.
+2. **Build services** (`app/services.py`). For each stage, the provider's
+   defaults from `config/models.yaml` are merged with the agent's overrides
+   (model, voice, language, speed, keyterms, Flux end-of-turn settings…). With
+   `PROVIDER_MODE=auto`, a provider whose key is missing is replaced by a mock,
+   and the substitution is recorded in `call.stack`.
+3. **Render the prompt** (`app/agents/prompting.py`). System prompt =
+   the agent's instructions with `{{variables}}` filled (built-ins
+   `agent_name`, `today`, `now` < agent defaults < per-call `variables`) +
+   optional voice style rules + date context (today and a 14-day ISO calendar
+   in the agent's timezone) + the knowledge block + one line per tool.
+4. **Map turn-taking** (`app/agents/turns.py`, §4) into Pipecat user-turn
+   strategies, mute strategies and Silero VAD parameters.
+5. **Register tools** (`app/agent/tools.py`): the built-in `end_call` (when
+   `call.end_call_enabled`) and one function per enabled `WebhookTool`.
+6. **Run the pipeline**, then write the call record and fire the post-call webhook.
+
+```
+transport.input
+  → STT                         (Deepgram Flux / Nova-3 / Sarvam / mock)
+  → TranscriptFilter            drops noise-only transcripts ("uh", "3.")
+  → user aggregator             VAD + turn strategies + mute strategies + idle check-ins
+  → LLM (+ tools)               Ollama / Groq / OpenAI / Anthropic / Google / mock
+  → SpeechSanitizer             never speaks leaked tool JSON; enforces max_reply_words
+                                and one_question_per_turn
+  → TTS                         Sarvam / Deepgram Aura-2 / Flux TTS / Cartesia / ElevenLabs / Inworld / mock
+  → transport.output
+  → [recorder]                  only with RECORD_CALLS
+  → assistant aggregator
+```
+
+Around the pipeline:
+
+- **First message**: `assistant_first` speaks the rendered `first_message` with
+  a `TTSSpeakFrame` (no LLM round trip) while a 1-token request warms the LLM;
+  `user_first` waits for the caller.
+- **Call rules** from `CallConfig`: idle check-ins (`idle_timeout_secs`,
+  `idle_prompt`, `max_idle_checks`, then `idle_goodbye`), a hard
+  `max_duration_secs`, and automatic hang-up after a mutual goodbye when
+  `end_call_enabled`.
+- **RTVI** carries transcripts, speaking state and our own server messages to
+  the browser: `session` (call id, agent id/name/version, the providers actually
+  used), `action` cards for tool calls, and per-turn `metric`s. Function-call
+  reporting sends names only; tool arguments and results stay on the server.
+- **Metrics observers** collect STT / LLM / TTS time-to-first-byte,
+  voice-to-voice latency per turn, token and character usage, and an estimated
+  cost from `config/pricing.yaml`.
+
+### Webhook tools
+
+When the LLM calls a webhook tool, the runtime POSTs (or, for `GET` tools,
+sends the arguments as query parameters):
+
+```json
+{"tool": "check_availability",
+ "arguments": {"date": "2026-10-14", "time_of_day": "afternoon"},
+ "call": {"id": "…", "agent_id": "…", "variables": {"customer_name": "Ronit"}}}
+```
+
+with the tool's headers and timeout. A JSON response body is handed to the LLM
+as the result; a non-JSON body is wrapped as `{"result": "<text>"}`; failures
+return an error object so the model can apologise or retry. `speak_on_start` is
+spoken while the request runs. The caller is muted during tool calls when
+`mute_during_tool_calls` is on.
+
+Built-in demo endpoints (`/api/demo-tools/check_availability`,
+`book_appointment`, `save_lead`, `reserve_table`) back the templates and the demo
+agent, so tool calling works before you have your own API. They are in-memory
+and deterministic.
+
+### Post-call webhook
+
+After the call record is saved, if `webhooks.post_call_url` is set:
+
+```json
+{"event": "call.ended", "call": {CallSummary}, "transcript": [...],
+ "stages": [...], "metrics": {...}, "usage": {...}, "variables": {...}}
+```
+
+Timeout 10 s; errors are logged and never affect the call.
+
+## 3. Data model
+
+PostgreSQL through SQLAlchemy async + asyncpg. Structured, frequently filtered
+fields are columns; documents that evolve with the product are JSONB
+(`JSONDoc`, plain JSON on the SQLite dev fallback).
+
+| Table | Key columns | Notes |
 |---|---|---|
-| Assort Health | Specialty-practice call centers | EHR-embedded scheduling, triage, refills; raised ~$102M in 4 months; reports abandonment 41% → 8% |
-| Hello Patient | Outpatient groups | Voice + SMS + chat, inbound & outbound; 5M+ conversations |
-| Hippocratic AI | Clinical-adjacent outreach | Own model stack (Polaris); discharge follow-up, chronic care |
-| Hyro | Health systems | Patient engagement / navigation |
-| Vapi, Retell | Developer infrastructure | What builders use instead of their own pipeline |
+| `agents` | `id`, `name`, `description`, `config` (JSONB `AgentConfig`), `version`, `is_public`, `phone_numbers` (JSONB), `archived`, `created_at`, `updated_at` | Every config save bumps `version`. Only the seeded `demo` agent is public. |
+| `agent_versions` | `agent_id`, `version`, `config` (JSONB), `created_at` | Immutable copy of each saved config; unique on (`agent_id`, `version`). |
+| `calls` | `id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack` | One row per call, written at start, checkpointed after actions, finalised at the end. |
+| `leads` | `name`, `email`, `organization`, `role`, `call_volume`, `message` | Website "book a demo" form and the `save_lead` demo tool. |
 
-**Where Conversa competes:** a front desk that resolves calls end to end
-(not message-taking), with guardrails enforced in code, sub-second turns, and
-transparent per-call analytics. The pitch leads with a live demo, because most
-competitors only show recordings.
+**Stages** are ordered codes with timestamps (`connected`, tool calls,
+`idle_check`, `ended_by_agent`, `error`…). **Outcomes** are generic:
+`completed`, `tool_used`, `transferred` (reserved), `abandoned` (no caller
+turns), `idle_timeout`, `time_limit`, `error`.
 
-**Pain-point data used on the site** (all linked from the page):
-- Practices miss 23–42% of inbound calls (Patient Prism 2026, citing MGMA benchmarks).
-- 74% of patients would switch providers after a poor phone experience (Keona Health).
-- MGMA Dec 2025 poll: no-shows (27%) and phone access (22%) are top 2026 access priorities.
-- ~$150B/yr estimated cost of missed appointments to US healthcare (widely cited estimate).
+Startup migration (idempotent, under a Postgres advisory lock so concurrent
+workers don't race): create tables, add new columns, drop tables left over
+from the pre-platform prototype, and seed the `demo` agent if missing.
 
-## 2. Model choices
+## 4. Turn-taking mapping
 
-> **Current default: the free cloud stack.** Deepgram Flux STT + gpt-oss-120b
-> (Ollama Cloud via the Ollama app, or Groq) + Deepgram Flux TTS. The paid
-> options below (Claude Haiku 4.5, Cartesia) are one env var away. Nothing runs
-> locally: the laptop has 8 GB RAM and limited disk.
->
-> **Latency lessons from real test calls (2026-10-05):**
-> - A fixed greeting via `TTSSpeakFrame` skips an LLM round trip (~1.2 s saved).
-> - "Holding phrases" during tool calls made things *slower*. Pipecat delivers the
->   tool result downstream behind the phrase's audio, so the follow-up LLM call
->   waited ~1.8 s. Our tools take ~10 ms, so no filler is best.
-> - Warming the LLM (1-token request) while the greeting plays removes the
->   first-turn cold start on the free tier.
-> - Shorter turns (≤25 words, max 2 offered slots) cut both speaking time and
->   barge-in confusion.
-> - Consent guard: gpt-oss sometimes booked before the caller chose and even
->   voiced the caller. `book_appointment` now refuses until the caller has spoken
->   after the offer.
+`build_turn_params(cfg, stt_owns_turns)` in `app/agents/turns.py` is a pure
+function from `TurnTakingConfig` to Pipecat 1.12 objects:
 
-### Speech-to-text: Deepgram Flux (default)
-- Built for voice agents: transcription and **end-of-turn detection** in one
-  model. Coval measured a median EOT under 300 ms (Apr 2026).
-- Removes the separate turn-detection model: the bot uses
-  `ExternalUserTurnStrategies` so Flux decides when the caller has finished.
-- `keyterm` boosting for drug names, provider names and the clinic name (added
-  automatically from `clinic.yaml`).
-- `eot_threshold: 0.75` is slightly more patient than the default, because
-  patients pause while recalling dates of birth.
-- Fallback: **Nova-3 Medical** with Pipecat's local **Smart Turn v3** model.
-- BAA: available on Deepgram Enterprise.
-
-### LLM: Claude Haiku 4.5 (default)
-- $1 / $5 per MTok. Thinking is off by default, which matters for latency in voice.
-- Strong, reliable tool use; streaming; prompt caching enabled (the system
-  prompt is stable within a day, so cache hits across calls).
-- Alternate: **Claude Sonnet 5.5** (`LLM_PROVIDER=anthropic_sonnet`, $2 / $10)
-  with `thinking: between_tools` for complex intake flows. Note that Pipecat's
-  default of `disabled` is rejected by Sonnet 5.5, so the config sets it explicitly.
-- Note: an earlier `pricing.yaml` listed Haiku 4.5 at $0.80/$4. That was Haiku
-  3.5 pricing; corrected.
-
-### Text-to-speech: Cartesia Sonic 3.6 (default)
-- Lowest time-to-first-audio in 2026 benchmarks (~40–90 ms).
-- Voice "Katie" (`f786b574-…`): Cartesia's recommended stable, realistic voice
-  for agents. Emotive "studio" voices test worse on phone calls.
-- Alternates: ElevenLabs Flash v2.5 (~75 ms, very consistent), Inworld TTS-2
-  (top of the Artificial Analysis realtime TTS arena).
-
-### Latency budget (one turn)
-| Stage | Target |
+| Setting | Pipecat |
 |---|---|
-| End-of-turn (Flux) | ~260 ms |
-| LLM first token (Haiku, cached prompt) | ~350–400 ms |
-| TTS first audio | ~90 ms |
-| Network / transport | ~70 ms |
-| **Voice-to-voice** | **~0.8 s** |
+| `end_of_turn: auto` | `stt` when the STT detects turns itself (Deepgram Flux), else `smart_turn` |
+| `end_of_turn: stt` (Flux) | `ExternalUserTurnStrategies(enable_interruptions=…)`; Flux gets `eot_threshold` and `eot_timeout_ms`. With a non-Flux STT it falls back to `smart_turn`. |
+| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3())` (bundled ONNX model, CPU) |
+| `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
+| `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)`; on Flux, stop = `ExternalUserTurnStopStrategy()` |
+| `interruption_min_words` 0/1 | start = `VADUserTurnStartStrategy` + `TranscriptionUserTurnStartStrategy` |
+| `interruptions_enabled: false` | `enable_interruptions=False` on the start strategies: the caller is still heard and answered, but never cuts the agent off |
+| `mute_during_first_message` | `MuteUntilFirstBotCompleteUserMuteStrategy` (only when the agent speaks first) |
+| `mute_during_tool_calls` | `FunctionCallUserMuteStrategy` |
+| `vad_confidence`, `vad_start_secs`, `vad_stop_secs` | `SileroVADAnalyzer(params=VADParams(…))` |
 
-Every call records the real numbers (`metrics` table, `/dashboard`).
+**Known limitation (Flux + min words):** Flux sends no interim transcripts,
+only the final one at its end of turn, so words can only be counted then. With
+Flux and `interruption_min_words ≥ 2`, the agent is interrupted when the caller
+finishes a sentence of at least N words, not mid-sentence. Backchannels still
+never interrupt. With Smart Turn or silence mode, interim transcripts make the
+interruption happen mid-sentence.
 
-## 3. System design
+## 5. HTTP API
 
-```
-Browser (WebRTC) ─┐                       ┌─ /api/* (dashboard, leads, config)
-Twilio (WS)  ─────┼─ Pipecat runner :7860 ┤
-                  │                       └─ bot(): one pipeline per call
-                  ▼
-transport.in → STT → user aggregator (VAD, turn strategy, mute, idle)
-             → LLM (+tools) → TTS → transport.out → assistant aggregator
-                     │
-                     └─ tools → app/clinic/scheduler.py → SQLite (→ EHR/FHIR adapter)
-```
+All under `/api`. 🔒 = `Authorization: Bearer <ADMIN_TOKEN>` (with
+`ADMIN_TOKEN` unset, only 127.0.0.1 / ::1 may call these).
 
-- **One process** (`app/server.py`) mounts the REST API on the Pipecat runner's
-  FastAPI app, so signalling, phone media streams and the API share a port.
-- **Tools are the safety boundary.** Verification, slot provenance and
-  ownership checks live in `app/agent/tools.py`, not in the prompt.
-- **Scheduler is the integration seam.** `app/clinic/scheduler.py` is the only
-  module that touches availability and appointments. Reimplementing it against
-  FHIR R4 `Slot` / `Appointment` (or a PM system's API) moves Ava onto a real EHR.
-- **RTVI** carries transcripts, bot output, speaking state and our own
-  `server-message`s (`action`, `metric`, `session`) to the browser. Function
-  call reporting is set to `NAME`, so arguments and results never leave the server.
-- **Mock mode** (no keys): rule-based receptionist, scripted STT lines triggered
-  by real VAD, and a murmur-tone TTS, all built on the same Pipecat base classes,
-  so the full UI works end to end.
+| Endpoint | |
+|---|---|
+| `GET /health` | liveness |
+| `GET /public/demo` | demo agent name and stack, for the landing page (no prompt) |
+| `GET /config` | generic stack summary and feature flags |
+| `POST /leads` | "book a demo" form; emails a notification and a confirmation |
+| `POST /demo-tools/*` | built-in sample tool endpoints (public) |
+| 🔒 `GET /catalog` | providers per stage: models, voices, languages, key present, latency/free-tier notes, `owns_turn_detection` |
+| 🔒 `GET /templates` | starter agents |
+| 🔒 `GET/POST /agents`, `GET/PUT/DELETE /agents/{id}`, `POST /agents/{id}/duplicate` | agent CRUD; invalid config → 422 with pydantic errors; `demo` can't be deleted (409) |
+| 🔒 `GET /agents/{id}/versions[/{v}]` | version history and a version's config |
+| 🔒 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
+| 🔒 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
+| 🔒 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
 
-## 4. Phone calls (Twilio)
+The web call itself starts at the runner's `POST /start` with
+`{"transport": "webrtc", "body": {"agent_id", "variables", "admin_token"}}`.
+
+## 6. Latency
+
+Measured on real calls from India with the free stack (Deepgram Flux → gpt-oss-120b
+on Ollama Cloud → Sarvam Bulbul v3): replies start **about 2 seconds** after the
+caller stops speaking. Most of that is the free LLM's time to first token
+(roughly 1–1.5 s); Flux end of turn and TTS first audio are a few hundred ms
+each. Paid low-latency LLMs (for example Groq's paid tier or Claude Haiku) are
+the biggest lever; we expect around 1.2–1.6 s but have not benchmarked it yet.
+
+Lessons from test calls, now defaults:
+- A fixed first message via `TTSSpeakFrame` skips an LLM round trip.
+- Warming the LLM while the greeting plays removes the first-turn cold start.
+- "Holding phrases" during fast tools made turns slower: the tool result
+  queues behind the phrase's audio. `speak_on_start` is therefore empty by
+  default; use it only for slow APIs.
+- Short replies (`max_reply_words`, one question per turn) cut both speaking
+  time and barge-in confusion.
+- Speculative end of turn on Flux stacked up replies when callers paused
+  mid-answer, so it stays off.
+
+Every call stores its real numbers; the Studio's call log shows them per turn.
+
+## 7. Phone calls
 
 1. Expose port 7860 publicly, for example `ngrok http 7860` → `abc.ngrok.app`.
-2. `make phone HOST=abc.ngrok.app` (runs `-t twilio -x abc.ngrok.app`).
-3. In Twilio Console → your number → Voice → "A call comes in" →
+2. `make phone HOST=abc.ngrok.app` (runs the server with `-t twilio -x abc.ngrok.app`).
+3. In the Twilio console → your number → Voice → "A call comes in" →
    Webhook `https://abc.ngrok.app/` (HTTP POST).
-4. Set `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` in `.env` so the bot can hang
-   up cleanly when `end_call` runs.
+4. In the Studio, add the number to an agent's phone numbers. Calls to it use
+   that agent; unknown numbers reach the demo agent.
+5. Set `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` so `end_call` can hang up cleanly.
 
-The pipeline switches to 8 kHz automatically for phone calls. Phone mode
-restricts the runner to Twilio, so run a second instance for the web demo if
-you need both.
+The pipeline switches to 8 kHz for phone audio. Phone mode restricts the runner
+to Twilio, so run a second instance for web calls if you need both.
 
-## 5. Production gaps (deliberately out of scope here)
-- Real EHR/PM adapter (FHIR R4 Slot/Appointment, athena/eCW APIs).
-- Auth on `/api/sessions*` and `/dashboard` (SSO), Postgres instead of SQLite.
-- SMS confirmations (the agent says a text is sent; wire it to Twilio Messaging).
-- Live warm transfer on phone calls (Twilio `<Dial>` via the call SID).
-- An eval suite of scripted calls covering emergencies, identity edge cases and
-  prompt injection, run on every prompt or model change.
+## 8. Mock mode
 
-## Sources
-- Pipecat 1.12 service defaults (installed package) and examples (`v1.12.0` tag)
-- [Healthcare AI voice agent market, May 2026](https://www.getprosper.ai/blog/ai-voice-agents-in-healthcare-market-size-trends)
-- [Patient Prism: missed calls & revenue, 2026](https://www.patientprism.com/blog/missed-calls-medical-practice-revenue/)
-- [MGMA: patient access priorities for 2026](https://www.mgma.com/mgma-stat/patient-access-priorities-for-2026)
-- [Coval: best STT providers 2026](https://www.coval.ai/blog/best-speech-to-text-providers-in-2026-independent-benchmarks-and-how-to-choose/)
-- [Deepgram: STT APIs 2026](https://deepgram.com/learn/best-speech-to-text-apis-2026)
-- [TTS latency benchmark 2026](https://gradium.ai/content/tts-latency-benchmark-2026)
-- [Inworld: realtime TTS benchmarks 2026](https://inworld.ai/resources/best-voice-ai-tts-apis-for-real-time-voice-agents-2026-benchmarks)
-- [Cartesia: choosing a voice](https://docs.cartesia.ai/build-with-cartesia/capability-guides/choosing-a-voice)
-- [HIPAA-compliant voice AI 2026](https://futureagi.com/blog/hipaa-compliant-voice-ai-build-test-deploy-2026/)
-- [Assort Health funding (Fierce Healthcare)](https://www.fiercehealthcare.com/ai-and-machine-learning/assort-health-brings-total-funding-102m-four-months)
-- [Hello Patient funding (Fierce Healthcare)](https://www.fiercehealthcare.com/health-tech/hello-patient-secures-225m-investors-bet-ai-voice-agent-growth)
+Without keys (or with `PROVIDER_MODE=mock`) every stage has a mock built on the
+same Pipecat base classes: scripted STT lines triggered by real VAD, an LLM
+that streams a short canned reply saying it is a mock, and a tone TTS. The whole UI, including the Studio's test call,
+works end to end, and the browser widget also accepts typed input.
+
+## 9. Not built yet
+
+- Per-organization accounts and roles (today: one admin token).
+- Outbound calling and campaigns.
+- Phone carriers beyond Twilio (Exotel, Plivo, Telnyx).
+- Warm transfer to a human (`transferred` is reserved).
+- An eval suite: scripted calls run against an agent on every config change.
+- Per-agent provider keys (keys are deployment-wide today).

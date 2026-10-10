@@ -1,10 +1,26 @@
 "use client";
 
 import { CircleAlert } from "lucide-react";
-import { LiveCall } from "./LiveCall";
+import { LiveCall, type CallSuggestion } from "./LiveCall";
 import { VoiceProvider } from "./VoiceProvider";
 
-export default function LiveDemo({ compact = false }: { compact?: boolean }) {
+const DEMO_SUGGESTIONS: CallSuggestion[] = [
+  { label: "Ask", say: "“What does Conversa do?”" },
+  { label: "Book", say: "“Can I book a demo slot this week?”" },
+  { label: "Interrupt", say: "talk over her mid-sentence" },
+];
+
+/**
+ * The public demo call on the landing page (the `demo` agent). Browser-only:
+ * load it through next/dynamic with `ssr: false`.
+ */
+export default function LiveDemo({
+  compact = false,
+  suggestions = DEMO_SUGGESTIONS,
+}: {
+  compact?: boolean;
+  suggestions?: CallSuggestion[];
+}) {
   // Browsers only expose the microphone on https:// or localhost pages.
   if (!window.isSecureContext || !navigator.mediaDevices) {
     const local = `http://localhost:${window.location.port || "3000"}`;
@@ -28,7 +44,13 @@ export default function LiveDemo({ compact = false }: { compact?: boolean }) {
   }
   return (
     <VoiceProvider>
-      <LiveCall compact={compact} />
+      <LiveCall
+        agentId="demo"
+        compact={compact}
+        suggestions={suggestions}
+        subtitle="Live demo · built on Conversa"
+        footnote="Demo calls are logged. Please don't share personal information."
+      />
     </VoiceProvider>
   );
 }

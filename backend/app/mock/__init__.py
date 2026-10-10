@@ -1,1 +1,1 @@
-"""Mock services package for Conversa Ai."""
+"""Mock services package for Conversa."""

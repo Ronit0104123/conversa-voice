@@ -9,8 +9,7 @@ import { cn } from "@/lib/utils";
 const LINKS = [
   { href: "#product", label: "Product" },
   { href: "#how", label: "How it works" },
-  { href: "#safety", label: "Safety" },
-  { href: "#pricing", label: "Pricing" },
+  { href: "#providers", label: "Providers" },
   { href: "#faq", label: "FAQ" },
 ];
 
@@ -29,7 +28,7 @@ export function Nav() {
     <header
       className={cn(
         "sticky top-0 z-50 bg-white/80 backdrop-blur-xl transition-[border-color] duration-300",
-        scrolled ? "border-b border-line" : "border-b border-transparent",
+        scrolled || open ? "border-b border-line" : "border-b border-transparent",
       )}
     >
       <nav className="container-x flex h-16 items-center justify-between">
@@ -46,15 +45,20 @@ export function Nav() {
         </div>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Link href="/dashboard" className="rounded-full px-3.5 py-2 text-[14px] font-medium text-muted hover:text-ink">
-            Dashboard
+          <Link href="/studio" className="rounded-full px-3.5 py-2 text-[14px] font-medium text-muted transition-colors hover:text-ink">
+            Open Studio
           </Link>
           <a href="#demo" className="btn-primary !px-4 !py-2.5 !text-[14px]">
             Book a demo
           </a>
         </div>
 
-        <button className="grid h-10 w-10 place-items-center rounded-full md:hidden" onClick={() => setOpen((o) => !o)} aria-label="Menu">
+        <button
+          className="grid h-10 w-10 place-items-center rounded-full md:hidden"
+          onClick={() => setOpen((o) => !o)}
+          aria-label={open ? "Close menu" : "Open menu"}
+          aria-expanded={open}
+        >
           {open ? <X size={20} /> : <Menu size={20} />}
         </button>
       </nav>
@@ -62,11 +66,14 @@ export function Nav() {
       {open ? (
         <div className="border-t border-line bg-white md:hidden">
           <div className="container-x flex flex-col py-3">
-            {[...LINKS, { href: "/dashboard", label: "Dashboard" }].map((l) => (
+            {LINKS.map((l) => (
               <a key={l.href} href={l.href} onClick={() => setOpen(false)} className="py-2.5 text-[16px] font-medium text-ink">
                 {l.label}
               </a>
             ))}
+            <Link href="/studio" onClick={() => setOpen(false)} className="py-2.5 text-[16px] font-medium text-ink">
+              Open Studio
+            </Link>
             <a href="#demo" onClick={() => setOpen(false)} className="btn-primary mt-2">
               Book a demo
             </a>
