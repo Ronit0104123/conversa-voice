@@ -1,6 +1,6 @@
 """
-Agent storage: the `agents` row (current config + deployment settings) and an
-immutable `agent_versions` row for every config that was ever saved.
+Agent storage: the `agents` document (current config + deployment settings) and
+an immutable `agent_versions` document for every config that was ever saved.
 
 Configs are validated with AgentConfig on the way in and on the way out, so the
 runtime and the API only ever see a well-formed AgentConfig.
@@ -13,10 +13,10 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import delete, select, update
+from pymongo import DESCENDING, ReturnDocument
 
 from app.agents.schema import AgentConfig
-from app.core.store import Agent, AgentVersion, get_session
+from app.core.store import db
 
 
 @dataclass
@@ -37,27 +37,19 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _record(row: Agent) -> AgentRecord:
+def _record(doc: Dict[str, Any]) -> AgentRecord:
     return AgentRecord(
-        id=row.id,
-        name=row.name,
-        description=row.description or "",
-        config=AgentConfig.model_validate(row.config or {}),
-        version=row.version or 1,
-        is_public=bool(row.is_public),
-        phone_numbers=list(row.phone_numbers or []),
-        archived=bool(row.archived),
-        created_at=row.created_at,
-        updated_at=row.updated_at,
+        id=doc["_id"],
+        name=doc.get("name", ""),
+        description=doc.get("description") or "",
+        config=AgentConfig.model_validate(doc.get("config") or {}),
+        version=doc.get("version") or 1,
+        is_public=bool(doc.get("is_public")),
+        phone_numbers=list(doc.get("phone_numbers") or []),
+        archived=bool(doc.get("archived")),
+        created_at=doc.get("created_at"),
+        updated_at=doc.get("updated_at"),
     )
-
-
-async def _transaction(db) -> None:
-    """Run the session's statements in one transaction. The Postgres engine is in
-    autocommit mode (one round trip per statement); writes that must land
-    together (agent + version row) opt back into a real transaction here."""
-    if db.bind.dialect.name == "postgresql":
-        await db.connection(execution_options={"isolation_level": "READ COMMITTED"})
 
 
 def _dump(config: AgentConfig) -> Dict[str, Any]:
@@ -90,9 +82,8 @@ class AgentRepo:
     @staticmethod
     async def get(agent_id: str) -> AgentRecord | None:
         """The agent, archived or not."""
-        async with get_session() as db:
-            row = await db.get(Agent, agent_id)
-            return _record(row) if row else None
+        doc = await db().agents.find_one({"_id": agent_id})
+        return _record(doc) if doc else None
 
     @staticmethod
     async def by_phone_number(number: str) -> AgentRecord | None:
@@ -100,23 +91,17 @@ class AgentRepo:
         key = phone_key(number)
         if not key:
             return None
-        async with get_session() as db:
-            rows = await db.execute(
-                select(Agent).where(Agent.archived.is_(False)).order_by(Agent.updated_at.desc())
-            )
-            for row in rows.scalars():
-                if any(phone_key(n) == key for n in row.phone_numbers or []):
-                    return _record(row)
-        return None
+        doc = await db().agents.find_one(
+            {"phone_keys": key, "archived": {"$ne": True}}, sort=[("updated_at", DESCENDING)]
+        )
+        return _record(doc) if doc else None
 
     @staticmethod
     async def list(include_archived: bool = False) -> list[AgentRecord]:
         """Most recently updated first."""
-        query = select(Agent).order_by(Agent.updated_at.desc())
-        if not include_archived:
-            query = query.where(Agent.archived.is_(False))
-        async with get_session() as db:
-            return [_record(r) for r in (await db.execute(query)).scalars()]
+        query = {} if include_archived else {"archived": {"$ne": True}}
+        cursor = db().agents.find(query).sort("updated_at", DESCENDING)
+        return [_record(d) async for d in cursor]
 
     @staticmethod
     async def create(
@@ -127,28 +112,28 @@ class AgentRepo:
         phone_numbers: Optional[List[str]] = None,
         agent_id: Optional[str] = None,
     ) -> AgentRecord:
-        """Insert the agent at version 1 together with its first version row."""
+        """Insert the agent at version 1 together with its first version document."""
         config = config or AgentConfig()
         now = _now()
-        row = Agent(
-            id=agent_id or uuid.uuid4().hex,
-            name=name,
-            description=description or "",
-            config=_dump(config),
-            version=1,
-            is_public=is_public,
-            phone_numbers=clean_phone_numbers(phone_numbers),
-            archived=False,
-            created_at=now,
-            updated_at=now,
+        numbers = clean_phone_numbers(phone_numbers)
+        doc = {
+            "_id": agent_id or uuid.uuid4().hex,
+            "name": name,
+            "description": description or "",
+            "config": _dump(config),
+            "version": 1,
+            "is_public": is_public,
+            "phone_numbers": numbers,
+            "phone_keys": [phone_key(n) for n in numbers],
+            "archived": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+        await db().agents.insert_one(doc)  # duplicate _id raises before any version is written
+        await db().agent_versions.insert_one(
+            {"agent_id": doc["_id"], "version": 1, "config": doc["config"], "created_at": now}
         )
-        async with get_session() as db:
-            await _transaction(db)
-            db.add(row)
-            await db.flush()  # the agent first, so a duplicate id fails before the version row
-            db.add(AgentVersion(agent_id=row.id, version=1, config=row.config, created_at=now))
-            await db.commit()
-        return _record(row)
+        return _record(doc)
 
     @staticmethod
     async def update(
@@ -162,74 +147,57 @@ class AgentRepo:
         archived: Optional[bool] = None,
     ) -> AgentRecord | None:
         """Change the given fields. A config that differs from the current one
-        bumps `version` and stores a new agent_versions row; re-saving an
+        bumps `version` and stores a new agent_versions document; re-saving an
         identical config is a no-op for the version history."""
-        async with get_session() as db:
-            await _transaction(db)
-            current = await db.get(Agent, agent_id)
-            if current is None:
-                return None
-            now = _now()
-            values: Dict[str, Any] = {"updated_at": now}
-            if name is not None:
-                values["name"] = name
-            if description is not None:
-                values["description"] = description
-            if is_public is not None:
-                values["is_public"] = is_public
-            if phone_numbers is not None:
-                values["phone_numbers"] = clean_phone_numbers(phone_numbers)
-            if archived is not None:
-                values["archived"] = archived
+        current = await db().agents.find_one({"_id": agent_id})
+        if current is None:
+            return None
+        now = _now()
+        values: Dict[str, Any] = {"updated_at": now}
+        if name is not None:
+            values["name"] = name
+        if description is not None:
+            values["description"] = description
+        if is_public is not None:
+            values["is_public"] = is_public
+        if phone_numbers is not None:
+            numbers = clean_phone_numbers(phone_numbers)
+            values["phone_numbers"] = numbers
+            values["phone_keys"] = [phone_key(n) for n in numbers]
+        if archived is not None:
+            values["archived"] = archived
 
-            new_config = _dump(config) if config is not None else None
-            if new_config is not None and new_config != _dump(AgentConfig.model_validate(current.config or {})):
-                values["config"] = new_config
-                # Atomic increment: two concurrent saves get distinct versions.
-                result = await db.execute(
-                    update(Agent)
-                    .where(Agent.id == agent_id)
-                    .values(version=Agent.version + 1, **values)
-                    .returning(Agent.version)
-                )
-                version = result.scalar_one()
-                db.add(AgentVersion(agent_id=agent_id, version=version, config=new_config, created_at=now))
-            else:
-                await db.execute(update(Agent).where(Agent.id == agent_id).values(**values))
-            await db.commit()
-            db.expunge_all()
-            row = await db.get(Agent, agent_id)
-            return _record(row) if row else None
+        new_config = _dump(config) if config is not None else None
+        changed = new_config is not None and new_config != _dump(AgentConfig.model_validate(current.get("config") or {}))
+        update: Dict[str, Any] = {"$set": values}
+        if changed:
+            values["config"] = new_config
+            update["$inc"] = {"version": 1}  # atomic: two concurrent saves get distinct versions
+        doc = await db().agents.find_one_and_update({"_id": agent_id}, update, return_document=ReturnDocument.AFTER)
+        if doc is None:
+            return None
+        if changed:
+            await db().agent_versions.insert_one(
+                {"agent_id": agent_id, "version": doc["version"], "config": new_config, "created_at": now}
+            )
+        return _record(doc)
 
     @staticmethod
     async def versions(agent_id: str) -> list[dict]:
         """[{version, created_at}] newest first."""
-        async with get_session() as db:
-            rows = await db.execute(
-                select(AgentVersion.version, AgentVersion.created_at)
-                .where(AgentVersion.agent_id == agent_id)
-                .order_by(AgentVersion.version.desc())
-            )
-            return [{"version": v, "created_at": at} for v, at in rows.all()]
+        cursor = db().agent_versions.find({"agent_id": agent_id}, {"version": 1, "created_at": 1}).sort(
+            "version", DESCENDING
+        )
+        return [{"version": d["version"], "created_at": d["created_at"]} async for d in cursor]
 
     @staticmethod
     async def get_version(agent_id: str, version: int) -> AgentConfig | None:
-        async with get_session() as db:
-            row = (
-                await db.execute(
-                    select(AgentVersion.config).where(
-                        AgentVersion.agent_id == agent_id, AgentVersion.version == version
-                    )
-                )
-            ).scalar_one_or_none()
-            return AgentConfig.model_validate(row) if row is not None else None
+        doc = await db().agent_versions.find_one({"agent_id": agent_id, "version": version})
+        return AgentConfig.model_validate(doc["config"]) if doc else None
 
     @staticmethod
     async def delete(agent_id: str) -> bool:
         """Hard-delete the agent and its version history (its calls are kept)."""
-        async with get_session() as db:
-            await _transaction(db)
-            result = await db.execute(delete(Agent).where(Agent.id == agent_id))
-            await db.execute(delete(AgentVersion).where(AgentVersion.agent_id == agent_id))
-            await db.commit()
-            return (result.rowcount or 0) > 0
+        result = await db().agents.delete_one({"_id": agent_id})
+        await db().agent_versions.delete_many({"agent_id": agent_id})
+        return result.deleted_count > 0

@@ -62,16 +62,6 @@ class AppConfig(BaseModel):
         )
         return (mode or "auto").lower()
 
-    @property
-    def db_path(self) -> Path:
-        """SQLite file, used only when DATABASE_URL is not set (local fallback)."""
-        raw = os.getenv("DB_PATH") or self.metrics.get("db_path", "data/conversa.db")
-        p = Path(raw)
-        if not p.is_absolute():
-            p = BACKEND_DIR / p
-        p.parent.mkdir(parents=True, exist_ok=True)
-        return p
-
     def feature(self, name: str, default: bool = False) -> bool:
         return bool(self.features.get(name, default))
 
@@ -191,43 +181,8 @@ def get_secrets() -> Secrets:
     return Secrets()
 
 
-def database_url() -> tuple[str, Dict[str, Any]]:
-    """SQLAlchemy async URL + driver connect_args.
-
-    DATABASE_URL accepts the plain URL Neon / Supabase / RDS give you
-    (postgres:// or postgresql://, with ?sslmode=require). Without it, the app
-    falls back to a local SQLite file so it still starts.
-    """
-    raw = os.getenv("DATABASE_URL", "").strip()
-    if not raw:
-        return f"sqlite+aiosqlite:///{get_app_config().db_path}", {}
-
-    from sqlalchemy.engine import make_url
-
-    url = make_url(raw)
-    if url.drivername in ("postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"):
-        url = url.set(drivername="postgresql+asyncpg")
-    query = dict(url.query)
-    connect_args: Dict[str, Any] = {}
-    # asyncpg doesn't understand libpq's sslmode / channel_binding params.
-    sslmode = query.pop("sslmode", None)
-    query.pop("channel_binding", None)
-    if sslmode in ("require", "verify-ca", "verify-full"):
-        connect_args["ssl"] = "require"
-    # Neon's "-pooler" (PgBouncer) endpoint is for many short-lived clients. This
-    # server is one long-lived process with its own pool, so the direct endpoint
-    # is faster: one round trip per query instead of two, and statements can be
-    # cached. Set DB_USE_POOLER=1 to keep the pooler (e.g. many serverless instances).
-    if url.host and "-pooler." in url.host:
-        if os.getenv("DB_USE_POOLER"):
-            connect_args["statement_cache_size"] = 0  # PgBouncer can't keep prepared statements
-        else:
-            url = url.set(host=url.host.replace("-pooler.", ".", 1))
-    return url.set(query=query).render_as_string(hide_password=False), connect_args
-
-
 def database_kind() -> str:
-    return "postgresql" if os.getenv("DATABASE_URL", "").strip() else "sqlite"
+    return "mongodb"
 
 
 def provider_mode(service: str, provider: str) -> str:

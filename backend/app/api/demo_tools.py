@@ -239,6 +239,10 @@ async def book_appointment(request: Request):
     }
 
 
+# Leads captured by the lead-qualification template (in memory, like the bookings).
+_LEADS: list[dict] = []
+
+
 @router.post("/save_lead")
 async def save_lead(request: Request):
     args = await _arguments(request)
@@ -246,20 +250,8 @@ async def save_lead(request: Request):
     if not name:
         return _error("missing_name", "Ask for the caller's name before saving the lead.")
     fields = {k: _str(args, k) for k in ("company", "need", "budget", "timeline", "email", "phone")}
-    summary = {"source": "voice_agent", "name": name, **{k: v for k, v in fields.items() if v}}
-    try:
-        from app.core.store import LeadRepo, init_db
-
-        await init_db()
-        await LeadRepo.create(
-            name=name[:120],
-            email=fields["email"][:200],
-            organization=fields["company"][:200] or None,
-            message=json.dumps(summary)[:2000],
-        )
-    except Exception as exc:  # the demo must never crash a call
-        logger.warning("demo_save_lead_failed", error=str(exc))
-        return _error("storage_unavailable", "The lead couldn't be saved right now. Apologise and offer an email follow-up.")
+    _LEADS.append({"name": name, **{k: v for k, v in fields.items() if v}})
+    del _LEADS[:-500]  # bounded: it's a demo
     return {"saved": True}
 
 

@@ -52,13 +52,6 @@ async def test_public_demo_agent(client):
     assert "system_prompt" not in r.text and "config" not in body
 
 
-async def test_leads(client):
-    r = await client.post("/api/leads", json={"name": "Dana", "email": "dana@example.com", "organization": "Acme"})
-    assert r.status_code == 201
-    assert (await client.post("/api/leads", json={"name": "x", "email": "not-an-email"})).status_code == 422
-    assert (await client.get("/api/stats")).json()["leads"] >= 1
-
-
 async def test_retired_endpoints_are_gone(client):
     for path in ("/api/sessions", "/api/appointments"):
         assert (await client.get(path)).status_code == 404
@@ -253,7 +246,7 @@ async def test_calls_filtering_detail_and_stats(client):
     assert stats["outcomes"] == {"tool_used": 1, "completed": 1}
     assert stats["median_latency_ms"] == 800.5 and stats["avg_duration_secs"] == 30.5
     assert stats["total_cost_usd"] == 0.02
-    assert stats["agents"] >= 3 and stats["leads"] >= 0
+    assert stats["agents"] >= 3
 
 
 # ── auth ──────────────────────────────────────────────────────────────────────

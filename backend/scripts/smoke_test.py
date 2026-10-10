@@ -115,16 +115,6 @@ def http_checks(c: httpx.Client) -> None:
     r = c.post("/api/demo-tools/book_appointment", json={"arguments": {"slot_id": "nope", "name": "Smoke"}})
     check(r.status_code == 200 and r.json().get("error") == "invalid_slot", "demo book_appointment bad slot → error")
 
-    r = c.post("/api/leads", json={"name": "Smoke Test", "email": "smoke@example.com", "organization": "QA"})
-    check(r.status_code == 201 and r.json().get("ok"), "POST /api/leads valid → 201")
-    r = c.post("/api/leads", json={"name": "x", "email": "not-an-email"})
-    check(r.status_code == 422, "POST /api/leads bad email → 422")
-    r = c.post("/api/leads", json={"name": "", "email": "a@b.co"})
-    check(r.status_code == 422, "POST /api/leads empty name → 422")
-    r = c.post("/api/leads", json={"name": "x" * 500, "email": "a@b.co"})
-    check(r.status_code == 422, "POST /api/leads oversize name → 422")
-    r = c.post("/api/leads", content="{not json", headers={"content-type": "application/json"})
-    check(r.status_code == 422, "POST /api/leads malformed JSON → 422")
 
     r = c.options(
         "/start",

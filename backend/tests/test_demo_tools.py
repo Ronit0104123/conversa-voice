@@ -1,4 +1,3 @@
-import json
 from datetime import datetime
 
 import pytest
@@ -6,7 +5,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.api import demo_tools
 from app.api.main import app
-from app.core.store import LeadRepo, init_db
+from app.core.store import init_db
 
 # Monday 12 October 2026, 08:10 in Kolkata.
 NOW = datetime(2026, 10, 12, 8, 10, tzinfo=demo_tools.TZ)
@@ -96,25 +95,12 @@ async def test_booking_validation(client):
 
 
 async def test_save_lead(client):
-    before = await LeadRepo.count()
+    before = len(demo_tools._LEADS)
     assert (await call(client, "save_lead", company="Acme"))["error"] == "missing_name"
     result = await call(client, "save_lead", name="Ravi", company="Acme", need="Support line", budget="5k")
     assert result == {"saved": True}
-    assert await LeadRepo.count() == before + 1
-
-
-async def test_save_lead_stores_json_summary(client, monkeypatch):
-    stored = {}
-
-    async def fake_create(**fields):
-        stored.update(fields)
-
-    monkeypatch.setattr(LeadRepo, "create", staticmethod(fake_create))
-    await call(client, "save_lead", name="Ravi", company="Acme", timeline="Q1", email="ravi@acme.test")
-    assert stored["organization"] == "Acme" and stored["email"] == "ravi@acme.test"
-    assert json.loads(stored["message"]) == {
-        "source": "voice_agent", "name": "Ravi", "company": "Acme", "timeline": "Q1", "email": "ravi@acme.test",
-    }
+    assert len(demo_tools._LEADS) == before + 1
+    assert demo_tools._LEADS[-1] == {"name": "Ravi", "company": "Acme", "need": "Support line", "budget": "5k"}
 
 
 async def test_reserve_table(client):

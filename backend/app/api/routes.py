@@ -4,8 +4,7 @@ Conversa — REST API for the website and the Studio.
 Mounted on the Pipecat runner's FastAPI app (see app/server.py) so one process
 serves WebRTC signalling, phone media streams and this API.
 
-Public: health, the landing-page demo agent, the "book a demo" form and the
-built-in demo tools. Everything else (agents, prompts, calls, transcripts,
+Public: health, the landing-page demo agent and the built-in demo tools. Everything else (agents, prompts, calls, transcripts,
 stats) needs the admin token.
 """
 from __future__ import annotations
@@ -18,9 +17,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, Field
 
 from app.agents.catalog import build_catalog
 from app.agents.prompting import render_first_message, render_system_prompt
@@ -29,8 +28,7 @@ from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.api import demo_tools
 from app.config import get_app_config, get_models_config, stack_summary
-from app.core.mailer import notify_new_lead
-from app.core.store import Call, CallRepo, LeadRepo, init_db
+from app.core.store import CallRepo, Doc, init_db
 
 api = APIRouter(prefix="/api")
 
@@ -184,23 +182,6 @@ async def public_demo():
     }
 
 
-class LeadIn(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    email: EmailStr
-    organization: Optional[str] = Field(default=None, max_length=200)
-    role: Optional[str] = Field(default=None, max_length=120)
-    call_volume: Optional[str] = Field(default=None, max_length=60)
-    message: Optional[str] = Field(default=None, max_length=2000)
-
-
-@api.post("/leads", status_code=201, dependencies=ready)
-async def create_lead(lead: LeadIn, background: BackgroundTasks):
-    row = await LeadRepo.create(**lead.model_dump())
-    # Email after responding, so the form never waits on SMTP.
-    background.add_task(notify_new_lead, lead.model_dump())
-    return {"id": row.id, "ok": True}
-
-
 # ── Catalog & templates ───────────────────────────────────────────────────────
 
 @api.get("/catalog", dependencies=admin)
@@ -337,7 +318,7 @@ async def agent_prompt(agent_id: str):
 
 # ── Calls ─────────────────────────────────────────────────────────────────────
 
-def _call_summary(c: Call, agent_names: Dict[str, str]) -> Dict[str, Any]:
+def _call_summary(c: Doc, agent_names: Dict[str, str]) -> Dict[str, Any]:
     metrics, usage = c.metrics or {}, c.usage or {}
     return {
         "id": c.id,
@@ -418,7 +399,6 @@ async def stats(agent_id: Optional[str] = None):
         "avg_duration_secs": round(statistics.mean(durations), 1) if durations else None,
         "total_cost_usd": round(sum(c.cost or 0 for c in calls), 4),
         "agents": len(await AgentRepo.list()),
-        "leads": await LeadRepo.count(),
     }
 
 

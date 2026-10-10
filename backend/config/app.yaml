@@ -26,8 +26,6 @@ tts_mode: null
 metrics:
   enable_metrics: true
   enable_usage_metrics: true
-  # SQLite file path (relative to backend/), used only without DATABASE_URL.
-  db_path: "data/conversa.db"
 
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
