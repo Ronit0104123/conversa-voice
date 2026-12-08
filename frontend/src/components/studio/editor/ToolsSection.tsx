@@ -1,80 +1,32 @@
 "use client";
 
 import { Braces, ChevronRight, ListTree, Plus, Sparkles, Trash2, X } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { api } from "@/lib/api";
 import {
   emptyToolParameters,
   type JsonSchemaProperty,
   type ToolParameters,
   type WebhookTool,
 } from "@/lib/types";
-import { API_URL, cn } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { Badge, buttonClass, Field, IconButton, KeyValueEditor, NumberInput, SelectInput, TextArea, TextInput, Toggle } from "../ui";
 import { patchBlock, Section, TOOL_NAME, type SectionProps } from "./shared";
 
-// ── Built-in demo tools (served by the backend, §3.4) ─────────────────────────
-function demoTool(name: string, description: string, properties: Record<string, JsonSchemaProperty>, required: string[]): WebhookTool {
-  return {
-    name,
-    description,
-    parameters: { type: "object", properties, required },
-    url: `${API_URL}/api/demo-tools/${name}`,
-    method: "POST",
-    headers: {},
-    timeout_secs: 10,
-    speak_on_start: "",
-    enabled: true,
-  };
-}
-
-export function demoTools(): WebhookTool[] {
-  return [
-    demoTool(
-      "check_availability",
-      "Find open appointment slots. Call before offering times to the caller.",
-      {
-        date: { type: "string", description: "Preferred date as YYYY-MM-DD (optional)" },
-        time_of_day: { type: "string", description: "Preferred time of day", enum: ["morning", "afternoon", "evening", "any"] },
-      },
-      [],
-    ),
-    demoTool(
-      "book_appointment",
-      "Book a slot returned by check_availability once the caller has chosen it and given their name.",
-      {
-        slot_id: { type: "string", description: "slot_id from check_availability" },
-        name: { type: "string", description: "Caller's full name" },
-        phone: { type: "string", description: "Callback number (optional)" },
-        purpose: { type: "string", description: "What the appointment is for (optional)" },
-      },
-      ["slot_id", "name"],
-    ),
-    demoTool(
-      "save_lead",
-      "Save a qualified lead once you have at least the caller's name and what they need.",
-      {
-        name: { type: "string", description: "Caller's name" },
-        company: { type: "string", description: "Company name" },
-        need: { type: "string", description: "What they are looking for" },
-        budget: { type: "string", description: "Budget, as the caller said it" },
-        timeline: { type: "string", description: "When they want to start" },
-        email: { type: "string", description: "Email address" },
-        phone: { type: "string", description: "Phone number" },
-      },
-      ["name"],
-    ),
-    demoTool(
-      "reserve_table",
-      "Reserve a restaurant table after confirming date, time, party size and name with the caller.",
-      {
-        date: { type: "string", description: "Date as YYYY-MM-DD" },
-        time: { type: "string", description: "Time as HH:MM, 24-hour" },
-        party_size: { type: "integer", description: "Number of guests" },
-        name: { type: "string", description: "Name for the reservation" },
-      },
-      ["date", "time", "party_size", "name"],
-    ),
-  ];
+// ── Built-in demo tools (served by the backend) ───────────────────────────────
+/** The backend's demo tool definitions; null until loaded (or if they can't be). */
+function useDemoTools(): WebhookTool[] | null {
+  const [tools, setTools] = useState<WebhookTool[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api<{ tools: WebhookTool[] }>("/api/demo-tools")
+      .then((r) => alive && setTools(r.tools))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return tools;
 }
 
 // ── Parameters editor ─────────────────────────────────────────────────────────
@@ -350,6 +302,13 @@ function ToolCard({
           <Field label="Say while it runs" htmlFor={`${uid}-speak`} hint="Optional, spoken as written while the request is in flight (e.g. “One moment.”). Leave empty for silence.">
             <TextInput id={`${uid}-speak`} value={tool.speak_on_start} onChange={(e) => set({ speak_on_start: e.target.value })} />
           </Field>
+          <Field
+            label="Earliest turn"
+            htmlFor={`${uid}-turns`}
+            hint="Refuse calls until the agent has spoken this many times (the greeting counts). Use 2 for actions the caller must hear about first."
+          >
+            <NumberInput id={`${uid}-turns`} value={tool.min_agent_turns} min={0} max={10} onChange={(min_agent_turns) => set({ min_agent_turns })} />
+          </Field>
         </div>
       ) : null}
     </div>
@@ -387,20 +346,19 @@ export function ToolsSection({ config, update }: SectionProps) {
       headers: {},
       timeout_secs: 10,
       speak_on_start: "",
+      min_agent_turns: 0,
       enabled: true,
     };
     setTools([...tools, tool], [...keys, key]);
     setOpen((s) => new Set(s).add(key));
   };
 
+  const demoTools = useDemoTools();
+  const missingDemo = (demoTools ?? []).filter((d) => !tools.some((t) => t.name === d.name));
   const addDemoTools = () => {
-    const taken = tools.map((t) => t.name);
-    const extra = demoTools().filter((t) => !taken.includes(t.name));
-    if (!extra.length) return;
-    setTools([...tools, ...extra], [...keys, ...extra.map(() => nextId())]);
+    if (!missingDemo.length) return;
+    setTools([...tools, ...missingDemo], [...keys, ...missingDemo.map(() => nextId())]);
   };
-
-  const missingDemo = demoTools().filter((d) => !tools.some((t) => t.name === d.name)).length;
 
   return (
     <Section
@@ -409,7 +367,7 @@ export function ToolsSection({ config, update }: SectionProps) {
       description="Functions the agent can call mid-conversation. Each one is a webhook your server answers."
       actions={
         <>
-          <button type="button" onClick={addDemoTools} disabled={!missingDemo} className={buttonClass.secondary} title="Insert Conversa's built-in demo endpoints">
+          <button type="button" onClick={addDemoTools} disabled={!missingDemo.length} className={buttonClass.secondary} title="Insert Conversa's built-in demo endpoints">
             <Sparkles size={14} /> Use demo tools
           </button>
           <button type="button" onClick={addTool} className={buttonClass.primary}>

@@ -85,6 +85,7 @@ export type WebhookTool = {
   headers: Record<string, string>;
   timeout_secs: number;
   speak_on_start: string;
+  min_agent_turns: number;
   enabled: boolean;
 };
 
@@ -200,6 +201,7 @@ export function withDefaults(partial: Partial<AgentConfig> | null | undefined): 
       headers: {},
       timeout_secs: 10,
       speak_on_start: "",
+      min_agent_turns: 0,
       enabled: true,
       ...t,
       parameters: { ...emptyToolParameters(), ...(t.parameters ?? {}) },

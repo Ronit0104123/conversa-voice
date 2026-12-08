@@ -131,6 +131,10 @@ class WebhookTool(_Base):
     timeout_secs: float = Field(default=10, ge=1, le=30)
     # Spoken while the request runs (empty = silent).
     speak_on_start: str = ""
+    # Refuse calls until the agent has spoken this many times (the greeting
+    # counts). Stops a model acting on the caller's first "yes" before it has
+    # explained what it's about to do.
+    min_agent_turns: int = Field(default=0, ge=0, le=10)
     enabled: bool = True
 
     @field_validator("name")

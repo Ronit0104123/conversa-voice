@@ -131,6 +131,8 @@ def update_order_tool() -> WebhookTool:
             ["order_id", "action"],
         ),
         url=demo_tool_url("update_order"),
+        # Greeting, then the order read out: only after that can the customer decide.
+        min_agent_turns=2,
     )
 
 

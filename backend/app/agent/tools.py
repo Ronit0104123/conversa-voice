@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 import httpx
 import structlog
@@ -92,6 +92,22 @@ def _last_caller_text(params: FunctionCallParams) -> Optional[str]:
     except Exception:
         return ""
     return next((str(m.get("content", "")) for m in reversed(messages) if m.get("role") == "user"), "").lower()
+
+
+def agent_turns(messages: List[Dict[str, Any]]) -> int:
+    """How many times the agent has spoken: assistant messages with text
+    (a tool-call message on its own doesn't count)."""
+    return sum(1 for m in messages if m.get("role") == "assistant" and m.get("content"))
+
+
+def too_early(tool: WebhookTool, turns: int) -> Optional[Dict[str, str]]:
+    """The refusal for a tool called before its `min_agent_turns`, else None."""
+    if turns >= tool.min_agent_turns:
+        return None
+    return {
+        "error": "too_early",
+        "instruction": f"Don't call {tool.name} yet. First tell the caller what you're about to do and wait for their answer.",
+    }
 
 
 # ── built-in: end_call ────────────────────────────────────────────────────────
@@ -233,6 +249,12 @@ def _card_detail(meta: Dict[str, Any]) -> str:
 def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBaseTransport] = None) -> ToolHandler:
     async def handler(params: FunctionCallParams) -> None:
         state = _state(params)
+        if tool.min_agent_turns and params.context is not None:
+            refusal = too_early(tool, agent_turns(params.context.get_messages()))
+            if refusal:
+                logger.info("tool.too_early", tool=tool.name)
+                await params.result_callback(refusal)
+                return
         if tool.speak_on_start and params.llm is not None:
             # Not added to the context: an assistant message between the tool
             # call and its result breaks some providers' message ordering.

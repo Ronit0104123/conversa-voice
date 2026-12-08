@@ -61,7 +61,12 @@ async def test_chat_validation(client):
 async def test_public_read_only_studio(monkeypatch):
     monkeypatch.setenv("ADMIN_TOKEN", "s3cret")
     await init_db()
-    await CallRepo.create("masked-1", agent_id="demo", caller_number="+919876543210")
+    await CallRepo.create(
+        "masked-1",
+        agent_id="demo",
+        caller_number="+919876543210",
+        transcript=[{"role": "tool", "text": "update_order", "data": {"ok": True, "arguments": {"address": "Flat 12"}}}],
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as anon:
         monkeypatch.delenv("PUBLIC_STUDIO", raising=False)
         assert (await anon.get("/api/agents")).status_code == 401
@@ -80,3 +85,7 @@ async def test_public_read_only_studio(monkeypatch):
         assert call["caller_number"] == "•••10"
         admin = {"Authorization": "Bearer s3cret"}
         assert (await anon.get("/api/calls/masked-1", headers=admin)).json()["call"]["caller_number"] == "+919876543210"
+        # So are tool arguments, which can hold an address.
+        assert (await anon.get("/api/calls/masked-1")).json()["transcript"][0]["data"] == {"ok": True}
+        full = (await anon.get("/api/calls/masked-1", headers=admin)).json()["transcript"][0]["data"]
+        assert full["arguments"] == {"address": "Flat 12"}

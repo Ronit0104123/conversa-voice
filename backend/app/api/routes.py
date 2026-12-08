@@ -309,6 +309,13 @@ async def agent_prompt(agent_id: str):
 
 # ── Calls ─────────────────────────────────────────────────────────────────────
 
+def _without_arguments(data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Tool arguments can hold an address or a name: admins only."""
+    if not isinstance(data, dict) or "arguments" not in data:
+        return data
+    return {k: v for k, v in data.items() if k != "arguments"}
+
+
 def _mask(number: Optional[str]) -> Optional[str]:
     return f"•••{number[-2:]}" if number else number
 
@@ -357,15 +364,16 @@ async def get_call(call_id: str, request: Request):
     metrics = call.metrics or {}
     latency: Dict[str, Any] = {"user_to_bot": metrics.get("p50_ms")}
     latency.update(metrics.get("stages") or {})
+    full = is_admin(request)
     return {
-        "call": _call_summary(call, await _agent_names(), is_admin(request)),
+        "call": _call_summary(call, await _agent_names(), full),
         "stages": call.stages or [],
         "transcript": [
             {
                 "id": i,
                 "role": line.get("role"),
                 "text": line.get("text"),
-                "data": line.get("data"),
+                "data": line.get("data") if full else _without_arguments(line.get("data")),
                 "interrupted": bool(line.get("interrupted")),
                 "created_at": line.get("at"),
             }

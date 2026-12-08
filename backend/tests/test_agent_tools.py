@@ -248,3 +248,25 @@ def test_transcript_arguments_keep_scalars_and_cut_long_text():
     )
     assert kept == {"action": "update_address", "address": "x" * 200, "count": 2, "ok": None}
     assert tools.transcript_arguments("not a dict") == {}
+
+
+async def test_webhook_refused_before_min_agent_turns(state):
+    calls = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"ok": True})
+
+    handler = tools.make_webhook_handler(tool(min_agent_turns=2), transport=httpx.MockTransport(handle))
+    params, results = make_params(state, {"action": "confirm"})
+    params.context.messages = [
+        {"role": "assistant", "content": "Hi, am I speaking with Rahul?"},
+        {"role": "user", "content": "Haan, main hi hoon"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "x"}]},  # doesn't count as speaking
+    ]
+    await handler(params)
+    assert results[-1]["error"] == "too_early" and calls == []
+
+    params.context.messages.insert(2, {"role": "assistant", "content": "Your order is 1299 rupees. Confirm?"})
+    await handler(params)
+    assert results[-1] == {"ok": True} and len(calls) == 1
