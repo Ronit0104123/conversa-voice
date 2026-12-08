@@ -1,29 +1,31 @@
 from datetime import datetime
 
 import pytest
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from app.api import demo_tools
-from app.api.main import app
-from app.core.store import init_db
+from app.api.demo_tools import common, leads, orders
 
 # Monday 12 October 2026, 08:10 in Kolkata.
-NOW = datetime(2026, 10, 12, 8, 10, tzinfo=demo_tools.TZ)
+NOW = datetime(2026, 10, 12, 8, 10, tzinfo=common.TZ)
+
+app = FastAPI()
+app.include_router(demo_tools.router)
 
 
 @pytest.fixture
 async def client(monkeypatch):
-    monkeypatch.setattr(demo_tools, "_now", lambda: NOW)
+    monkeypatch.setattr(common, "now", lambda: NOW)
     demo_tools.reset_demo_state()
-    await init_db()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
     demo_tools.reset_demo_state()
 
 
-async def call(client, tool: str, **arguments) -> dict:
+async def call(client, tool: str, variables: dict | None = None, **arguments) -> dict:
     """POST the way the runtime does: the webhook body with tool/arguments/call."""
-    body = {"tool": tool, "arguments": arguments, "call": {"id": "c1", "agent_id": "demo", "variables": {}}}
+    body = {"tool": tool, "arguments": arguments, "call": {"id": "c1", "agent_id": "demo", "variables": variables or {}}}
     r = await client.post(f"/api/demo-tools/{tool}", json=body)
     assert r.status_code == 200, r.text
     return r.json()
@@ -31,7 +33,9 @@ async def call(client, tool: str, **arguments) -> dict:
 
 async def test_lists_tool_definitions(client):
     tools = (await client.get("/api/demo-tools")).json()["tools"]
-    assert [t["name"] for t in tools] == ["check_availability", "book_appointment", "save_lead", "reserve_table"]
+    assert [t["name"] for t in tools] == [
+        "check_availability", "book_appointment", "save_lead", "reserve_table", "update_order",
+    ]
     assert all(t["url"].endswith(f"/api/demo-tools/{t['name']}") for t in tools)
 
 
@@ -95,12 +99,19 @@ async def test_booking_validation(client):
 
 
 async def test_save_lead(client):
-    before = len(demo_tools._LEADS)
     assert (await call(client, "save_lead", company="Acme"))["error"] == "missing_name"
     result = await call(client, "save_lead", name="Ravi", company="Acme", need="Support line", budget="5k")
     assert result == {"saved": True}
-    assert len(demo_tools._LEADS) == before + 1
-    assert demo_tools._LEADS[-1] == {"name": "Ravi", "company": "Acme", "need": "Support line", "budget": "5k"}
+    assert leads.leads == [{"name": "Ravi", "company": "Acme", "need": "Support line", "budget": "5k"}]
+
+
+async def test_save_lead_qualification_fields(client):
+    ok = await call(client, "save_lead", name="Ana", interest="Hot", next_step="meeting_booked", decision_maker="self")
+    assert ok == {"saved": True}
+    assert leads.leads[-1] == {"name": "Ana", "decision_maker": "self", "interest": "hot", "next_step": "meeting_booked"}
+    assert (await call(client, "save_lead", name="Ana", interest="lukewarm"))["error"] == "invalid_interest"
+    assert (await call(client, "save_lead", name="Ana", next_step="later"))["error"] == "invalid_next_step"
+    assert len(leads.leads) == 1
 
 
 async def test_reserve_table(client):
@@ -125,8 +136,48 @@ async def test_reserve_table(client):
 
 
 def test_parse_time():
-    p = demo_tools._parse_time
+    p = common.parse_time
     assert [str(p(v)) for v in ("19:30", "7:30 PM", "7pm", "7.30 p.m.", "12 am", "12 PM")] == [
         "19:30:00", "19:30:00", "19:00:00", "19:30:00", "00:00:00", "12:00:00",
     ]
     assert p("25:00") is None and p("13 pm") is None and p("soon") is None
+
+
+async def test_update_order_confirm_and_cancel(client):
+    ok = await call(client, "update_order", order_id="ZV1", action="Confirm")
+    assert ok == {"updated": True, "order_id": "ZV1", "status": "confirmed"}
+    changed = await call(client, "update_order", order_id="ZV1", action="cancel", reason="ordered by mistake")
+    assert changed["status"] == "cancelled"
+    order = orders.orders["ZV1"]
+    assert order["cancel_reason"] == "ordered by mistake"
+    assert [h["action"] for h in order["history"]] == ["confirm", "cancel"]
+
+
+async def test_update_order_takes_order_id_from_call_variables(client):
+    ok = await call(client, "update_order", variables={"order_id": "ZV9"}, action="confirm")
+    assert ok["order_id"] == "ZV9"
+    assert (await call(client, "update_order", action="confirm"))["error"] == "missing_order_id"
+
+
+async def test_update_order_reschedule_window(client):
+    ok = await call(client, "update_order", order_id="ZV2", action="reschedule", delivery_date="2026-10-15")
+    assert ok["status"] == "rescheduled"
+    assert ok["delivery_date"] == "2026-10-15" and ok["delivery_spoken"] == "Thursday, October 15"
+    for bad in ("2026-10-12", "2026-10-20", "2026-10-01"):
+        r = await call(client, "update_order", order_id="ZV2", action="reschedule", delivery_date=bad)
+        assert r["error"] == "date_out_of_range", bad
+    assert (await call(client, "update_order", order_id="ZV2", action="reschedule"))["error"] == "missing_delivery_date"
+    assert (await call(client, "update_order", order_id="ZV2", action="reschedule", delivery_date="kal"))["error"] == "missing_delivery_date"
+    # The failed attempts didn't change the order.
+    assert orders.orders["ZV2"]["delivery_date"] == "2026-10-15"
+
+
+async def test_update_order_validation(client):
+    assert (await call(client, "update_order", order_id="ZV3", action="refund"))["error"] == "invalid_action"
+    assert (await call(client, "update_order", order_id="ZV3", action="update_address", address="Pune"))["error"] == "missing_address"
+    ok = await call(client, "update_order", order_id="ZV3", action="update_address", address="B-4, Lake View, Kothrud, Pune")
+    assert ok["status"] == "address_updated"
+    assert "ZV3" in orders.orders and orders.orders["ZV3"]["address"].startswith("B-4")
+    for raw in (b"not json", b"[1]", b""):
+        r = await client.post("/api/demo-tools/update_order", content=raw)
+        assert r.status_code == 200 and r.json()["error"] == "missing_order_id"

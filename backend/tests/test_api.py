@@ -7,6 +7,8 @@ from httpx import ASGITransport, AsyncClient
 from app.api.main import app
 from app.core.store import CallRepo, init_db
 
+pytestmark = pytest.mark.db
+
 HEALTHCARE_WORDS = ("patient", "clinic", "medical", "doctor", "hipaa", "prescription", "insurance")
 
 
@@ -83,7 +85,8 @@ async def test_templates_are_general_purpose(client):
     r = await client.get("/api/templates")
     templates = r.json()["templates"]
     assert [t["id"] for t in templates] == [
-        "blank", "customer_support", "appointment_booking", "lead_qualification", "restaurant_reservations",
+        "blank", "cod_confirmation", "lead_qualification", "customer_support", "appointment_booking",
+        "restaurant_reservations",
     ]
     lowered = r.text.lower()
     assert not [w for w in HEALTHCARE_WORDS if w in lowered]

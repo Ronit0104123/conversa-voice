@@ -1,6 +1,8 @@
 import os
 import uuid
 
+import pytest
+
 os.environ["CONVERSA_SKIP_DOTENV"] = "1"
 
 
@@ -27,12 +29,40 @@ for _k in ("ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "GROQ_AP
     os.environ.pop(_k, None)
 
 
-def pytest_sessionfinish(session, exitstatus):
-    """Drop this run's test database."""
+def _mongo_reachable() -> bool:
     uri = os.environ.get("MONGODB_URI")
     if not uri:
+        return False
+    from pymongo import MongoClient
+    from pymongo.errors import PyMongoError
+
+    try:
+        with MongoClient(uri, serverSelectionTimeoutMS=4000) as client:
+            client.admin.command("ping")
+        return True
+    except PyMongoError:
+        return False
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "db: needs the MongoDB at MONGODB_URI (skipped when unreachable)")
+    config._mongo_ok = _mongo_reachable()
+
+
+def pytest_collection_modifyitems(config, items):
+    if config._mongo_ok:
+        return
+    skip = pytest.mark.skip(reason="MongoDB at MONGODB_URI is not reachable")
+    for item in items:
+        if "db" in item.keywords:
+            item.add_marker(skip)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Drop this run's test database."""
+    if not getattr(session.config, "_mongo_ok", False):
         return
     from pymongo import MongoClient
 
-    with MongoClient(uri, serverSelectionTimeoutMS=5000) as client:
+    with MongoClient(os.environ["MONGODB_URI"], serverSelectionTimeoutMS=5000) as client:
         client.drop_database(os.environ["MONGODB_DB"])

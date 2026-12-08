@@ -25,6 +25,7 @@ import os
 import re
 import uuid
 import wave
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import httpx
@@ -55,6 +56,7 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
+from app.agent.post_call import after_call
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, register_tools
@@ -62,8 +64,9 @@ from app.agents.prompting import call_variables, render_first_message, render_sy
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
+from app.campaigns import service as campaigns
 from app.config import BACKEND_DIR, get_app_config
-from app.core.store import init_db, warm_pool
+from app.core.store import Doc, init_db, warm_pool
 from app.core.writer import CallWriter
 from app.observers.metrics import setup_observers
 from app.services import BuiltServices, build_services
@@ -159,6 +162,33 @@ async def resolve_agent(
     return agent, None
 
 
+@dataclass
+class OutboundCall:
+    agent: AgentRecord
+    campaign_id: str
+    contact: Doc
+    variables: Dict[str, str]
+
+
+async def resolve_outbound(body: Dict[str, Any]) -> Optional[OutboundCall]:
+    """A campaign call placed by the dialer: the stream parameters carry the
+    contact id, attempt and a signed token. Anything that doesn't verify is
+    refused, so /ws can't be used to impersonate a campaign call."""
+    try:
+        found = await campaigns.contact_for_call(str(body.get("contact_id")), body.get("attempt"), body.get("token"))
+        if found is None:
+            return None
+        campaign, contact = found
+        agent = await AgentRepo.get(campaign.agent_id)
+    except Exception:
+        logger.exception("agent.outbound_lookup_failed")
+        return None
+    if agent is None or agent.archived:
+        return None
+    variables = _request_variables(contact.variables or {})
+    return OutboundCall(agent=agent, campaign_id=campaign.id, contact=contact, variables=variables)
+
+
 # ── helpers ───────────────────────────────────────────────────────────────────
 
 async def _warm_llm(provider: str, model: Optional[str], system_prompt: str) -> None:
@@ -210,21 +240,6 @@ def _call_recorder(call_id: str) -> Optional[FrameProcessor]:
 
 def _pricing_provider(name: str) -> str:
     return "anthropic" if name.startswith("anthropic") else name
-
-
-async def send_post_call_webhook(config: AgentConfig, state: CallState) -> None:
-    """POST the call report to the agent's post_call_url. Logs, never raises."""
-    url = config.webhooks.post_call_url.strip()
-    if not url:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(
-                url, json=state.record.webhook_payload(state.variables), headers=dict(config.webhooks.headers)
-            )
-        logger.info("call.webhook_sent", session_id=state.session_id, status=response.status_code)
-    except Exception as e:
-        logger.warning("call.webhook_failed", session_id=state.session_id, error=type(e).__name__)
 
 
 # ── the call ──────────────────────────────────────────────────────────────────
@@ -407,6 +422,8 @@ async def run_bot(
     async def on_client_connected(_transport, _client) -> None:
         logger.info("call.connected", session_id=state.session_id, channel=state.channel, agent_id=agent.id)
         record.mark_stage("connected")
+        if state.contact is not None:
+            await campaigns.call_started(state.contact, state.session_id, config.call.max_duration_secs)
         asyncio.create_task(_warm_llm(svc.llm_name, svc.llm_model, system_prompt))
         asyncio.create_task(warm_pool())
         if config.first_message_mode != "assistant_first":
@@ -432,7 +449,7 @@ async def run_bot(
         cap_task.cancel()
         await record.finish()  # final save, after every queued write has landed
         logger.info("call.ended", session_id=state.session_id, outcome=record.outcome)
-        await send_post_call_webhook(config, state)
+        await after_call(config, state)
 
 
 async def refuse_call(transport: BaseTransport, runner_args: RunnerArguments, reason: str) -> None:
@@ -474,7 +491,12 @@ async def bot(runner_args: RunnerArguments) -> None:
     if not body and call_data is not None and isinstance(call_data.get("body"), dict):
         body = call_data.get("body")  # phone: custom parameters from the media stream
 
-    agent, refusal = await resolve_agent(channel, body, call_data.to_number if call_data else None)
+    outbound: Optional[OutboundCall] = None
+    if channel == "phone" and body.get("contact_id"):
+        outbound = await resolve_outbound(body)
+        agent, refusal = (outbound.agent, None) if outbound else (None, "invalid_campaign_call")
+    else:
+        agent, refusal = await resolve_agent(channel, body, call_data.to_number if call_data else None)
     if agent is None:
         logger.warning("call.refused", channel=channel, reason=refusal, agent_id=body.get("agent_id"))
         await refuse_call(transport, runner_args, refusal or "unavailable")
@@ -485,11 +507,14 @@ async def bot(runner_args: RunnerArguments) -> None:
     state = CallState(
         session_id=session_id or uuid.uuid4().hex,
         channel=channel,
-        caller_number=call_data.from_number if call_data else None,
+        caller_number=outbound.contact.phone if outbound else (call_data.from_number if call_data else None),
         agent_id=agent.id,
         agent_version=agent.version,
+        campaign_id=outbound.campaign_id if outbound else None,
+        contact=outbound.contact if outbound else None,
     )
-    await run_bot(transport, state, runner_args, agent, _request_variables(body.get("variables")))
+    variables = outbound.variables if outbound else _request_variables(body.get("variables"))
+    await run_bot(transport, state, runner_args, agent, variables)
 
 
 if __name__ == "__main__":

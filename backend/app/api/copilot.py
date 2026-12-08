@@ -8,8 +8,10 @@ patch its config, add webhook tools — and explains what it changed. Every
 change goes through AgentConfig validation and is saved as a new version, so
 nothing it does is hidden or irreversible.
 
-It needs no memory store of its own: the agent document *is* the state, and
-the conversation is sent with each request.
+Opened on an agent, the Copilot is scoped to it: it can read and change only
+that agent, and its conversation is saved per agent (`copilot_chats`) and fed
+back as its memory of earlier work, until the user clears it. Opened with no
+agent, it builds new ones and the browser sends the conversation each time.
 """
 from __future__ import annotations
 
@@ -30,12 +32,13 @@ from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, demo_tools, get_templ
 from app.api.auth import require_admin
 from app.api.playground import _openai_compatible
 from app.config import get_models_config
-from app.core.store import init_db
+from app.core.store import CopilotChatRepo, init_db
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(prefix="/api")
 
 MAX_STEPS = 8  # tool-call rounds per message
+MEMORY_MESSAGES = 20  # saved messages replayed to the model on each request
 
 SYSTEM_PROMPT = """You are the Conversa Copilot. You help people with no voice-AI experience build voice agents in the Conversa Studio, by calling tools that create and edit agents. Be friendly, brief and concrete.
 
@@ -46,8 +49,10 @@ How an agent is configured (AgentConfig):
 - tts: {provider, voice, model, language, speed}. sarvam (bulbul:v3) for Indian-English and Hindi voices, e.g. priya, ritu, neha (female), rahul, aditya, dev (male). deepgram (Aura-2, English) voices like aura-2-thalia-en.
 - turn_taking: interruptions_enabled; interruption_min_words (2 ignores "mm-hmm"); mute_during_first_message; mute_during_tool_calls; end_of_turn ("auto", "stt", "smart_turn", "silence"); silence_timeout_secs; eot_threshold (Flux, 0.5–0.9: lower = snappier); vad_stop_secs.
 - call: idle_timeout_secs, max_idle_checks, max_duration_secs, end_call_enabled, max_reply_words (spoken reply cap), one_question_per_turn.
-- tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead and reserve_table — use add_demo_tools to attach them when the user has no API yet.
+- tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead, reserve_table and update_order (cash-on-delivery orders) — use add_demo_tools to attach them when the user has no API yet.
 - webhooks.post_call_url: receives the call report after each call.
+- analysis: {enabled, summary, outcome_field, fields: [{name, type: text|choice|boolean|number, description, choices}]}. After each call an LLM fills these fields from the transcript (e.g. a "disposition" choice for outbound calls); outcome_field names the headline choice field.
+- Outbound calling: agents are called through campaigns (Studio → Campaigns), which upload a contact sheet whose columns become {{variables}}. For an outbound agent, write the prompt and first message around those variables.
 
 How to work:
 1. If the request is vague, ask at most one or two short questions (business, what callers want, language). Otherwise just build.
@@ -160,7 +165,7 @@ TOOLS: List[Dict[str, Any]] = [
                     "agent_id": {"type": "string"},
                     "tools": {
                         "type": "array",
-                        "items": {"type": "string", "enum": ["check_availability", "book_appointment", "save_lead", "reserve_table"]},
+                        "items": {"type": "string", "enum": [t.name for t in demo_tools()]},
                     },
                 },
                 "required": ["agent_id", "tools"],
@@ -180,6 +185,16 @@ TOOLS: List[Dict[str, Any]] = [
         },
     },
 ]
+
+_TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
+_AGENT_TOOLS = {t["function"]["name"] for t in TOOLS if "agent_id" in t["function"]["parameters"]["properties"]}
+# With an agent open, the Copilot can't reach beyond it.
+_UNSCOPED_ONLY = {"list_templates", "list_agents", "create_agent"}
+
+
+def tools_for(scope: Optional[str]) -> List[Dict[str, Any]]:
+    """The tools offered to the model: everything, or only the open agent's."""
+    return [t for t in TOOLS if t["function"]["name"] not in _UNSCOPED_ONLY] if scope else TOOLS
 
 
 # ── Tool implementations ──────────────────────────────────────────────────────
@@ -235,9 +250,14 @@ def _errors(e: ValidationError) -> List[str]:
 
 
 class Toolbox:
-    """Executes Copilot tool calls and records what changed, for the UI."""
+    """Executes Copilot tool calls and records what changed, for the UI.
+
+    Given an agent id, it is scoped to that agent: the prompt asks the model to
+    stay inside it, and `call` enforces it.
+    """
 
     def __init__(self, focus_agent_id: Optional[str]) -> None:
+        self.scope = focus_agent_id
         self.focus = focus_agent_id
         self.actions: List[Dict[str, Any]] = []
 
@@ -350,9 +370,14 @@ class Toolbox:
         return await self._set_tools(agent_id, tools, f"Removed webhook tool {name}")
 
     async def call(self, name: str, arguments: Dict[str, Any]) -> Any:
-        fn: Optional[Callable] = getattr(self, name, None) if name in {t["function"]["name"] for t in TOOLS} else None
+        fn: Optional[Callable] = getattr(self, name, None) if name in _TOOL_NAMES else None
         if fn is None:
             return {"error": f"Unknown tool {name}"}
+        if self.scope:
+            if name in _UNSCOPED_ONLY or (name in _AGENT_TOOLS and arguments.get("agent_id", self.scope) != self.scope):
+                return {"error": f"The Copilot only works on the open agent ({self.scope!r}) here. Other agents are out of reach."}
+            if name in _AGENT_TOOLS:
+                arguments = {**arguments, "agent_id": self.scope}
         try:
             return await fn(**arguments)
         except TypeError as e:
@@ -373,14 +398,14 @@ class CopilotIn(BaseModel):
     agent_id: Optional[str] = None  # the agent open in the editor, if any
 
 
-async def _complete(client: httpx.AsyncClient, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+async def _complete(client: httpx.AsyncClient, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Dict[str, Any]:
     provider = "ollama"
     model = get_models_config().provider_config("llm", provider).get("model", "gpt-oss:120b-cloud")
     base_url, headers = _openai_compatible(provider)
     r = await client.post(
         f"{base_url}/chat/completions",
         headers=headers,
-        json={"model": model, "messages": messages, "tools": TOOLS, "reasoning_effort": "medium", "max_tokens": 2000},
+        json={"model": model, "messages": messages, "tools": tools, "reasoning_effort": "medium", "max_tokens": 2000},
     )
     if r.status_code != 200:
         logger.warning("copilot.llm_failed", status=r.status_code, body=r.text[:300])
@@ -388,20 +413,55 @@ async def _complete(client: httpx.AsyncClient, messages: List[Dict[str, Any]]) -
     return r.json()["choices"][0]["message"]
 
 
+async def _remember(scope: Optional[str], asked: List[Dict[str, Any]], reply: str, actions: List[Dict[str, Any]]) -> None:
+    """Save the exchange to the chat of each agent it concerns."""
+    answer = {"role": "assistant", "content": reply, "actions": actions}
+    try:
+        if scope:
+            await CopilotChatRepo.append(scope, [asked[-1], answer])
+            return
+        # No agent was open: an agent created here inherits the conversation that
+        # built it; one that was only edited gets this exchange.
+        created = {a["agent_id"] for a in actions if a["type"] == "created"}
+        for agent_id in {a["agent_id"] for a in actions}:
+            mine = [a for a in actions if a["agent_id"] == agent_id]
+            await CopilotChatRepo.append(agent_id, [*(asked if agent_id in created else asked[-1:]), {**answer, "actions": mine}])
+    except Exception:
+        logger.exception("copilot.chat_save_failed")  # the changes are saved; only the chat log is lost
+
+
 @router.post("/copilot", dependencies=[Depends(require_admin)])  # creating and editing agents is admin-only
 async def copilot(body: CopilotIn):
     await init_db()
-    tools = Toolbox(body.agent_id)
+    scope = body.agent_id
+    asked = [m.model_dump() for m in body.messages]
     context = SYSTEM_PROMPT
-    if body.agent_id:
-        context += f"\n\nThe user has the agent with id {body.agent_id!r} open in the editor; 'this agent' means that one."
-    messages: List[Dict[str, Any]] = [{"role": "system", "content": context}] + [m.model_dump() for m in body.messages]
+    if scope:
+        agent = await AgentRepo.get(scope)
+        if agent is None:
+            raise HTTPException(status_code=404, detail="Agent not found")
+        if asked[-1]["role"] != "user":
+            raise HTTPException(status_code=422, detail="The last message must be from the user.")
+        context += (
+            f"\n\nYou are working inside one agent: {agent.name!r} (id {scope!r}), open in the editor. 'This agent' means that one. "
+            "You can only read and change this agent: you cannot list, read, create or edit any other agent, so don't offer to. "
+            "If the user asks for that, tell them to open that agent, or the Studio home to build a new one. "
+            "Earlier messages are your saved conversation about this agent; its current config is whatever get_agent returns."
+        )
+        # The saved chat, not the browser's copy, is the Copilot's memory of this agent.
+        saved = await CopilotChatRepo.get(scope)
+        asked = [{"role": m["role"], "content": m["content"]} for m in saved[-MEMORY_MESSAGES:]] + asked[-1:]
+    tools = Toolbox(scope)
+    offered = tools_for(scope)
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": context}] + asked
+    reply_text = "I made the changes listed below but ran out of steps before summarising. Ask me to continue if anything is missing."
     async with httpx.AsyncClient(timeout=90) as client:
         for _ in range(MAX_STEPS):
-            reply = await _complete(client, messages)
+            reply = await _complete(client, messages, offered)
             calls = reply.get("tool_calls") or []
             if not calls:
-                return {"reply": (reply.get("content") or "").strip() or "Done.", "actions": tools.actions, "agent_id": tools.focus}
+                reply_text = (reply.get("content") or "").strip() or "Done."
+                break
             messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
             for call in calls:
                 fn = call.get("function", {})
@@ -412,8 +472,20 @@ async def copilot(body: CopilotIn):
                 result = await tools.call(fn.get("name", ""), args if isinstance(args, dict) else {})
                 logger.info("copilot.tool", name=fn.get("name"), ok="error" not in (result if isinstance(result, dict) else {}))
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": json.dumps(result, default=str)[:12000]})
-    return {
-        "reply": "I made the changes listed below but ran out of steps before summarising. Ask me to continue if anything is missing.",
-        "actions": tools.actions,
-        "agent_id": tools.focus,
-    }
+    await _remember(scope, asked, reply_text, tools.actions)
+    return {"reply": reply_text, "actions": tools.actions, "agent_id": tools.focus}
+
+
+@router.get("/agents/{agent_id}/copilot", dependencies=[Depends(require_admin)])
+async def copilot_chat(agent_id: str):
+    """The saved Copilot conversation about this agent."""
+    await init_db()
+    return {"messages": [{"role": m["role"], "content": m["content"], "actions": m.get("actions") or []} for m in await CopilotChatRepo.get(agent_id)]}
+
+
+@router.delete("/agents/{agent_id}/copilot", dependencies=[Depends(require_admin)])
+async def clear_copilot_chat(agent_id: str):
+    """Forget the saved conversation. The agent and its versions are untouched."""
+    await init_db()
+    await CopilotChatRepo.clear(agent_id)
+    return {"ok": True}

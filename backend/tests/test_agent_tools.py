@@ -240,3 +240,11 @@ async def test_webhook_say_is_spoken_without_a_second_llm_round():
     await handler(params)
     assert results[0][1] is not None and results[0][1].run_llm is False
     assert [getattr(f, "text", None) for f in pushed] == ["You're booked for Tuesday."]
+
+
+def test_transcript_arguments_keep_scalars_and_cut_long_text():
+    kept = tools.transcript_arguments(
+        {"action": "update_address", "address": "x" * 500, "count": 2, "slots": ["a"], "meta": {"k": 1}, "ok": None}
+    )
+    assert kept == {"action": "update_address", "address": "x" * 200, "count": 2, "ok": None}
+    assert tools.transcript_arguments("not a dict") == {}

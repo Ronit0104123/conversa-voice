@@ -1,12 +1,15 @@
 """
 Conversa — persistence layer (MongoDB via PyMongo's native async client).
 
-Three collections, each document shaped like the thing it stores:
+Collections, each document shaped like the thing it stores:
   agents          — one document per voice agent: `config` is the AgentConfig
                     document (app/agents/schema.py), `version` its current version
   agent_versions  — an immutable copy of every saved config (history / rollback)
   calls           — ONE document per call: which agent (and version) served it,
                     stage codes, outcome, full transcript, latency summary, usage
+  copilot_chats   — one document per agent (`_id` is the agent id): the Studio
+                    Copilot's conversation about that agent
+  campaigns, campaign_contacts — outbound calling (app/campaigns/repo.py)
 
 A call is written twice (created at start, saved at the end) plus coalesced
 checkpoints in between, never one write per transcript line.
@@ -73,6 +76,11 @@ async def _ensure_indexes(database: AsyncDatabase) -> None:
     await database.agent_versions.create_index([("agent_id", ASCENDING), ("version", DESCENDING)], unique=True)
     await database.calls.create_index([("started_at", DESCENDING)])
     await database.calls.create_index([("agent_id", ASCENDING), ("started_at", DESCENDING)])
+    await database.calls.create_index("contact_id", sparse=True)
+
+    from app.campaigns.repo import ensure_indexes as ensure_campaign_indexes
+
+    await ensure_campaign_indexes(database)
 
 
 async def _seed() -> None:
@@ -141,6 +149,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
+        "campaign_id", "contact_id", "analysis",
     }
 )
 
@@ -200,3 +209,33 @@ class CallRepo:
         pipeline = [{"$match": {"agent_id": {"$ne": None}}}, {"$group": {"_id": "$agent_id", "n": {"$sum": 1}}}]
         cursor = await db().calls.aggregate(pipeline)
         return {d["_id"]: d["n"] async for d in cursor}
+
+
+# ── Copilot chats ─────────────────────────────────────────────────────────────
+
+COPILOT_CHAT_LIMIT = 200  # messages kept per agent; older ones are dropped
+
+
+class CopilotChatRepo:
+    """The Studio Copilot's saved conversation about one agent."""
+
+    @staticmethod
+    async def get(agent_id: str) -> List[Dict[str, Any]]:
+        doc = await db().copilot_chats.find_one({"_id": agent_id})
+        return list((doc or {}).get("messages") or [])
+
+    @staticmethod
+    async def append(agent_id: str, messages: List[Dict[str, Any]]) -> None:
+        now = _utcnow()
+        await db().copilot_chats.update_one(
+            {"_id": agent_id},
+            {
+                "$push": {"messages": {"$each": [{**m, "at": now} for m in messages], "$slice": -COPILOT_CHAT_LIMIT}},
+                "$set": {"updated_at": now},
+            },
+            upsert=True,
+        )
+
+    @staticmethod
+    async def clear(agent_id: str) -> None:
+        await db().copilot_chats.delete_one({"_id": agent_id})

@@ -24,7 +24,8 @@ from app.agents.prompting import render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_key
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
-from app.api import copilot, demo_tools, playground
+from app.analysis import analyze_call
+from app.api import campaigns, copilot, demo_tools, playground, telephony
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -331,6 +332,8 @@ def _call_summary(c: Doc, agent_names: Dict[str, str], full: bool = True) -> Dic
         "latency_p95_ms": metrics.get("p95_ms"),
         "estimated_cost_usd": usage.get("cost_usd"),
         "stack": c.stack or {},
+        "campaign_id": c.campaign_id,
+        "analysis_outcome": (c.analysis or {}).get("outcome"),
     }
 
 
@@ -371,7 +374,27 @@ async def get_call(call_id: str, request: Request):
         "latency": latency,
         "turn_latencies_ms": metrics.get("user_to_bot_ms") or [],
         "usage": call.usage or {},
+        "analysis": call.analysis,
     }
+
+
+@api.post("/calls/{call_id}/analyze", dependencies=admin)
+async def reanalyze_call(call_id: str):
+    """Run the agent's current post-call analysis on a stored call again,
+    e.g. after editing the analysis fields."""
+    call = await CallRepo.get(call_id)
+    if call is None:
+        raise HTTPException(status_code=404, detail="Call not found")
+    agent = await AgentRepo.get(call.agent_id or "")
+    if agent is None:
+        raise HTTPException(status_code=404, detail="The call's agent no longer exists")
+    if not agent.config.analysis.enabled:
+        raise HTTPException(status_code=422, detail="Turn on post-call analysis for this agent first.")
+    analysis = await analyze_call(agent.config, call.transcript or [])
+    if analysis is None:
+        raise HTTPException(status_code=502, detail="Analysis failed: no conversation, or the model didn't answer.")
+    await CallRepo.save(call_id, analysis=analysis)
+    return {"analysis": analysis}
 
 
 @api.get("/stats", dependencies=viewer)
@@ -403,3 +426,5 @@ router.include_router(api)
 router.include_router(demo_tools.router)
 router.include_router(playground.router)
 router.include_router(copilot.router)
+router.include_router(campaigns.router)
+router.include_router(telephony.router)

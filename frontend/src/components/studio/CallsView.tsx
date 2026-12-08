@@ -53,7 +53,7 @@ function CallRow({ call, selected, onSelect, showAgent }: { call: CallSummary; s
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
-          <OutcomeBadge outcome={call.outcome} live={isLive(call)} />
+          {call.analysis_outcome ? <Badge tone="info">{humanize(call.analysis_outcome)}</Badge> : <OutcomeBadge outcome={call.outcome} live={isLive(call)} />}
           <span className="font-mono text-[11.5px] text-muted">{formatMs(call.latency_p50_ms)}</span>
         </span>
       </button>
@@ -231,6 +231,26 @@ function Card({ title, children, aside }: { title: string; children: React.React
   );
 }
 
+function AnalysisCard({ analysis }: { analysis: NonNullable<CallDetail["analysis"]> }) {
+  const entries = Object.entries(analysis.fields ?? {});
+  const show = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : typeof v === "boolean" ? (v ? "Yes" : "No") : String(v));
+  return (
+    <Card title="Analysis" aside={analysis.model ? <span className="font-mono text-[11px] text-faint">{analysis.model}</span> : null}>
+      {analysis.summary ? <p className="text-[13.5px] leading-relaxed text-ink-2">{analysis.summary}</p> : null}
+      {entries.length ? (
+        <dl className={cn("grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]", analysis.summary && "mt-3")}>
+          {entries.map(([key, value]) => (
+            <div key={key} className="contents">
+              <dt className="font-mono text-[12px] text-muted">{key}</dt>
+              <dd className={cn("min-w-0 break-words text-ink", key === Object.keys(analysis.fields)[0] && "font-medium")}>{show(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </Card>
+  );
+}
+
 function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => void }) {
   const c = detail.call;
   const stack = normalizeStack(c.stack);
@@ -255,6 +275,7 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
               </h2>
               {c.agent_version ? <Badge className="font-mono">v{c.agent_version}</Badge> : null}
               <OutcomeBadge outcome={c.outcome} live={isLive(c)} />
+              {c.analysis_outcome ? <Badge tone="info">{humanize(c.analysis_outcome)}</Badge> : null}
             </div>
             <p className="mt-1 text-[12.5px] text-muted">
               {c.channel === "phone" ? `Phone${c.caller_number ? ` · ${c.caller_number}` : ""}` : "Web call"} · {formatDateTime(c.started_at)} ·{" "}
@@ -295,6 +316,7 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
           </div>
         </Card>
         <div className="space-y-4">
+          {detail.analysis ? <AnalysisCard analysis={detail.analysis} /> : null}
           <Card title="Latency by stage" aside={<span className="text-[11.5px] text-faint">median per call</span>}>
             <StageLatency latency={detail.latency ?? {}} />
           </Card>

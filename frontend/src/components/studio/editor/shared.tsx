@@ -28,6 +28,7 @@ export const SECTIONS = [
   { id: "turns", label: "Turn-taking" },
   { id: "behaviour", label: "Call behaviour" },
   { id: "tools", label: "Tools" },
+  { id: "analysis", label: "Analysis" },
   { id: "deploy", label: "Webhooks & deploy" },
 ] as const;
 
@@ -40,6 +41,7 @@ export function sectionForPath(path: string): SectionId {
   if (head === "turn_taking") return "turns";
   if (head === "call") return "behaviour";
   if (head === "tools") return "tools";
+  if (head === "analysis") return "analysis";
   if (["webhooks", "phone_numbers", "is_public"].includes(head)) return "deploy";
   return "agent";
 }

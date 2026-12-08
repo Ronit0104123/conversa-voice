@@ -40,7 +40,16 @@ ToolHandler = Callable[[FunctionCallParams], Awaitable[None]]
 MAX_RESULT_CHARS = 4000
 
 # The caller is signing off: only then may the agent hang up.
-_CLOSING = re.compile(r"\b(no|nope|nothing|that'?s (all|it|everything)|bye|goodbye|thank(s| you)|dhanyavad|shukriya)\b")
+_CLOSING = re.compile(
+    r"\b(no|nope|nothing|that'?s (all|it|everything)|bye|goodbye|thank(s| you)|dhanyavad|shukriya)\b"
+    r"|धन्यवाद|शुक्रिया|बाय|नहीं",
+    re.I,
+)
+
+
+def caller_is_done(text: str) -> bool:
+    """True when the caller's last words sound like they're wrapping up."""
+    return bool(_CLOSING.search(text or ""))
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -103,7 +112,7 @@ async def end_call(params: FunctionCallParams) -> None:
     """
     farewell = str(params.arguments.get("farewell") or "Thanks for calling. Goodbye!").strip()
     last = _last_caller_text(params)
-    if last is not None and not _CLOSING.search(last):
+    if last is not None and not caller_is_done(last):
         await params.result_callback(
             {
                 "error": "caller_not_done",
@@ -196,6 +205,20 @@ async def call_webhook(
     return result, meta
 
 
+def transcript_arguments(arguments: Any) -> Dict[str, Any]:
+    """A tool call's arguments as kept on the transcript: scalars only, long
+    values cut short. Post-call analysis reads them to know what was done."""
+    if not isinstance(arguments, dict):
+        return {}
+    kept: Dict[str, Any] = {}
+    for key, value in list(arguments.items())[:12]:
+        if isinstance(value, str):
+            kept[str(key)] = value[:200]
+        elif isinstance(value, (int, float, bool)) or value is None:
+            kept[str(key)] = value
+    return kept
+
+
 def _card_detail(meta: Dict[str, Any]) -> str:
     ms = f"{meta['duration_ms']} ms"
     if meta["ok"]:
@@ -216,7 +239,13 @@ def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBa
             await params.llm.push_frame(TTSSpeakFrame(tool.speak_on_start, append_to_context=False))
         call = {"id": state.session_id, "agent_id": state.agent_id, "variables": dict(state.variables)}
         result, meta = await call_webhook(tool, params.arguments, call, transport=transport)
-        log = {"tool": tool.name, "ok": meta["ok"], "status": meta["status"], "duration_ms": meta["duration_ms"]}
+        log = {
+            "tool": tool.name,
+            "ok": meta["ok"],
+            "status": meta["status"],
+            "duration_ms": meta["duration_ms"],
+            "arguments": transcript_arguments(params.arguments),
+        }
         if meta["ok"]:
             await _action(params, tool.name, _card_detail(meta), outcome="tool_used", stage="tool_called", data=log, name=tool.name)
         else:

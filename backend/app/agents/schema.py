@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class _Base(BaseModel):
@@ -30,6 +30,9 @@ class STTConfig(_Base):
     language: Optional[str] = None  # e.g. "en", "en-IN", "hi-IN", "multi"
     # Words/names the recognizer should favour (product names, people, jargon).
     keyterms: List[str] = Field(default_factory=list)
+    # Sarvam only. "codemix" keeps Hinglish as spoken: Hindi in Devanagari,
+    # English words in Latin script.
+    mode: Optional[Literal["transcribe", "codemix", "translit", "verbatim", "translate"]] = None
 
 
 # ── Language model ────────────────────────────────────────────────────────────
@@ -144,6 +147,50 @@ class WebhooksConfig(_Base):
     headers: Dict[str, str] = Field(default_factory=dict)
 
 
+# ── Post-call analysis ────────────────────────────────────────────────────────
+class AnalysisField(_Base):
+    """One value to pull out of the transcript after the call, e.g. the
+    order disposition or the lead's budget."""
+
+    name: str
+    type: Literal["text", "choice", "boolean", "number"] = "text"
+    description: str = ""
+    # Allowed values when type is "choice".
+    choices: List[str] = Field(default_factory=list)
+
+    @field_validator("name")
+    @classmethod
+    def _valid_name(cls, v: str) -> str:
+        if not _TOOL_NAME.match(v):
+            raise ValueError("field name must be letters, digits or _ (max 64), not starting with a digit")
+        return v
+
+    @model_validator(mode="after")
+    def _choices_for_choice(self) -> "AnalysisField":
+        if self.type == "choice" and not self.choices:
+            raise ValueError(f"field '{self.name}' is a choice but has no choices")
+        return self
+
+
+class AnalysisConfig(_Base):
+    enabled: bool = False
+    # Also write a one-or-two sentence summary of the call.
+    summary: bool = True
+    fields: List[AnalysisField] = Field(default_factory=list)
+    # Optional: the choice field that is the call's headline result (shown in
+    # call lists and campaign results), e.g. "disposition".
+    outcome_field: str = ""
+
+    @model_validator(mode="after")
+    def _check_fields(self) -> "AnalysisConfig":
+        names = [f.name for f in self.fields]
+        if len(names) != len(set(names)):
+            raise ValueError("analysis field names must be unique")
+        if self.outcome_field and self.outcome_field not in names:
+            raise ValueError(f"outcome_field '{self.outcome_field}' is not one of the analysis fields")
+        return self
+
+
 # ── The agent ─────────────────────────────────────────────────────────────────
 class AgentConfig(_Base):
     # The persona name the agent uses for itself ("Ava"); the agent record has its own display name.
@@ -172,6 +219,7 @@ class AgentConfig(_Base):
     call: CallConfig = Field(default_factory=CallConfig)
     tools: List[WebhookTool] = Field(default_factory=list)
     webhooks: WebhooksConfig = Field(default_factory=WebhooksConfig)
+    analysis: AnalysisConfig = Field(default_factory=AnalysisConfig)
 
     @field_validator("tools")
     @classmethod

@@ -62,26 +62,20 @@ export async function api<T>(
   path: string,
   { method = "GET", body, signal }: { method?: Method; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
+  const isForm = body instanceof FormData;
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // The browser sets the multipart boundary itself for FormData.
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
 
-  let res: Response;
-  try {
-    res = await fetch(`${API_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
-      signal,
-    });
-  } catch (e) {
-    if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new NetworkError();
-  }
-
-  if (res.status === 401) throw new Unauthorized();
+  const res = await send(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    cache: "no-store",
+    signal,
+  });
   const text = await res.text();
   let data: unknown = null;
   if (text) {
@@ -96,6 +90,32 @@ export async function api<T>(
     throw new ApiError(res.status, detail);
   }
   return data as T;
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, init);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new NetworkError();
+  }
+  if (res.status === 401) throw new Unauthorized();
+  return res;
+}
+
+/** Download a file from an authenticated endpoint (e.g. a CSV export). */
+export async function downloadFile(path: string, fallbackName: string): Promise<void> {
+  const token = getToken();
+  const res = await send(path, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store" });
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export type ValidationIssue = { path: string; message: string };

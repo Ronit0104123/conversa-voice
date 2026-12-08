@@ -127,6 +127,8 @@ def stt_settings(cfg: STTConfig, turns: TurnTakingConfig) -> Dict[str, Any]:
         merged["model"] = cfg.model
     if cfg.language:
         merged["language"] = cfg.language
+    if cfg.mode:
+        merged["mode"] = cfg.mode
     merged["keyterms"] = [t.strip() for t in cfg.keyterms if t and t.strip()]
     if cfg.provider == "deepgram_flux":
         merged["eot_threshold"] = turns.eot_threshold
@@ -188,6 +190,8 @@ def build_stt(provider: str, cfg: Dict[str, Any]) -> tuple[FrameProcessor, bool]
             language_code=cfg.get("language") or "en-IN",
             stream_type=cfg.get("stream_type", "balanced"),
         )
+        if cfg.get("mode"):
+            settings["mode"] = cfg["mode"]
         if keyterms:
             settings["prompt"] = f"Words likely to come up: {', '.join(keyterms)}."
         return (

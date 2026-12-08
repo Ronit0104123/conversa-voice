@@ -71,6 +71,7 @@ export function GuardedLink({
 
 const NAV = [
   { href: "/studio", label: "Agents", match: (p: string) => p === "/studio" || p.startsWith("/studio/agents") },
+  { href: "/studio/campaigns", label: "Campaigns", match: (p: string) => p.startsWith("/studio/campaigns") },
   { href: "/studio/calls", label: "Calls", match: (p: string) => p.startsWith("/studio/calls") },
 ];
 
@@ -319,7 +320,11 @@ export function StudioShell({ children }: { children: ReactNode }) {
       </div>
 
       {copilotOpen && status === "ready" ? (
-        <Copilot agentId={openAgentId ? decodeURIComponent(openAgentId) : null} onClose={() => setCopilotOpen(false)} />
+        <Copilot
+          key={openAgentId ?? ""} // each agent has its own conversation
+          agentId={openAgentId ? decodeURIComponent(openAgentId) : null}
+          onClose={() => setCopilotOpen(false)}
+        />
       ) : null}
 
       <Modal

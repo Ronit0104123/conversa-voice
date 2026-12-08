@@ -8,6 +8,8 @@ from app.agents.schema import AgentConfig, LLMConfig
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.core.store import init_db
 
+pytestmark = pytest.mark.db
+
 
 @pytest.fixture(autouse=True)
 async def db():
@@ -113,7 +115,7 @@ def test_phone_helpers():
 
 
 def test_templates_are_valid_and_isolated():
-    assert len(TEMPLATES) == 5
+    assert len(TEMPLATES) == 6
     copy = get_template("lead_qualification")
     copy["config"].agent_name = "Changed"
     assert get_template("lead_qualification")["config"].agent_name == "Sam"

@@ -2,7 +2,7 @@
 
 import { KeyRound } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
-import type { ProviderEntry, ReasoningEffort } from "@/lib/types";
+import type { ProviderEntry, ReasoningEffort, SarvamMode } from "@/lib/types";
 import { Badge, ChipsInput, Field, NumberInput, Segmented, SelectInput, Slider, TextInput } from "../ui";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
@@ -194,7 +194,7 @@ export function ModelsSection({ config, update, catalog }: SectionProps) {
               id={`${uid}-stt`}
               providers={catalog?.stt ?? []}
               value={stt.provider}
-              onChange={(provider) => patchBlock(update, "stt", { provider, model: null, language: null })}
+              onChange={(provider) => patchBlock(update, "stt", { provider, model: null, language: null, mode: null })}
             />
           </Field>
         }
@@ -223,6 +223,25 @@ export function ModelsSection({ config, update, catalog }: SectionProps) {
             />
           </Field>
         </div>
+        {stt.provider === "sarvam" ? (
+          <Field
+            label="Transcript style"
+            htmlFor={`${uid}-stt-mode`}
+            hint="Code-mixed keeps Hinglish as spoken: Hindi in Devanagari, English words in English."
+          >
+            <SelectInput
+              id={`${uid}-stt-mode`}
+              value={stt.mode ?? ""}
+              onChange={(e) => patchBlock(update, "stt", { mode: (e.target.value || null) as SarvamMode | null })}
+            >
+              <option value="">Provider default (transcribe)</option>
+              <option value="codemix">Code-mixed (Hinglish)</option>
+              <option value="translit">Romanised</option>
+              <option value="verbatim">Verbatim</option>
+              <option value="translate">Translate to English</option>
+            </SelectInput>
+          </Field>
+        ) : null}
         <Field label="Keyterms" hint="Names and jargon the recognizer should favour: product names, people, places. Enter to add.">
           <ChipsInput
             label="Keyterms"

@@ -6,11 +6,15 @@
  */
 
 // ── Agent config (schema.py) ──────────────────────────────────────────────────
+export type SarvamMode = "transcribe" | "codemix" | "translit" | "verbatim" | "translate";
+
 export type STTConfig = {
   provider: string;
   model: string | null;
   language: string | null;
   keyterms: string[];
+  /** Sarvam only; "codemix" keeps Hinglish as spoken. */
+  mode: SarvamMode | null;
 };
 
 export type ReasoningEffort = "low" | "medium" | "high";
@@ -89,6 +93,23 @@ export type WebhooksConfig = {
   headers: Record<string, string>;
 };
 
+export type AnalysisFieldType = "text" | "choice" | "boolean" | "number";
+
+export type AnalysisField = {
+  name: string;
+  type: AnalysisFieldType;
+  description: string;
+  choices: string[];
+};
+
+export type AnalysisConfig = {
+  enabled: boolean;
+  summary: boolean;
+  fields: AnalysisField[];
+  /** The choice field shown as the call's headline result. */
+  outcome_field: string;
+};
+
 export type FirstMessageMode = "assistant_first" | "user_first";
 
 export type AgentConfig = {
@@ -107,6 +128,7 @@ export type AgentConfig = {
   call: CallConfig;
   tools: WebhookTool[];
   webhooks: WebhooksConfig;
+  analysis: AnalysisConfig;
 };
 
 /** Schema defaults, so a partial document from the API never breaks the editor. */
@@ -120,7 +142,7 @@ export function defaultAgentConfig(): AgentConfig {
     first_message_mode: "assistant_first",
     variables: {},
     timezone: "Asia/Kolkata",
-    stt: { provider: "deepgram_flux", model: null, language: null, keyterms: [] },
+    stt: { provider: "deepgram_flux", model: null, language: null, keyterms: [], mode: null },
     llm: { provider: "ollama", model: null, temperature: null, max_tokens: 400, reasoning_effort: "low" },
     tts: { provider: "sarvam", model: null, voice: null, language: null, speed: 1.0 },
     turn_taking: {
@@ -149,6 +171,7 @@ export function defaultAgentConfig(): AgentConfig {
     },
     tools: [],
     webhooks: { post_call_url: "", headers: {} },
+    analysis: { enabled: false, summary: true, fields: [], outcome_field: "" },
   };
 }
 
@@ -182,6 +205,16 @@ export function withDefaults(partial: Partial<AgentConfig> | null | undefined): 
       parameters: { ...emptyToolParameters(), ...(t.parameters ?? {}) },
     })),
     webhooks: { ...d.webhooks, ...p.webhooks },
+    analysis: {
+      ...d.analysis,
+      ...p.analysis,
+      fields: (p.analysis?.fields ?? []).map((f) => ({
+        ...f,
+        type: f.type ?? "text",
+        description: f.description ?? "",
+        choices: f.choices ?? [],
+      })),
+    },
   };
 }
 
@@ -289,6 +322,8 @@ export type CallSummary = {
   latency_p95_ms: number | null;
   estimated_cost_usd: number | null;
   stack: RawStack | null;
+  campaign_id?: string | null;
+  analysis_outcome?: string | null;
 };
 
 export type CallStage = { code: string; at: string; [key: string]: unknown };
@@ -302,6 +337,14 @@ export type TranscriptLine = {
   created_at: string | null;
 };
 
+export type CallAnalysis = {
+  fields: Record<string, string | number | boolean | null>;
+  summary?: string | null;
+  outcome?: string | null;
+  model?: string;
+  latency_ms?: number;
+};
+
 export type CallDetail = {
   call: CallSummary;
   stages: CallStage[];
@@ -309,6 +352,7 @@ export type CallDetail = {
   latency: Record<string, number | null>;
   turn_latencies_ms: number[];
   usage: Record<string, number>;
+  analysis?: CallAnalysis | null;
 };
 
 export type Stats = {
@@ -320,4 +364,71 @@ export type Stats = {
   total_cost_usd: number | null;
   agents: number;
   leads: number;
+};
+
+// ── Campaigns (backend/app/campaigns) ─────────────────────────────────────────
+export type CampaignStatus = "draft" | "running" | "paused" | "completed" | "cancelled";
+export type ContactStatus = "queued" | "dialing" | "in_call" | "completed" | "failed" | "cancelled";
+export type RetryOn = "no_answer" | "busy" | "failed" | "no_conversation";
+
+export type CampaignSettings = {
+  window: { timezone: string; days: number[]; start: string; end: string };
+  retry: { max_attempts: number; retry_after_minutes: number; retry_on: RetryOn[] };
+  max_concurrent_calls: number;
+  calls_per_minute: number;
+  from_number: string;
+};
+
+export type CampaignStats = {
+  total: number;
+  statuses: Partial<Record<ContactStatus, number>>;
+  outcomes: Record<string, number>;
+};
+
+export type Campaign = {
+  id: string;
+  name: string;
+  agent_id: string;
+  agent_name: string | null;
+  status: CampaignStatus;
+  settings: CampaignSettings;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  stats: CampaignStats;
+};
+
+export type Contact = {
+  id: string;
+  row: number;
+  phone: string;
+  variables: Record<string, string>;
+  status: ContactStatus;
+  attempts: number;
+  next_attempt_at: string | null;
+  last_result: string | null;
+  last_error: string | null;
+  outcome: string | null;
+  analysis: Record<string, string | number | boolean | null>;
+  summary: string | null;
+  last_call_id: string | null;
+  call_ids: string[];
+  updated_at: string | null;
+};
+
+export type ImportReport = {
+  added: number;
+  rejected: number;
+  errors: { row: number; reason: string; value: string }[];
+  columns: string[];
+  phone_column: string;
+  variables: string[];
+};
+
+export type TelephonyStatus = {
+  provider: string;
+  configured: boolean;
+  missing: string[];
+  default_from_number: string | null;
 };

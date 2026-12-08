@@ -17,6 +17,7 @@ import { AGENT_UPDATED_EVENT } from "../Copilot";
 import { GuardedLink, useStudio } from "../StudioShell";
 import { Badge, buttonClass, ErrorNote, Field, Skeleton, TextInput } from "../ui";
 import { AgentSection } from "./AgentSection";
+import { AnalysisSection } from "./AnalysisSection";
 import { CallSection } from "./CallSection";
 import { DeploySection } from "./DeploySection";
 import { ModelsSection } from "./ModelsSection";
@@ -480,6 +481,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
           <TurnTakingSection {...props} />
           <CallSection {...props} />
           <ToolsSection {...props} />
+          <AnalysisSection {...props} />
           <DeploySection
             {...props}
             agentId={agent.id}

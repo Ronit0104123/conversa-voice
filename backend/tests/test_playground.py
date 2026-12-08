@@ -6,6 +6,8 @@ from app.api import playground
 from app.api.main import app
 from app.core.store import CallRepo, init_db
 
+pytestmark = pytest.mark.db
+
 
 @pytest.fixture
 async def client(monkeypatch):

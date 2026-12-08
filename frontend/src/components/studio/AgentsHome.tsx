@@ -10,7 +10,7 @@ import { NewAgentDialog } from "./NewAgentDialog";
 import { GuardedLink, useStudio } from "./StudioShell";
 import { Badge, buttonClass, ErrorNote, Skeleton } from "./ui";
 
-function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-line bg-white px-4 py-3.5">
       <p className="truncate text-[12.5px] text-muted">{label}</p>

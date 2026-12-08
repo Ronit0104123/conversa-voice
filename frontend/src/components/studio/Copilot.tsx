@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Bot, Check, LoaderCircle, Sparkles, X } from "lucide-react";
+import { ArrowUp, Bot, Check, LoaderCircle, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -57,13 +57,37 @@ function Rich({ text }: { text: string }) {
   );
 }
 
+/**
+ * With an agent open the Copilot works only on that agent, and the server keeps
+ * its conversation: it is loaded here and stays until the user clears it. The
+ * parent remounts this component (by key) when the open agent changes.
+ */
 export function Copilot({ agentId, onClose }: { agentId: string | null; onClose: () => void }) {
   const { handleError, navigate, readOnly } = useStudio();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(Boolean(agentId) && !readOnly);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
+  const chatPath = agentId ? `/api/agents/${encodeURIComponent(agentId)}/copilot` : null;
+
+  useEffect(() => {
+    if (!chatPath || readOnly) return;
+    const abort = new AbortController();
+    api<{ messages: Msg[] }>(chatPath, { signal: abort.signal })
+      .then((res) => {
+        setMessages(res.messages);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (abort.signal.aborted) return;
+        setError(handleError(e));
+        setLoading(false);
+      });
+    return () => abort.abort();
+  }, [chatPath, readOnly, handleError]);
 
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "smooth" });
@@ -71,7 +95,8 @@ export function Copilot({ agentId, onClose }: { agentId: string | null; onClose:
 
   const send = async (text: string) => {
     const content = text.trim();
-    if (!content || busy) return;
+    if (!content || busy || loading) return;
+    setConfirmClear(false);
     const history: Msg[] = [...messages, { role: "user", content }];
     setMessages(history);
     setInput("");
@@ -80,7 +105,8 @@ export function Copilot({ agentId, onClose }: { agentId: string | null; onClose:
     try {
       const res = await api<Reply>("/api/copilot", {
         method: "POST",
-        body: { agent_id: agentId, messages: history.slice(-20).map(({ role, content }) => ({ role, content })) },
+        // With an agent open the server replays its saved chat; otherwise the history travels with the request.
+        body: { agent_id: agentId, messages: (agentId ? history.slice(-1) : history.slice(-20)).map(({ role, content }) => ({ role, content })) },
       });
       setMessages([...history, { role: "assistant", content: res.reply, actions: res.actions }]);
       for (const id of new Set(res.actions.map((a) => a.agent_id))) {
@@ -91,6 +117,18 @@ export function Copilot({ agentId, onClose }: { agentId: string | null; onClose:
       setMessages(history);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const clear = async () => {
+    if (!confirmClear) return setConfirmClear(true);
+    setConfirmClear(false);
+    setError("");
+    try {
+      if (chatPath) await api(chatPath, { method: "DELETE" });
+      setMessages([]);
+    } catch (e) {
+      setError(handleError(e));
     }
   };
 
@@ -111,21 +149,42 @@ export function Copilot({ agentId, onClose }: { agentId: string | null; onClose:
           </span>
           <div>
             <p className="text-[14px] font-semibold text-ink">Copilot</p>
-            <p className="text-[11.5px] text-muted">{agentId ? "Editing the open agent" : "Describe the agent you want"}</p>
+            <p className="text-[11.5px] text-muted">{agentId ? "Works only on the open agent" : "Describe the agent you want"}</p>
           </div>
         </div>
-        <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-wash hover:text-ink" aria-label="Close Copilot">
-          <X size={16} />
-        </button>
+        <div className="flex items-center gap-1">
+          {messages.length && !busy && !readOnly ? (
+            <button
+              type="button"
+              onClick={clear}
+              onBlur={() => setConfirmClear(false)}
+              title={agentId ? "Delete this agent's saved Copilot conversation" : "Clear this conversation"}
+              className={cn(
+                "flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] text-muted hover:bg-wash hover:text-ink",
+                confirmClear && "bg-coral-500/10 text-coral-500 hover:bg-coral-500/10 hover:text-coral-500",
+              )}
+            >
+              <Trash2 size={14} /> {confirmClear ? "Clear for good?" : "Clear chat"}
+            </button>
+          ) : null}
+          <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-lg text-muted hover:bg-wash hover:text-ink" aria-label="Close Copilot">
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       <div ref={scroller} className="scrollbar-thin flex-1 space-y-3 overflow-y-auto px-4 py-4">
-        {messages.length === 0 ? (
+        {loading ? (
+          <p className="flex items-center gap-2 pt-4 text-[13px] text-muted">
+            <LoaderCircle size={14} className="animate-spin" /> Loading this agent&apos;s conversation…
+          </p>
+        ) : messages.length === 0 ? (
           <div className="pt-4">
             <p className="text-[14px] leading-relaxed text-muted">
               Tell me what your agent should do, in plain words. I&apos;ll pick the models, write the prompt, set the
               turn-taking and attach tools, then explain what I did. Every change is saved as a new version you can
               review in the editor.
+              {agentId ? " Here I only touch this agent, and I keep our conversation about it until you clear it." : ""}
             </p>
             <p className="mt-5 text-[12px] font-medium text-faint">Try</p>
             <div className="mt-2 space-y-1.5">
@@ -214,7 +273,7 @@ export function Copilot({ agentId, onClose }: { agentId: string | null; onClose:
           />
           <button
             type="submit"
-            disabled={busy || !input.trim() || readOnly}
+            disabled={busy || loading || !input.trim() || readOnly}
             className={cn("grid size-9 shrink-0 place-items-center rounded-lg bg-ink text-white disabled:opacity-40")}
             aria-label="Send"
           >

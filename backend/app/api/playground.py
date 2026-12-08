@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from app import llm
 from app.agents.catalog import build_catalog
 from app.agents.prompting import render_system_prompt
 from app.agents.repo import AgentRepo
@@ -253,16 +254,10 @@ class ChatIn(BaseModel):
 
 def _openai_compatible(provider: str) -> tuple[str, Dict[str, str]]:
     """Base URL + headers for providers that speak the OpenAI chat API."""
-    if provider == "ollama":
-        headers = {}
-        if os.getenv("OLLAMA_API_KEY"):
-            headers["Authorization"] = f"Bearer {os.environ['OLLAMA_API_KEY']}"
-        return f"{ollama_host()}/v1", headers
-    if provider == "groq":
-        return "https://api.groq.com/openai/v1", {"Authorization": f"Bearer {_key('groq')}"}
-    if provider == "openai":
-        return "https://api.openai.com/v1", {"Authorization": f"Bearer {_key('openai')}"}
-    raise HTTPException(status_code=503, detail=f"The playground can't stream from {provider}.")
+    try:
+        return llm.endpoint(provider)
+    except llm.LLMUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 @router.post("/playground/chat")

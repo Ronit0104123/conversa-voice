@@ -5,7 +5,7 @@ End-to-end smoke test against a RUNNING server (make dev / make backend).
     BASE=https://api.example.com make smoke
 
 Checks every HTTP route (happy path + bad input): agents CRUD and versioning,
-catalog, templates, calls, demo tools, CORS; then a full WebRTC call with the
+catalog, templates, calls, demo tools, campaigns, CORS; then a full WebRTC call with the
 demo agent (handshake → greeting → caller turn → agent reply), and prints latency.
 """
 from __future__ import annotations
@@ -114,6 +114,10 @@ def http_checks(c: httpx.Client) -> None:
     check(r.status_code == 200, "demo tool with malformed JSON → 200, no crash")
     r = c.post("/api/demo-tools/book_appointment", json={"arguments": {"slot_id": "nope", "name": "Smoke"}})
     check(r.status_code == 200 and r.json().get("error") == "invalid_slot", "demo book_appointment bad slot → error")
+    r = c.post("/api/demo-tools/update_order", json={"arguments": {"order_id": "ZV1001", "action": "confirm"}})
+    check(r.status_code == 200 and r.json().get("status") == "confirmed", "POST /api/demo-tools/update_order")
+
+    campaign_checks(c)
 
 
     r = c.options(
@@ -202,6 +206,32 @@ async def call_check() -> None:
         check(len(d.get("transcript", [])) >= 2, "call transcript persisted", f"{len(d.get('transcript', []))} lines")
         check(bool(call.get("ended_at")), "call closed with duration", f"{call.get('duration_secs')}s")
         check(call.get("agent_id") == "demo", "call recorded against the demo agent", f"agent_id={call.get('agent_id')}")
+
+
+def campaign_checks(c: httpx.Client) -> None:
+    r = c.get("/api/campaigns/telephony")
+    check(r.status_code == 200 and "configured" in r.json(), "GET /api/campaigns/telephony")
+    r = c.post("/api/campaigns", json={"name": "Smoke campaign", "agent_id": "demo"})
+    check(r.status_code == 201 and r.json().get("status") == "draft", "POST /api/campaigns → draft")
+    if r.status_code != 201:
+        return
+    cid = r.json()["id"]
+    try:
+        csv = "phone,customer_name\n98765 43210,Asha\n12345,Bad\n+91 98765 43210,Dupe\n"
+        r = c.post(f"/api/campaigns/{cid}/contacts", files={"file": ("list.csv", csv, "text/csv")})
+        body = r.json() if r.status_code == 200 else {}
+        check(body.get("added") == 1 and body.get("rejected") == 2, "upload contacts CSV", f"{body.get('added')} added")
+        r = c.get(f"/api/campaigns/{cid}/contacts")
+        check(r.status_code == 200 and r.json()["contacts"][0]["phone"] == "+919876543210", "GET contacts (normalised E.164)")
+        r = c.put(f"/api/campaigns/{cid}", json={"settings": {"window": {"start": "19:00", "end": "10:00"}}})
+        check(r.status_code == 422, "invalid call window → 422")
+        r = c.get(f"/api/campaigns/{cid}/export")
+        check(r.status_code == 200 and r.text.startswith("row,phone"), "GET export CSV")
+        r = c.post(f"/api/campaigns/{cid}/pause")
+        check(r.status_code == 409, "pausing a draft → 409")
+    finally:
+        r = c.delete(f"/api/campaigns/{cid}")
+        check(r.status_code == 200, "DELETE /api/campaigns/{id}")
 
 
 def main() -> int:
