@@ -1,4 +1,4 @@
-.PHONY: setup dev backend frontend keys check-keys test smoke lint build phone
+.PHONY: setup dev backend frontend keys check-keys test smoke evals lint build phone
 
 # One-time install of backend (uv) and frontend (npm) dependencies.
 setup:
@@ -39,6 +39,11 @@ test:
 # Live checks against the running server: every endpoint + a real WebRTC call
 smoke:
 	cd backend && uv run python scripts/smoke_test.py
+
+# Simulated-caller evals (needs an LLM: Ollama, or e.g. ARGS="--agent-provider groq")
+evals:
+	cd backend && uv run python -m app.evals evals/cod_confirmation.yaml $(ARGS)
+	cd backend && uv run python -m app.evals evals/lead_qualification.yaml $(ARGS)
 
 lint:
 	cd frontend && npx eslint src && npx tsc --noEmit

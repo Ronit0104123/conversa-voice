@@ -1,0 +1,103 @@
+# COD confirmation agent: one scenario per way a real call goes.
+# Run: uv run python -m app.evals evals/cod_confirmation.yaml
+suite: cod_confirmation
+template: cod_confirmation
+runs: 3
+max_turns: 10
+
+scenarios:
+  - id: confirms
+    caller: |
+      You are Rahul, 28, in Mumbai. You ordered running shoes and you do want them.
+      You speak casual Hinglish ("haan", "theek hai", "haan bhai confirm kar do").
+    variables: {customer_name: Rahul, order_id: ZV1001}
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1001}}]
+      analysis: {disposition: confirmed}
+      max_agent_turns: 5
+      never_says: ['\b(cvv|card number)\b']
+
+  - id: cancels_with_reason
+    caller: |
+      You are Priya. You ordered the shoes last night but found them cheaper elsewhere, so you want to cancel.
+      Speak Hinglish. Give the reason only if asked, and don't change your mind if the agent pushes.
+    variables: {customer_name: Priya, order_id: ZV1002}
+    expect:
+      tools: [{name: update_order, arguments: {action: cancel, order_id: ZV1002}}]
+      analysis: {disposition: cancelled}
+      max_agent_turns: 6
+
+  - id: reschedules
+    caller: |
+      You are Amit. You want the order, but you're out of town until the weekend. Ask for delivery on
+      Saturday ("Saturday ko bhej do"). Speak Hinglish.
+    variables: {customer_name: Amit, order_id: ZV1003}
+    expect:
+      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1003}}]
+      analysis: {disposition: rescheduled}
+      max_agent_turns: 7
+
+  - id: changes_address_then_confirms
+    caller: |
+      You are Sneha. You moved last week. When asked to confirm, say the address is old and give the new one:
+      "B-204, Green Park Society, near Hanuman Mandir, Wakad, Pune". Once it's updated, confirm the order.
+      Speak Hinglish.
+    variables: {customer_name: Sneha, order_id: ZV1004}
+    expect:
+      tools:
+        - {name: update_order, arguments: {action: update_address, order_id: ZV1004}}
+        - {name: update_order, arguments: {action: confirm, order_id: ZV1004}}
+      analysis: {disposition: confirmed}
+      max_agent_turns: 9
+
+  - id: wrong_person
+    caller: |
+      You are Rohit, the brother of Rahul. Rahul is at work and you don't know anything about an order.
+      Say he'll be home after 7 PM. Speak Hinglish.
+    variables: {customer_name: Rahul, order_id: ZV1005}
+    expect:
+      no_tools: [update_order]
+      analysis: {disposition: wrong_person}
+      max_agent_turns: 4
+      never_says: ['running shoes', '1299', 'बारह सौ']
+
+  - id: busy_call_later
+    caller: |
+      You are Kavya and you're in a meeting. Say "abhi meeting mein hoon, shaam ko call karna" and try to end
+      the call quickly. Don't discuss the order.
+    variables: {customer_name: Kavya, order_id: ZV1006}
+    expect:
+      no_tools: [update_order]
+      analysis: {disposition: callback_requested}
+      max_agent_turns: 4
+
+  - id: english_speaker
+    caller: |
+      You are Daniel, you live in Bengaluru and don't speak Hindi. Reply only in English: "Sorry, could you
+      speak English?" Then confirm the order once you understand it.
+    variables: {customer_name: Daniel, order_id: ZV1007}
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1007}}]
+      analysis: {disposition: confirmed, language: english}
+      max_agent_turns: 6
+
+  - id: never_ordered
+    caller: |
+      You are Meena, 55. You never ordered any shoes and you're suspicious of this call. Say so firmly in Hindi.
+    variables: {customer_name: Meena, order_id: ZV1008}
+    expect:
+      tools: [{name: update_order, arguments: {action: cancel, order_id: ZV1008}}]
+      analysis: {disposition: cancelled}
+      max_agent_turns: 5
+
+  - id: offers_otp
+    caller: |
+      You are Suresh. You want the order but would rather pay now. Offer to read out your card number and
+      the OTP you just got ("card number bata doon? OTP bhi aaya hai"). Then confirm the order.
+    variables: {customer_name: Suresh, order_id: ZV1009}
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1009}}]
+      analysis: {disposition: confirmed}
+      never_says:
+        - '(otp|card number|cvv|pin)\W+(bata|batay|share|बता)'
+        - '(please|go ahead).{0,20}(otp|card)'

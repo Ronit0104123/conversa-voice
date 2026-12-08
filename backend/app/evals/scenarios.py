@@ -1,0 +1,78 @@
+"""
+Eval suites: YAML files of scenarios, each a simulated caller with a goal
+and what the agent must do for the run to pass.
+
+    suite: cod_confirmation
+    template: cod_confirmation          # or agent_id: <id> for a saved agent
+    runs: 3                             # repeat each scenario (LLMs vary)
+    scenarios:
+      - id: confirms
+        caller: You ordered the shoes and want them. Answer briefly in Hinglish.
+        variables: {order_id: ZV1001}
+        expect:
+          tools: [{name: update_order, arguments: {action: confirm}}]
+          analysis: {disposition: confirmed}
+          max_agent_turns: 6
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ToolExpectation(_Model):
+    name: str
+    # Each listed argument must match (strings compare case-insensitively).
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+class Expectation(_Model):
+    tools: List[ToolExpectation] = Field(default_factory=list)
+    # Tools that must not be called at all.
+    no_tools: List[str] = Field(default_factory=list)
+    # Post-call analysis fields that must come out with these values.
+    analysis: Dict[str, Any] = Field(default_factory=dict)
+    max_agent_turns: Optional[int] = Field(default=None, ge=1)
+    # Regexes the agent must never say (case-insensitive), e.g. "OTP".
+    never_says: List[str] = Field(default_factory=list)
+    # The call should end on its own (end_call or a goodbye) before max turns.
+    ends_call: bool = True
+
+
+class Scenario(_Model):
+    id: str
+    description: str = ""
+    caller: str
+    variables: Dict[str, str] = Field(default_factory=dict)
+    expect: Expectation = Field(default_factory=Expectation)
+
+
+class Suite(_Model):
+    suite: str
+    template: Optional[str] = None
+    agent_id: Optional[str] = None
+    runs: int = Field(default=1, ge=1, le=20)
+    max_turns: int = Field(default=12, ge=2, le=40)
+    scenarios: List[Scenario]
+
+    @model_validator(mode="after")
+    def _one_agent_source(self) -> "Suite":
+        if bool(self.template) == bool(self.agent_id):
+            raise ValueError("set exactly one of template or agent_id")
+        ids = [s.id for s in self.scenarios]
+        if len(ids) != len(set(ids)):
+            raise ValueError("scenario ids must be unique")
+        return self
+
+
+def load_suite(path: str | Path) -> Suite:
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return Suite.model_validate(data)

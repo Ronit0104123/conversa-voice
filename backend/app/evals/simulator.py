@@ -1,0 +1,307 @@
+"""
+Text-only simulated calls: an LLM plays the caller, the agent runs on its
+real prompt and tools, and we keep a transcript in the same shape as a live
+call's, so post-call analysis runs on it unchanged.
+
+What matches a live call: the rendered system prompt and first message, the
+webhook tools (really called), "say" replies that skip the second LLM round,
+the end_call guard, and the reply trimming the speech sanitizer applies.
+What doesn't: no audio, so no speech recognition errors, interruptions or
+voice latency. Those are measured on real calls.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+import httpx
+
+from app import llm
+from app.agent.sanitizer import clean_chunk, limit_reply
+from app.agent.tools import agent_turns, call_webhook, caller_is_done, too_early, transcript_arguments
+from app.agents.prompting import call_variables, render_first_message, render_system_prompt
+from app.agents.schema import AgentConfig
+
+ChatFn = Callable[..., Awaitable[llm.ChatResult]]
+
+HANGUP = "[HANGUP]"
+# Reasoning models sometimes return no text; ask the caller again this many times in all.
+CALLER_ATTEMPTS = 3
+
+
+def _words(caller_reply: str) -> str:
+    return caller_reply.replace(HANGUP, "").strip()
+MAX_TOOL_ROUNDS = 3
+_FAREWELL = re.compile(r"\b(goodbye|bye|have a (great|good|nice) day|take care)\b|धन्यवाद|अलविदा", re.I)
+
+CALLER_RULES = """You are role-playing a person on a phone call, to test a voice agent. Stay in character.
+
+Who you are and what you want:
+{persona}
+
+Rules:
+- Reply with only the words you say out loud: usually one short sentence, like a real phone call.
+- Say one turn, then stop and wait for the agent. Never write more than one turn or the agent's lines.
+- React the way this person would. Don't make the agent's job easier than the person would.
+- Never mention that this is a test or that you are an AI.
+- Always say something first; a real person answers before hanging up. Answer the agent's questions the way
+  this person would, even if you want to keep the call short.
+- Once the call is over (goodbyes said, or you've said what you wanted and the agent has replied), reply with
+  only {hangup}."""
+
+END_CALL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "end_call",
+        "description": "End the call after the caller confirms they need nothing else.",
+        "parameters": {
+            "type": "object",
+            "properties": {"farewell": {"type": "string", "description": "A short, warm goodbye to speak before hanging up."}},
+            "required": ["farewell"],
+        },
+    },
+}
+
+
+@dataclass
+class ToolCall:
+    name: str
+    arguments: Dict[str, Any]
+    result: Dict[str, Any]
+    ok: bool
+
+
+@dataclass
+class Conversation:
+    transcript: List[Dict[str, Any]] = field(default_factory=list)
+    tool_calls: List[ToolCall] = field(default_factory=list)
+    agent_latencies_ms: List[float] = field(default_factory=list)
+    ended_by: str = "max_turns"  # end_call | goodbye | caller_hangup | max_turns | error
+    error: Optional[str] = None
+
+    @property
+    def agent_turns(self) -> int:
+        return sum(1 for line in self.transcript if line["role"] == "assistant")
+
+    def agent_lines(self) -> List[str]:
+        return [line["text"] for line in self.transcript if line["role"] == "assistant"]
+
+
+def openai_tools(config: AgentConfig) -> List[Dict[str, Any]]:
+    tools = []
+    for tool in config.tools:
+        if not tool.enabled:
+            continue
+        params = tool.parameters or {}
+        properties = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+        required = [r for r in params.get("required") or [] if r in properties]
+        tools.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description or tool.name,
+                    "parameters": {"type": "object", "properties": properties, "required": required},
+                },
+            }
+        )
+    if config.call.end_call_enabled:
+        tools.append(END_CALL_TOOL)
+    return tools
+
+
+def spoken(config: AgentConfig, text: str) -> str:
+    """What the caller would actually hear: the sanitizer's cleanup and length limits."""
+    cleaned, _ = clean_chunk(text or "", 0)
+    trimmed, _ = limit_reply(cleaned, "", config.call.max_reply_words, config.call.one_question_per_turn)
+    return " ".join(trimmed.split())
+
+
+def _arguments(raw: Any) -> Dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+class Simulation:
+    def __init__(
+        self,
+        config: AgentConfig,
+        persona: str,
+        *,
+        variables: Optional[Dict[str, str]] = None,
+        max_turns: int = 12,
+        chat_fn: ChatFn = llm.chat,
+        caller_provider: Optional[str] = None,
+        caller_model: Optional[str] = None,
+        tool_transport: Optional[httpx.AsyncBaseTransport] = None,
+        call_id: str = "eval",
+    ) -> None:
+        self.config = config
+        self.persona = persona
+        self.overrides = variables or {}
+        self.max_turns = max_turns
+        self.chat = chat_fn
+        self.caller_provider = caller_provider or config.llm.provider
+        self.caller_model = caller_model or (config.llm.model if self.caller_provider == config.llm.provider else None)
+        self.tool_transport = tool_transport
+        self.call = {
+            "id": call_id,
+            "agent_id": "eval",
+            "variables": call_variables(config, self.overrides),
+        }
+        self.conversation = Conversation()
+        self.agent_messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": render_system_prompt(config, self.overrides)}
+        ]
+        self.tools = openai_tools(config)
+
+    # ── transcript ────────────────────────────────────────────────────────────
+    def _say(self, text: str) -> None:
+        self.conversation.transcript.append({"role": "assistant", "text": text})
+        self.agent_messages.append({"role": "assistant", "content": text})
+
+    def _hear(self, text: str) -> None:
+        self.conversation.transcript.append({"role": "user", "text": text})
+        self.agent_messages.append({"role": "user", "content": text})
+
+    def _last_caller_text(self) -> str:
+        return next((l["text"] for l in reversed(self.conversation.transcript) if l["role"] == "user"), "")
+
+    # ── the caller ────────────────────────────────────────────────────────────
+    async def _caller_turn(self) -> str:
+        messages: List[Dict[str, Any]] = [
+            {"role": "system", "content": CALLER_RULES.format(persona=self.persona.strip(), hangup=HANGUP)}
+        ]
+        for line in self.conversation.transcript:
+            if line["role"] == "assistant":
+                messages.append({"role": "user", "content": line["text"]})
+            elif line["role"] == "user":
+                messages.append({"role": "assistant", "content": line["text"]})
+        for _ in range(CALLER_ATTEMPTS):
+            reply = await self.chat(
+                messages,
+                provider=self.caller_provider,
+                model=self.caller_model,
+                max_tokens=600,
+                temperature=0.7,
+                reasoning_effort="low",
+            )
+            text = reply.content.strip().strip('"')
+            # Hanging up before saying a word tests nothing; ask again.
+            if _words(text) or (HANGUP in text and self._last_caller_text()):
+                return text
+        # An empty line isn't a hang-up; don't let it pass as one.
+        raise llm.LLMUnavailable("the simulated caller gave no usable reply")
+
+    # ── the agent ─────────────────────────────────────────────────────────────
+    async def _run_tool(self, call: Dict[str, Any]) -> Optional[str]:
+        """Run one tool call. Returns text to speak right away (a "say"
+        reply or end_call's farewell), else None for another LLM round."""
+        function = call.get("function") or {}
+        name, args = function.get("name", ""), _arguments(function.get("arguments"))
+        call_id = call.get("id") or f"call_{len(self.conversation.tool_calls)}"
+
+        if name == "end_call":
+            if not caller_is_done(self._last_caller_text()):
+                result = {
+                    "error": "caller_not_done",
+                    "instruction": "Don't hang up: the caller hasn't said they're finished. Ask if there's anything else.",
+                }
+                self._tool_result(call_id, name, args, result, ok=False)
+                return None
+            self._tool_result(call_id, name, args, {"ended": True}, ok=True)
+            self.conversation.ended_by = "end_call"
+            return str(args.get("farewell") or "Goodbye!")
+
+        tool = next((t for t in self.config.tools if t.name == name and t.enabled), None)
+        if tool is None:
+            self._tool_result(call_id, name, args, {"error": f"unknown tool {name}"}, ok=False)
+            return None
+        refusal = too_early(tool, agent_turns(self.agent_messages))
+        if refusal:
+            self._tool_result(call_id, name, args, refusal, ok=False)
+            return None
+        result, meta = await call_webhook(tool, args, self.call, transport=self.tool_transport)
+        self._tool_result(call_id, name, args, result, ok=meta["ok"])
+        say = result.get("say") if meta["ok"] and isinstance(result, dict) else None
+        return say.strip() if isinstance(say, str) and say.strip() else None
+
+    def _tool_result(self, call_id: str, name: str, args: Dict[str, Any], result: Dict[str, Any], ok: bool) -> None:
+        self.conversation.tool_calls.append(ToolCall(name, args, result, ok))
+        self.conversation.transcript.append(
+            {
+                "role": "tool",
+                "text": name,
+                "data": {
+                    "tool": name,
+                    "ok": ok,
+                    "arguments": transcript_arguments(args),
+                    **({} if ok else {"error": result.get("error")}),
+                },
+            }
+        )
+        self.agent_messages.append({"role": "tool", "tool_call_id": call_id, "content": json.dumps(result)})
+
+    async def _agent_turn(self) -> None:
+        for _ in range(MAX_TOOL_ROUNDS + 1):
+            reply = await self.chat(
+                self.agent_messages,
+                provider=self.config.llm.provider,
+                model=self.config.llm.model,
+                tools=self.tools or None,
+                max_tokens=self.config.llm.max_tokens,
+                temperature=self.config.llm.temperature,
+                reasoning_effort=self.config.llm.reasoning_effort,
+            )
+            self.conversation.agent_latencies_ms.append(reply.latency_ms)
+            if not reply.tool_calls:
+                text = spoken(self.config, reply.content)
+                if text:
+                    self._say(text)
+                return
+            self.agent_messages.append(
+                {"role": "assistant", "content": reply.content or "", "tool_calls": reply.tool_calls}
+            )
+            spoken_now = None
+            for call in reply.tool_calls:
+                spoken_now = await self._run_tool(call) or spoken_now
+            if spoken_now:
+                self._say(spoken_now)
+                return
+
+    # ── the call ──────────────────────────────────────────────────────────────
+    async def run(self) -> Conversation:
+        convo = self.conversation
+        try:
+            if self.config.first_message_mode == "assistant_first":
+                first = render_first_message(self.config, self.overrides)
+                if first:
+                    self._say(first)
+                else:
+                    await self._agent_turn()
+            for _ in range(self.max_turns):
+                caller = await self._caller_turn()
+                words = _words(caller)
+                if words:
+                    # Callers often say their last line and hang up in one reply;
+                    # the agent still hears it and gets to act on it.
+                    self._hear(words)
+                    await self._agent_turn()
+                if HANGUP in caller and convo.ended_by != "end_call":
+                    convo.ended_by = "caller_hangup"
+                if convo.ended_by in ("end_call", "caller_hangup"):
+                    break
+                last = convo.agent_lines()[-1] if convo.agent_lines() else ""
+                if _FAREWELL.search(last) and caller_is_done(caller):
+                    convo.ended_by = "goodbye"
+                    break
+        except llm.LLMUnavailable as e:
+            convo.ended_by, convo.error = "error", str(e)
+        return convo

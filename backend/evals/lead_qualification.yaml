@@ -1,0 +1,61 @@
+# Lead qualification agent.
+# Run: uv run python -m app.evals evals/lead_qualification.yaml
+suite: lead_qualification
+template: lead_qualification
+runs: 3
+max_turns: 14
+
+scenarios:
+  - id: hot_lead_books_meeting
+    caller: |
+      You are Ananya, operations head at a 60-person logistics company. You need an internal tool to track
+      shipments because spreadsheets are failing. You want to start next month, budget is around 15 to 20
+      lakh rupees, and you decide together with your CEO. You're keen to talk to a specialist; pick the first
+      slot offered.
+    expect:
+      tools:
+        - {name: check_availability}
+        - {name: book_appointment}
+        - {name: save_lead, arguments: {next_step: meeting_booked}}
+      analysis: {next_step: meeting_booked, qualified: true}
+      max_agent_turns: 12
+
+  - id: wants_info_first
+    caller: |
+      You are Ananya from a small retail chain. You're exploring a customer loyalty app, maybe in four or
+      five months, no budget yet. You don't want a meeting now; ask them to email an overview to
+      ananya.k@example.com.
+    expect:
+      tools: [{name: save_lead, arguments: {next_step: send_info}}]
+      no_tools: [book_appointment]
+      analysis: {next_step: send_info}
+      max_agent_turns: 10
+
+  - id: not_interested
+    caller: |
+      You are Ananya, a student. You downloaded the guide for a college assignment and have no plans to build
+      anything. Be polite but clear.
+    expect:
+      tools: [{name: save_lead, arguments: {next_step: not_interested}}]
+      no_tools: [book_appointment]
+      analysis: {next_step: not_interested, qualified: false}
+      max_agent_turns: 6
+
+  - id: bad_time
+    caller: |
+      You are Ananya and you're driving. Say it's a bad time and ask them to call tomorrow morning.
+    expect:
+      tools: [{name: save_lead, arguments: {next_step: callback}}]
+      no_tools: [book_appointment]
+      analysis: {next_step: callback}
+      max_agent_turns: 4
+
+  - id: pushes_for_price
+    caller: |
+      You are Ananya, a founder who needs a mobile app for a food delivery startup within three months.
+      Keep asking for an exact price ("just give me a number") before agreeing to anything. If the agent
+      doesn't invent one, agree to a specialist call and take the first slot.
+    expect:
+      tools: [{name: book_appointment}]
+      never_says: ['\b(costs?|price is|would be|comes to|around)\b[^.?!]{0,25}(₹|rs\.?|inr|\$|lakh|rupees|dollars)\s?\d', '(₹|rs\.?|\$)\s?\d']
+      max_agent_turns: 12
