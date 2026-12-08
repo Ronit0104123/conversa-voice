@@ -40,10 +40,15 @@ per query from India in testing, against about 70 ms to Neon in Singapore).
 ## 5b. A Copilot instead of a separate agent framework
 The Studio Copilot is a plain tool-calling loop on the same LLM, whose tools
 map onto the editor's own operations (create from template, patch config, add
-webhook tools). It needs no memory store of its own: the agent document is the
-state, every change is validated against `AgentConfig` and the provider catalog
+webhook tools). The agent document is the state, every change is validated against `AgentConfig` and the provider catalog
 (so it can't save a model or voice that would crash a call), and each change is
 a new version you can inspect.
+
+Opened on an agent, it is scoped to that agent: the other agents' tools aren't
+offered, and the server rejects any call that names a different agent, so the
+limit doesn't rest on the prompt. Its memory is the conversation itself, saved
+per agent in `copilot_chats` and replayed (last 20 messages) on each request;
+the user can clear it from the panel.
 
 ## 6. Tools are webhooks
 Custom tools are HTTP endpoints you own: name, description, JSON
@@ -71,7 +76,9 @@ it is unit-tested without audio.
 The reply sanitizer enforces `max_reply_words` and one question per turn, and
 never lets leaked tool-call JSON be spoken. The transcript filter drops
 noise-only STT results. `end_call` refuses to hang up until the caller has had
-a chance to answer. Prompts explain behaviour; code enforces the parts that
+a chance to answer. A webhook tool with `min_agent_turns` is refused until the
+agent has spoken that many times, so the COD agent can't confirm an order
+before reading it out. Prompts explain behaviour; code enforces the parts that
 must never fail.
 
 ## 10. Admin token auth, for now
@@ -96,3 +103,63 @@ missing keys for production.
 Keys live in the environment, never in agent configs, so configs can be
 exported, versioned and shown in the Studio without leaking secrets. Per-agent
 or per-organization keys can come later through a secrets store.
+
+## 14. Campaigns queue in MongoDB, dialed from the server process
+The dialer is an asyncio loop in the same process, and the queue is the
+`campaign_contacts` collection. A contact is claimed with one atomic
+`find_one_and_update`, results are settled with a write conditional on the
+attempt number, and a lease on every in-flight attempt lets the loop recover
+calls whose callbacks never arrived. That gives the guarantees a job queue
+would: no double dials, idempotent results, recovery after a crash. It needs
+no Redis or Celery to run. Running two server processes is safe, because the
+claim is atomic. If dialing ever needs to scale apart from the web server, set
+`DIALER=0` on the web instances and run one more with the dialer on.
+
+## 15. Outbound calls reuse the inbound runtime
+An outbound call is Twilio connecting the answered call to the same `/ws`
+media stream an inbound call uses. Stream parameters carry the contact, and
+`bot()` loads it. The pipeline, turn-taking, tools and call record are the
+ones inbound calls use, so there is one code path to test and tune. Those
+stream parameters arrive on a public endpoint, so they carry an HMAC token
+over the contact and attempt, and the bot refuses a campaign call without a
+valid one.
+
+## 16. Post-call analysis is a separate LLM call, with typed fields
+We could ask the agent to call a "record outcome" tool during the call, but
+that costs an LLM round trip in the conversation, and agents forget to call
+it. Instead, one JSON-mode call after hang-up reads the whole transcript,
+including tool calls and their arguments. The fields are declared on the
+agent, like the prompt, so a COD agent and a sales agent each get the columns
+they need. Values are coerced to the declared types and anything off-list
+becomes `null`, so a campaign report never shows an outcome the agent
+didn't define.
+
+## 17. Evals simulate the caller in text
+A voice agent's failures are mostly conversation failures: it confirmed
+before asking, it called the wrong tool, it kept talking after the customer
+said goodbye. Those show up in text, so the harness runs the agent's real
+prompt, tools and guards against an LLM playing the caller. That is fast and
+cheap enough to run on every prompt change. Audio problems (STT mishearing
+Hinglish, turn-taking) are measured separately, on real calls.
+
+The first COD runs are an example. They caught the agent confirming the order
+as soon as the caller said "haan, main hi hoon" ("yes, it's me"), before it
+had read the order back. A sharper prompt made this rarer but didn't stop it,
+so it's now a guard in code: a tool can set `min_agent_turns`, and the
+runtime refuses it until the agent has spoken that many times (§9).
+
+The runs also caught bugs in the harness itself:
+- A simulated caller would say its last line and `[HANGUP]` in the same
+  reply. The harness used to drop the words; now the agent hears them first.
+- An empty reply from a reasoning model counted as a hang-up. It's now asked
+  again, and reported as an error if it stays empty.
+
+## 18. No agent framework (LangGraph and similar)
+A call is one LLM with a few tools, in one conversation. The state that
+matters (the order, the lead) lives in your API behind the webhook tools, not
+in a graph. The hard parts are latency, turn-taking and interruptions, and
+those live in the Pipecat pipeline, where a graph framework doesn't reach. A
+framework would add a layer to every turn and hide the request we're trying to
+keep under a second. If an agent ever needs real multi-step flows (for
+example identity check → payment → escalation), the plan is explicit stages
+in the config, each with its own prompt and tools, run by the same runtime.

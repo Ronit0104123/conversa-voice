@@ -1,6 +1,6 @@
 # Architecture
 
-_Last reviewed 2026-10-10. How the pieces fit._
+_Last reviewed 2026-12-08. How the pieces fit._
 
 ## 1. Overview
 
@@ -14,7 +14,7 @@ runtime turns it into a Pipecat pipeline at the start of every call.
 ```mermaid
 flowchart LR
   Studio["Studio (/studio)"] -- "PUT /api/agents/{id}" --> API
-  API["FastAPI /api/*"] --> DB[("MongoDB<br/>agents · agent_versions<br/>calls")]
+  API["FastAPI /api/*"] --> DB[("MongoDB<br/>agents · agent_versions<br/>calls · copilot_chats")]
   Copilot["Studio Copilot (LLM + tools)"] -- "create / update agents" --> API
   Browser["Browser (WebRTC)"] -- "/start {agent_id, variables}" --> Runner
   Phone["Twilio (media WS)"] -- "/ws (to_number)" --> Runner
@@ -24,6 +24,9 @@ flowchart LR
   Pipeline -- "webhook tools" --> YourAPI["Your APIs"]
   Pipeline -- "CallRecord" --> DB
   Pipeline -- "post-call webhook" --> YourAPI
+  Dialer["Campaign dialer"] -- "place call" --> Twilio["Twilio REST"]
+  Twilio -- "status callback" --> API
+  Dialer -- "claim contacts" --> DB
 ```
 
 **One process, one port.** `app/server.py` mounts the REST API on the Pipecat
@@ -102,10 +105,17 @@ return an error object so the model can apologise or retry. `speak_on_start` is
 spoken while the request runs. The caller is muted during tool calls when
 `mute_during_tool_calls` is on.
 
+A tool with `min_agent_turns: n` is refused, without calling the webhook, until
+the agent has spoken n times (the greeting counts). The model gets a
+`too_early` error telling it to explain first and wait for an answer. Each
+tool call is kept on the transcript with its arguments, which post-call
+analysis reads. Admins see the arguments; read-only viewers don't.
+
 Built-in demo endpoints (`/api/demo-tools/check_availability`,
-`book_appointment`, `save_lead`, `reserve_table`) back the templates and the demo
-agent, so tool calling works before you have your own API. They are in-memory
-and deterministic.
+`book_appointment`, `save_lead`, `reserve_table`, `update_order`) back the
+templates and the demo agent, so tool calling works before you have your own
+API. They are in-memory and deterministic, one module per domain under
+`app/api/demo_tools/`.
 
 ### Post-call webhook
 
@@ -113,7 +123,8 @@ After the call record is saved, if `webhooks.post_call_url` is set:
 
 ```json
 {"event": "call.ended", "call": {CallSummary}, "transcript": [...],
- "stages": [...], "metrics": {...}, "usage": {...}, "variables": {...}}
+ "stages": [...], "metrics": {...}, "usage": {...}, "variables": {...},
+ "analysis": {...}}
 ```
 
 Timeout 10 s; errors are logged and never affect the call.
@@ -128,7 +139,10 @@ metrics live inside one call document.
 |---|---|---|
 | `agents` | `_id`, `name`, `description`, `config` (`AgentConfig`), `version`, `is_public`, `phone_numbers`, `phone_keys` (indexed, last 10 digits), `archived`, `created_at`, `updated_at` | A config change bumps `version` atomically (`$inc`). Only the seeded `demo` agent is public. |
 | `agent_versions` | `agent_id`, `version`, `config`, `created_at` | Immutable copy of each saved config; unique index on (`agent_id`, `version`). |
-| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
+| `copilot_chats` | `_id` (the agent id), `messages` (`role`, `content`, `actions`, `at`), `updated_at` | The Copilot's saved conversation about one agent, capped at 200 messages; deleted with the agent or when the user clears it. |
+| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis`, `campaign_id`, `contact_id` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
+| `campaigns` | `_id`, `name`, `agent_id`, `status`, `settings` (call window, retry policy, concurrency, calls per minute, caller ID), `created_at`, `started_at`, `finished_at` | Status changes are conditional updates (`transition`), so two requests can't both start or cancel a campaign. |
+| `campaign_contacts` | `campaign_id`, `row`, `phone` (E.164), `variables`, `status`, `attempts`, `next_attempt_at`, `lease_until`, `provider_call_id`, `last_result`, `outcome`, `analysis`, `summary`, `call_ids` | Unique on (`campaign_id`, `phone`). Indexed for the dialer's claim query and the lease sweep. |
 | `meta` | `_id: "benchmark"` | The last provider benchmark run, so it survives restarts. |
 
 **Stages** are ordered codes with timestamps (`connected`, tool calls,
@@ -180,7 +194,8 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | `GET /public/latency` | per-stage latency medians over recent calls, plus the latest call's per-turn times (numbers only) |
 | `GET/POST /public/benchmark` | read / run the live provider benchmark (LLM first token, TTS and STT round trips); cached, rate-limited |
 | `POST /playground/stt`, `/playground/tts`, `/playground/chat` | landing-page playground: one-shot STT, TTS (WAV), streamed chat with the demo agent; rate-limited per IP |
-| 🔒 `POST /copilot` | the Studio Copilot: an LLM tool-calling loop that creates and edits agents |
+| 🔒 `POST /copilot` | the Studio Copilot: an LLM tool-calling loop that creates and edits agents. With `agent_id` it is scoped to that agent (no other agent can be read, created or edited) and replays that agent's saved chat |
+| 🔒 `GET/DELETE /agents/{id}/copilot` | read / clear the Copilot's saved conversation about an agent |
 | `POST /demo-tools/*` | built-in sample tool endpoints (public) |
 | 👁 `GET /catalog` | providers per stage: models, voices, languages, key present, latency/free-tier notes, `owns_turn_detection` |
 | 👁 `GET /templates` | starter agents |
@@ -188,7 +203,15 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /agents/{id}/versions[/{v}]` | version history and a version's config |
 | 👁 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
 | 👁 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
+| 🔒 `POST /calls/{id}/analyze` | re-run post-call analysis on a saved call (after changing the fields) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
+| 👁 `GET /campaigns/telephony` | whether this server can place calls, and which settings are missing |
+| 👁 `GET /campaigns`, `GET /campaigns/{id}` · 🔒 `POST`, `PUT`, `DELETE` | campaign CRUD with progress stats; settings change only while draft or paused |
+| 🔒 `POST /campaigns/{id}/start`, `/pause`, `/cancel` | lifecycle; start checks telephony settings, a caller ID and queued contacts |
+| 🔒 `POST /campaigns/{id}/contacts` (multipart) · `DELETE` | import a CSV/XLSX, returning added/rejected rows; remove queued contacts |
+| 👁 `GET /campaigns/{id}/contacts?status=&skip=&limit=` | contacts; viewers get masked numbers and no variables or summaries |
+| 🔒 `GET /campaigns/{id}/export` | results as CSV (formula-safe) |
+| `POST /telephony/twilio/status` | Twilio status callback; rejected without a valid `X-Twilio-Signature` |
 
 The web call itself starts at the runner's `POST /start` with
 `{"transport": "webrtc", "body": {"agent_id", "variables", "admin_token"}}`.
@@ -228,18 +251,116 @@ Every call stores its real numbers; the Studio's call log shows them per turn.
 The pipeline switches to 8 kHz for phone audio. Phone mode restricts the runner
 to Twilio, so run a second instance for web calls if you need both.
 
-## 8. Mock mode
+## 8. Outbound campaigns
+
+A campaign is one agent calling a list of contacts
+([backend/app/campaigns/](../backend/app/campaigns/)).
+
+**Import.** `importer.py` reads CSV (delimiter sniffed, BOM stripped) or XLSX,
+finds the phone column from the header unless one is named, and normalises
+numbers to E.164 (`phones.py`; a bare 10-digit Indian mobile gets +91).
+Every other column becomes a variable, with its header turned into a
+`snake_case` name, so a sheet with `Customer Name` and `Order ID` fills
+`{{customer_name}}` and `{{order_id}}`. Bad rows and duplicates come back as
+row-numbered errors; the rest are imported.
+
+**Dialing.** `dialer.py` runs inside the server process (`DIALER=0` turns it
+off). Every 5 seconds it:
+1. Settles attempts whose lease expired (a call whose callbacks were lost).
+2. For each running campaign whose call window is open (`schedule.py`, in the
+   campaign's time zone), works out free slots from `max_concurrent_calls` and
+   `calls_per_minute`.
+3. Claims due contacts one at a time with `find_one_and_update`
+   (`queued` → `dialing`, attempts + 1, lease 3 minutes), so two processes can
+   never dial the same contact.
+4. Places the call through Twilio with inline TwiML: `<Connect><Stream>` to
+   `/ws`, with `contact_id`, `attempt` and a signed token as stream parameters.
+
+**The call.** The bot sees `contact_id` in the stream parameters, verifies the
+token (HMAC-SHA256 over contact and attempt), loads the contact and runs the
+campaign's agent with the contact's variables. A request to `/ws` with a bad
+token is refused, so nobody can make the agent read out someone's order by
+hand-crafting a stream. On connect the contact moves to `in_call`, and its lease
+is extended to the agent's maximum call length.
+
+**Settling.** An attempt ends one of two ways:
+- **The bot reports it.** After hang-up, `post_call.after_call` runs analysis
+  and settles the contact: `completed` if the caller spoke, `no_conversation`
+  otherwise.
+- **Twilio reports it.** The status callback reports calls that never
+  connected (`no-answer`, `busy`, `failed`).
+
+`policy.decide` turns the result into the contact's next state: completed,
+queued for a retry after `retry_after_minutes` (only for results in `retry_on`,
+while attempts remain), or failed. Settles are conditional on the attempt
+number, so a late or duplicate callback can't overwrite a newer attempt. When
+no contacts are left open, the campaign completes.
+
+**Compliance defaults.** The default window is Monday to Saturday, 10 AM to
+7 PM, Asia/Kolkata, inside India's 9 AM to 9 PM rule for commercial calls.
+
+## 9. Post-call analysis
+
+An agent's `analysis` config lists fields (`choice`, `text`, `boolean`,
+`number`) with a description each, and optionally a headline `outcome_field`.
+After the call ([backend/app/analysis/extractor.py](../backend/app/analysis/extractor.py)):
+
+1. The transcript is flattened to `Agent:` / `Caller:` lines plus tool calls
+   with their arguments, e.g. `[tool update_order(action=confirm): ok]`.
+   Long calls keep their end, which is where the outcome is.
+2. One JSON-mode LLM call on the agent's own model returns the fields, and a
+   summary if enabled.
+3. Every value is coerced against its declared type: choices are matched
+   case-insensitively and anything else becomes `null`; "yes" and "haan" become
+   `true`; "1,299" becomes 1299. Unknown keys are dropped.
+
+The result is stored on the call, sent in the post-call webhook, and copied to
+the campaign contact (`outcome`, `analysis`, `summary`). Analysis never runs
+during the call, so it adds no latency, and a failure just leaves it empty.
+
+## 10. Evals
+
+`python -m app.evals <suite.yaml>` ([backend/app/evals/](../backend/app/evals/))
+runs text-only conversations between the agent and an LLM playing the
+caller. Each scenario is a caller persona, its variables and expectations.
+The simulation mirrors the runtime:
+- the rendered prompt and first message;
+- the real webhook tools (demo endpoints run in-process);
+- `say` replies spoken without a second LLM round;
+- the `end_call` guard;
+- the reply sanitizer.
+
+Checks:
+- which tools were called, with which arguments;
+- tools that must not be called;
+- the post-call analysis values;
+- a maximum number of agent turns;
+- phrases the agent must never say;
+- whether the call ended cleanly.
+
+Each run reports pass rate and LLM latency (p50, p95), and the full report, with
+every transcript, goes to `backend/data/evals/`. `--agent-provider` runs the
+same suite on another model, for comparing models; `--min-pass-rate` makes it
+usable in CI.
+
+Suites: [cod_confirmation.yaml](../backend/evals/cod_confirmation.yaml) (9
+scenarios: confirm, cancel, reschedule, address change, wrong person, busy, an
+English speaker, "I never ordered this", a caller offering an OTP) and
+[lead_qualification.yaml](../backend/evals/lead_qualification.yaml) (5).
+
+## 11. Mock mode
 
 Without keys (or with `PROVIDER_MODE=mock`) every stage has a mock built on the
 same Pipecat base classes: scripted STT lines triggered by real VAD, an LLM
 that streams a short canned reply saying it is a mock, and a tone TTS. The whole UI, including the Studio's test call,
 works end to end, and the browser widget also accepts typed input.
 
-## 9. Not built yet
+## 12. Not built yet
 
 - Per-organization accounts and roles (today: one admin token).
-- Outbound calling and campaigns.
 - Phone carriers beyond Twilio (Exotel, Plivo, Telnyx).
+- Answering-machine detection for campaigns (voicemail counts as `no_conversation`).
+- A do-not-call list shared across campaigns.
 - Warm transfer to a human (`transferred` is reserved).
-- An eval suite: scripted calls run against an agent on every config change.
+- Evals that run with audio (STT and TTS in the loop), not just text.
 - Per-agent provider keys (keys are deployment-wide today).
