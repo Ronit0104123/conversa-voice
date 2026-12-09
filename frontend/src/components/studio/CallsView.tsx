@@ -7,6 +7,7 @@ import { normalizeStack, SERVICE_LABEL, stackServices } from "@/components/voice
 import { api } from "@/lib/api";
 import type { AgentSummary, CallDetail, CallSummary, TranscriptLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { AuthedAudio } from "./audio";
 import { formatCost, formatDateTime, formatMs, formatSeconds, humanize, parseTime, timeAgo } from "./format";
 import { GuardedLink, useStudio } from "./StudioShell";
 import { Badge, buttonClass, ErrorNote, OutcomeBadge, SelectInput, Skeleton } from "./ui";
@@ -308,6 +309,12 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
         </div>
         {c.latency_p95_ms ? <p className="mt-2 text-[12px] text-faint">p95 response {formatMs(c.latency_p95_ms)}</p> : null}
       </div>
+
+      {detail.recording ? (
+        <Card title="Recording" aside={<span className="text-[11.5px] text-faint">caller left · agent right</span>}>
+          <AuthedAudio path={`/api/calls/${encodeURIComponent(c.id)}/recording`} />
+        </Card>
+      ) : null}
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <Card title="Transcript" aside={isLive(c) ? <span className="text-[12px] text-faint">Updating every 5 s</span> : null}>

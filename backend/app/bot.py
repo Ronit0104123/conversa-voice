@@ -24,7 +24,6 @@ import hmac
 import os
 import re
 import uuid
-import wave
 from typing import Any, Dict, Optional
 
 import structlog
@@ -62,9 +61,11 @@ from app.agents.prompting import call_variables, render_first_message, render_sy
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
-from app.config import BACKEND_DIR, get_app_config
+from app.config import get_app_config
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
+from app.recording.recorder import CallRecorder
+from app.recording.store import recording_path
 from app.observers.metrics import setup_observers
 from app.services import BuiltServices, build_services
 
@@ -161,30 +162,10 @@ async def resolve_agent(
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-def _call_recorder(call_id: str) -> Optional[FrameProcessor]:
-    """Dev only (RECORD_CALLS=1): save the caller's audio track to
-    backend/data/recordings/<call_id>.wav, e.g. to benchmark speech recognition
-    on real voices. Never enable for real callers without their consent."""
-    if not os.getenv("RECORD_CALLS"):
-        return None
-    from pipecat.processors.audio.audio_buffer_processor import AudioBufferProcessor
-
-    recorder = AudioBufferProcessor(num_channels=1, auto_start_recording=True)
-    out_dir = BACKEND_DIR / "data" / "recordings"
-
-    @recorder.event_handler("on_track_audio_data")
-    async def save(_proc, user_audio: bytes, _bot_audio: bytes, sample_rate: int, _channels: int) -> None:
-        if not user_audio:
-            return
-        out_dir.mkdir(parents=True, exist_ok=True)
-        with wave.open(str(out_dir / f"{call_id}.wav"), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(sample_rate)
-            w.writeframes(user_audio)
-        logger.info("call.recorded", path=str(out_dir / f"{call_id}.wav"))
-
-    return recorder
+def _recorder(config: AgentConfig, state: CallState, sample_rate: int) -> Optional[CallRecorder]:
+    """The call's audio recorder, if the agent records calls."""
+    path = recording_path(state.session_id) if config.call.record_audio else None
+    return CallRecorder(state.record, path, sample_rate) if path else None
 
 
 # ── the call ──────────────────────────────────────────────────────────────────
@@ -228,7 +209,9 @@ async def run_bot(
         ),
     )
 
-    recorder = _call_recorder(state.session_id)
+    phone = state.channel == "phone"
+    in_rate = 8000 if phone else 16000
+    recorder = _recorder(config, state, in_rate)
     pipeline = Pipeline(
         [
             transport.input(),
@@ -246,13 +229,12 @@ async def run_bot(
         ]
     )
 
-    phone = state.channel == "phone"
     worker = PipelineWorker(
         pipeline,
         params=PipelineParams(
             enable_metrics=app_cfg.metrics.get("enable_metrics", True),
             enable_usage_metrics=app_cfg.metrics.get("enable_usage_metrics", True),
-            audio_in_sample_rate=8000 if phone else 16000,
+            audio_in_sample_rate=in_rate,
             audio_out_sample_rate=8000 if phone else 24000,
         ),
         app_resources=state,
@@ -358,6 +340,7 @@ async def run_bot(
                         "session_id": state.session_id,
                         "agent": {"id": agent.id, "name": agent.name, "version": agent.version},
                         "stack": {**svc.session_stack(), "end_of_turn": end_of_turn},
+                        "recording": recorder is not None,
                     }
                 )
             ]
@@ -389,6 +372,8 @@ async def run_bot(
         record.set_outcome("error")
     finally:
         cap_task.cancel()
+        if recorder is not None:
+            recorder.finish()
         await record.finish()  # final save, after every queued write has landed
         logger.info("call.ended", session_id=state.session_id, outcome=record.outcome)
         await after_call(config, state)

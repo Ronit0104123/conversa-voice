@@ -25,7 +25,7 @@ from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_k
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.analysis import analyze_call
-from app.api import copilot, demo_tools, public
+from app.api import copilot, demo_tools, public, recordings
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -374,6 +374,8 @@ async def get_call(call_id: str, request: Request):
         "turn_breakdowns": metrics.get("turn_breakdowns") or [],
         "usage": call.usage or {},
         "analysis": call.analysis,
+        # Admins only: the audio itself is served by app/api/recordings.py.
+        "recording": call.recording if full else None,
     }
 
 
@@ -425,3 +427,4 @@ router.include_router(api)
 router.include_router(demo_tools.router)
 router.include_router(public.router)
 router.include_router(copilot.router)
+router.include_router(recordings.router)

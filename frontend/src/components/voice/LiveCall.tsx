@@ -146,6 +146,7 @@ export function LiveCall({
   const [latency, setLatency] = useState<number | null>(null);
   const [stack, setStack] = useState<Stack | null>(null);
   const [remoteName, setRemoteName] = useState<string | null>(null);
+  const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState("");
@@ -318,6 +319,7 @@ export function LiveCall({
           if (agent && typeof agent.name === "string" && agent.name) setRemoteName(agent.name);
           const s = normalizeStack(data.stack);
           if (s) setStack(s);
+          setRecording(data.recording === true);
         }
       },
       [push, attachLatency],
@@ -511,8 +513,12 @@ export function LiveCall({
             </span>
           ) : null}
           {phase === "live" ? (
-            <span className="chip py-0.5! text-[12px]! font-mono">
+            <span
+              className="chip py-0.5! text-[12px]! font-mono"
+              title={recording ? "This call is being recorded" : undefined}
+            >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-coral-500" />
+              {recording ? "REC " : ""}
               {formatDuration(seconds)}
             </span>
           ) : null}
@@ -671,6 +677,7 @@ export function LiveCall({
                 {phase === "connecting" ? "Connecting" : phase === "error" ? "Try again" : (startLabel ?? "Start a call")}
               </button>
               {footnote ? <p className="mt-2 text-[11.5px] text-faint">{footnote}</p> : null}
+              <p className="mt-2 text-[11.5px] text-faint">Calls may be recorded to improve the agent.</p>
             </div>
           </motion.div>
         )}

@@ -61,6 +61,15 @@ export function CallSection({ config, update }: SectionProps) {
           description="Adds the built-in end_call tool and hangs up automatically after a mutual goodbye."
         />
       </Panel>
+
+      <Panel title="Recording">
+        <Toggle
+          checked={c.record_audio}
+          onChange={(v) => set({ record_audio: v })}
+          label="Record calls"
+          description="Saves the caller and the agent as two tracks, so cut-offs, slow replies and misheard words can be found and fixed. Callers see that the call is recorded. Old recordings are deleted after 30 days unless a turn was flagged."
+        />
+      </Panel>
     </Section>
   );
 }

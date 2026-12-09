@@ -26,6 +26,15 @@ metrics:
   enable_metrics: true
   enable_usage_metrics: true
 
+# ── Call recordings ───────────────────────────────────────────────────────────
+# A recorded call is one stereo FLAC (caller left, agent right) in `dir`
+# (relative to backend/). Agents turn recording on or off (call.record_audio).
+# Recordings older than retention_days are deleted, except calls with a
+# flagged or labelled turn, which are the ones worth learning from.
+recording:
+  dir: data/recordings
+  retention_days: 30
+
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
 

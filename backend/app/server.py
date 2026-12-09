@@ -9,19 +9,45 @@ media streams at /ws) with the REST API mounted at /api/*.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import sys
+from contextlib import asynccontextmanager
 
 import structlog
+
+# Importing the Pipecat runner loads .env with override=True, which would
+# replace variables set in the shell (e.g. PROVIDER_MODE=mock for a keyless
+# run). Put the shell's values back, so the shell wins as it does elsewhere.
+_shell_env = dict(os.environ)
 from pipecat.runner.run import app as runner_app
 from pipecat.runner.run import main as runner_main
+
+os.environ.update(_shell_env)
 
 from app.api.routes import router
 from app.bot import bot  # noqa: F401  — the runner discovers `bot` on __main__
 from app.config import get_app_config
+from app.recording.retention import prune_forever
 
 runner_app.include_router(router)
+
+_runner_lifespan = runner_app.router.lifespan_context
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    """The runner's own lifespan, plus deleting expired call recordings."""
+    async with _runner_lifespan(app):
+        pruner = asyncio.create_task(prune_forever())
+        try:
+            yield
+        finally:
+            pruner.cancel()
+
+
+runner_app.router.lifespan_context = _lifespan
 
 
 def main() -> None:

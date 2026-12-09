@@ -143,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "analysis",
+        "analysis", "recording",
     }
 )
 
@@ -196,6 +196,13 @@ class CallRepo:
             row["cost"] = (d.get("usage") or {}).get("cost_usd")
             out.append(row)
         return out
+
+    @staticmethod
+    async def ids_worth_keeping(call_ids: List[str]) -> set:
+        """Of these calls, the ones whose audio must be kept: a turn was
+        flagged or labelled."""
+        query = {"_id": {"$in": call_ids}, "$or": [{"flags.0": {"$exists": True}}, {"labels.0": {"$exists": True}}]}
+        return {d["_id"] async for d in db().calls.find(query, {"_id": 1})}
 
     @staticmethod
     async def counts_by_agent() -> Dict[str, int]:

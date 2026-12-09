@@ -9,6 +9,7 @@ and it snapshots the latest state when it runs), and finalized at hang-up.
 from __future__ import annotations
 
 import statistics
+import time
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
@@ -62,6 +63,12 @@ class CallRecord:
         self.agent_name = agent_name
         # Post-call analysis (app/analysis), filled in after hang-up.
         self.analysis: Optional[Dict[str, Any]] = None
+        # The call's audio file (app/recording), set when the call ends:
+        # {file, sample_rate, channels, duration_secs}.
+        self.recording: Optional[Dict[str, Any]] = None
+        # Monotonic time of the call's first recorded sample; turn timestamps
+        # are seconds from here (see mark_clock).
+        self._clock_start: Optional[float] = None
         self.stack: Dict[str, Any] = stack or {}
         self.started_at = _now()
         self.ended_at: Optional[datetime] = None
@@ -75,6 +82,18 @@ class CallRecord:
         self.usage: Dict[str, float] = defaultdict(float)
         self._writer: Optional["CallWriter"] = None
         self._save_queued = False
+
+    # ── the call's clock ──────────────────────────────────────────────────────
+    def mark_clock(self) -> None:
+        """Start the call's clock (once). The recorder calls this when the audio
+        file starts, so every timestamp is also a position in the recording."""
+        if self._clock_start is None:
+            self._clock_start = time.monotonic()
+
+    def elapsed(self) -> float:
+        """Seconds since the clock started (starting it if needed)."""
+        self.mark_clock()
+        return round(time.monotonic() - self._clock_start, 3)
 
     # ── recording ─────────────────────────────────────────────────────────────
     def add_line(self, role: str, text: str, *, data: Optional[Dict] = None, interrupted: bool = False) -> None:
@@ -185,6 +204,7 @@ class CallRecord:
             "usage": {k: round(v, 6) for k, v in self.usage.items()},
             "stack": self.stack,
             "analysis": self.analysis,
+            "recording": self.recording,
         }
 
     # ── reporting ─────────────────────────────────────────────────────────────

@@ -125,6 +125,9 @@ class CallConfig(_Base):
     max_reply_words: int = Field(default=40, ge=0, le=400)
     # Also end a reply at its first question mark (one question per turn).
     one_question_per_turn: bool = True
+    # Record the call (caller and agent audio) to find and fix turn-taking and
+    # speech-recognition mistakes. Callers are told the call is recorded.
+    record_audio: bool = True
 
 
 # ── Tools ─────────────────────────────────────────────────────────────────────

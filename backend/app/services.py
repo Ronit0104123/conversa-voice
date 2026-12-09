@@ -230,7 +230,8 @@ def _live(service: str, provider: str, build: Callable[[], T]) -> Optional[T]:
     """
     mode = provider_mode(service, provider)
     if mode == "mock":
-        logger.info(f"service.{service}", provider=provider, mode="mock", reason="no key")
+        reason = "no key" if get_app_config().requested_mode(service) == "auto" else "mock mode"
+        logger.info(f"service.{service}", provider=provider, mode="mock", reason=reason)
         return None
     try:
         built = build()

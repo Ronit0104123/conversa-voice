@@ -53,6 +53,7 @@ export type CallConfig = {
   end_call_enabled: boolean;
   max_reply_words: number;
   one_question_per_turn: boolean;
+  record_audio: boolean;
 };
 
 export type JsonSchemaProperty = {
@@ -160,6 +161,7 @@ export function defaultAgentConfig(): AgentConfig {
       end_call_enabled: true,
       max_reply_words: 40,
       one_question_per_turn: true,
+      record_audio: true,
     },
     tools: [],
     webhooks: { post_call_url: "", headers: {} },
@@ -343,6 +345,15 @@ export type CallDetail = {
   turn_latencies_ms: number[];
   usage: Record<string, number>;
   analysis?: CallAnalysis | null;
+  recording?: CallRecording | null;
+};
+
+/** The call's audio file (admins only): stereo FLAC, caller left, agent right. */
+export type CallRecording = {
+  file: string;
+  sample_rate: number;
+  channels: string[];
+  duration_secs: number;
 };
 
 export type Stats = {

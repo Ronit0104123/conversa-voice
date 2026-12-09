@@ -46,6 +46,12 @@ docs/       Architecture and design decisions
   JSON or markdown, because models don't reliably follow "be brief" prompts.
 - **Webhook tools.** An agent calls your HTTP endpoints mid-conversation with
   JSON-Schema arguments. Built-in demo endpoints let templates work with no API.
+- **Every call recorded as two tracks.** The caller and the agent go into one
+  stereo FLAC per call (caller left, agent right), written in chunks while
+  the call runs. The turn log's timestamps are positions in that file, so any
+  turn can be cut out later for review or training without saving a clip per
+  turn. Old recordings are deleted after 30 days unless a turn was flagged.
+  See [backend/app/recording/](backend/app/recording/).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
@@ -123,7 +129,6 @@ Set these in `.env` at the repo root.
 | `SARVAM_API_KEY`, `OPENAI_API_KEY` | Provider keys. They live in the environment only, never in agent configs. |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
-| `RECORD_CALLS` | Dev only: save each call's caller audio to `backend/data/recordings/`. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |
 
 The stack (models, language and the default voice) lives in
@@ -141,6 +146,7 @@ backend/app/
                        stack + voice list, templates/ (one file per template)
   agent/               runtime tools (end_call + webhook tools), reply sanitizer,
                        post-call work (analysis, webhook)
+  recording/           call recordings: stereo FLAC writer, clips, retention
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
   llm/                 small OpenAI client for non-call LLM work

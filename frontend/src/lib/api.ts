@@ -104,6 +104,14 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   return res;
 }
 
+/** Fetch an authenticated file as a blob, e.g. call audio for an <audio> element. */
+export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+  const token = getToken();
+  const res = await send(path, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: "no-store", signal });
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  return res.blob();
+}
+
 /** Download a file from an authenticated endpoint (e.g. a CSV export). */
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
   const token = getToken();

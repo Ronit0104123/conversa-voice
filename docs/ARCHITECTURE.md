@@ -137,7 +137,7 @@ metrics live inside one call document.
 | `agents` | `_id`, `name`, `description`, `config` (`AgentConfig`), `version`, `is_public`, `phone_numbers`, `phone_keys` (indexed, last 10 digits), `archived`, `created_at`, `updated_at` | A config change bumps `version` atomically (`$inc`). Only the seeded `demo` agent is public. |
 | `agent_versions` | `agent_id`, `version`, `config`, `created_at` | Immutable copy of each saved config; unique index on (`agent_id`, `version`). |
 | `copilot_chats` | `_id` (the agent id), `messages` (`role`, `content`, `actions`, `at`), `updated_at` | The Copilot's saved conversation about one agent, capped at 200 messages; deleted with the agent or when the user clears it. |
-| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
+| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis`, `recording` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
 | `meta` | `_id: "benchmark"` | The last provider benchmark run, so it survives restarts. |
 
 **Stages** are ordered codes with timestamps (`connected`, tool calls,
@@ -191,6 +191,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
 | 👁 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
 | 🔒 `POST /calls/{id}/analyze` | re-run post-call analysis on a saved call (after changing the fields) |
+| 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
 
 The web call itself starts at the runner's `POST /start` with
@@ -231,7 +232,35 @@ Every call stores its real numbers; the Studio's call log shows them per turn.
 The pipeline switches to 8 kHz for phone audio. Phone mode restricts the runner
 to Twilio, so run a second instance for web calls if you need both.
 
-## 8. Post-call analysis
+## 8. Call recordings
+
+An agent with `call.record_audio` on (the default) records every call into
+one stereo FLAC, `backend/data/recordings/<call id>.flac`: the caller on the
+left channel, the agent on the right
+([backend/app/recording/](../backend/app/recording/)).
+
+- **Written while the call runs.** `CallRecorder` sits after
+  `transport.output()`, so it sees the caller's audio and the agent's audio as
+  it is played. Pipecat's `AudioBufferProcessor` keeps the two tracks aligned
+  (it pads the quiet side with silence) and hands over a chunk every 2
+  seconds, which is appended to the file. Memory stays flat and a crash
+  mid-call keeps the audio up to that point.
+- **One clock.** The recorder starts the call's clock (`CallRecord.mark_clock`)
+  at the file's first sample, so turn timestamps are positions in the file.
+- **Clips on demand, not per turn.** `clips.read_clip` reads any span of one
+  channel, resampled to 16 kHz (what Smart Turn and most ASR models take).
+  `GET /api/calls/{id}/clip?start=&end=&channel=` serves it as WAV and
+  `GET /api/calls/{id}/recording` serves the whole file; both need the admin
+  token even when the Studio is public.
+- **Size.** About 2 MB per minute of conversation at 16 kHz, less when it's
+  quiet: a 15-second test call is about 85 KB.
+- **Retention.** `recording.retention_days` (30) in app.yaml. Every 6 hours
+  the server deletes older files, except for calls with a flagged or labelled
+  turn, which are kept as learning examples.
+- **Consent.** The call widget says calls may be recorded and shows REC while
+  one is. For phone numbers, say it in the agent's first message.
+
+## 9. Post-call analysis
 
 An agent's `analysis` config lists fields (`choice`, `text`, `boolean`,
 `number`) with a description each, and optionally a headline `outcome_field`.
@@ -249,7 +278,7 @@ After the call ([backend/app/analysis/extractor.py](../backend/app/analysis/extr
 The result is stored on the call and sent in the post-call webhook. Analysis never runs
 during the call, so it adds no latency, and a failure just leaves it empty.
 
-## 9. Evals
+## 10. Evals
 
 `python -m app.evals <suite.yaml>` ([backend/app/evals/](../backend/app/evals/))
 runs text-only conversations between the agent and an LLM playing the
@@ -279,14 +308,14 @@ scenarios: confirm, cancel, reschedule, address change, wrong person, busy, an
 English speaker, "I never ordered this", a caller offering an OTP) and
 [lead_qualification.yaml](../backend/evals/lead_qualification.yaml) (5).
 
-## 10. Mock mode
+## 11. Mock mode
 
 Without keys (or with `PROVIDER_MODE=mock`) every stage has a mock built on the
 same Pipecat base classes: scripted STT lines triggered by real VAD, an LLM
 that streams a short canned reply saying it is a mock, and a tone TTS. The whole UI, including the Studio's test call,
 works end to end, and the browser widget also accepts typed input.
 
-## 11. Not built yet
+## 12. Not built yet
 
 - Per-organization accounts and roles (today: one admin token).
 - Phone carriers beyond Twilio (Exotel, Plivo, Telnyx).

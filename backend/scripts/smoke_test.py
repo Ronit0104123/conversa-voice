@@ -64,7 +64,7 @@ def http_checks(c: httpx.Client) -> None:
     cat = r.json() if r.status_code == 200 else {}
     check(r.status_code == 200 and {"stt", "llm", "tts"} <= cat.keys(), "GET /api/catalog")
     if cat:
-        missing = [f"{svc}:{p['id']}" for svc in ("stt", "llm", "tts") for p in cat[svc] if not p["key_present"]]
+        missing = [f"{svc}:{cat[svc]['id']}" for svc in ("stt", "llm", "tts") if not cat[svc]["key_present"]]
         print(f"   providers without a key (would use mock): {', '.join(missing) or 'none'}")
     r = c.get("/api/templates")
     check(r.status_code == 200 and len(r.json()["templates"]) >= 5, "GET /api/templates")
@@ -205,6 +205,10 @@ async def call_check() -> None:
         check(len(d.get("transcript", [])) >= 2, "call transcript persisted", f"{len(d.get('transcript', []))} lines")
         check(bool(call.get("ended_at")), "call closed with duration", f"{call.get('duration_secs')}s")
         check(call.get("agent_id") == "demo", "call recorded against the demo agent", f"agent_id={call.get('agent_id')}")
+        rec = d.get("recording") or {}
+        check(rec.get("channels") == ["caller", "agent"], "call audio recorded", f"{rec.get('duration_secs')}s stereo")
+        r = await c.get(f"/api/calls/{sid}/recording")
+        check(r.status_code == 200 and r.content[:4] == b"fLaC", "GET /api/calls/{id}/recording → FLAC", f"{len(r.content)} bytes")
 
 
 def main() -> int:
