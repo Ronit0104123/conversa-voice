@@ -349,6 +349,7 @@ export type CallDetail = {
   recording?: CallRecording | null;
   turn_log?: TurnLog;
   flags?: CallFlag[];
+  labels?: CallLabel[];
 };
 
 // ── Turn log (backend/app/quality/turn_log.py) ───────────────────────────────
@@ -391,7 +392,38 @@ export type CallFlag = {
   detail: string;
   model_label?: "complete" | "incomplete";
   decision_at?: number;
+  heard?: string;
 };
+
+// ── Review (backend/app/quality/labels.py) ──────────────────────────────────
+export type LabelAnswer = "complete" | "incomplete" | "unsure" | "corrected" | "confirmed" | "dismissed";
+
+/** A person's answer to one flag. */
+export type CallLabel = {
+  turn: number;
+  flag: FlagType;
+  answer: LabelAnswer;
+  span: [number, number];
+  labelled_at: string;
+  decision_at?: number | null;
+  heard?: string;
+  transcript?: string;
+};
+
+export type ReviewItem = {
+  call_id: string;
+  agent_id: string | null;
+  agent_version: number | null;
+  started_at: string | null;
+  flag: CallFlag;
+  text: string;
+  reply_text: string;
+  speech_start: number | null;
+  decision_at: number | null;
+  answers: LabelAnswer[];
+};
+
+export type ReviewQueue = { items: ReviewItem[]; pending: number; answers: Partial<Record<LabelAnswer, number>> };
 
 /** The call's audio file (admins only): stereo FLAC, caller left, agent right. */
 export type CallRecording = {

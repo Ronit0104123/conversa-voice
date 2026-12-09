@@ -1,11 +1,10 @@
 "use client";
 
-import { Pause, Play } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import type { CallerTurn, CallFlag, FlagType, TurnLog } from "@/lib/types";
+import type { CallerTurn, CallFlag, CallLabel, TurnLog } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useAudioUrl } from "../audio";
+import { ANSWER_LABEL, FLAG_LABEL } from "../flags";
 import { Badge } from "../ui";
+import { ClipButton } from "./ClipButton";
 
 const ENDED_BY: Record<CallerTurn["ended_by"], string> = {
   model: "Smart Turn",
@@ -14,62 +13,9 @@ const ENDED_BY: Record<CallerTurn["ended_by"], string> = {
   hangup: "hang-up",
 };
 
-export const FLAG_LABEL: Record<FlagType, string> = {
-  cut_off: "cut off",
-  late_end: "ended late",
-  talked_over: "talked over",
-  slow_reply: "slow reply",
-  slow_tool: "slow tool",
-  missed_speech: "missed speech",
-  caller_correction: "caller corrected",
-  agent_asked_again: "asked again",
-};
 
 const lastSpeechEnd = (t: CallerTurn) => (t.speech.length ? t.speech[t.speech.length - 1][1] : null);
 const ms = (secs: number | null | undefined) => (secs === null || secs === undefined ? null : Math.round(secs * 1000));
-
-/** Plays one span of the call recording (both tracks), loaded on first click. */
-function ClipButton({ callId, start, end }: { callId: string; start: number; end: number }) {
-  const [active, setActive] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const path = active ? `/api/calls/${encodeURIComponent(callId)}/clip?start=${start.toFixed(2)}&end=${end.toFixed(2)}&channel=both` : null;
-  const { url, error } = useAudioUrl(path);
-
-  useEffect(() => {
-    if (!url) return;
-    const el = new Audio(url);
-    audio.current = el;
-    el.onended = () => setPlaying(false);
-    void el.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
-    return () => {
-      el.pause();
-      audio.current = null;
-    };
-  }, [url]);
-
-  const toggle = () => {
-    if (!active) return setActive(true);
-    const el = audio.current;
-    if (!el) return;
-    if (el.paused) void el.play().then(() => setPlaying(true));
-    else {
-      el.pause();
-      setPlaying(false);
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={toggle}
-      title={error ?? "Play this turn (caller and agent)"}
-      className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-md border border-line text-ink-2 hover:bg-wash", error && "text-coral-500")}
-    >
-      {playing ? <Pause size={12} /> : <Play size={12} />}
-    </button>
-  );
-}
 
 /** One caller turn on a strip: speech runs, Smart Turn verdicts, the end and the reply. */
 function Strip({ turn }: { turn: CallerTurn }) {
@@ -97,9 +43,22 @@ function Strip({ turn }: { turn: CallerTurn }) {
   );
 }
 
-export function TurnTimeline({ log, flags, callId, canPlay }: { log: TurnLog; flags: CallFlag[]; callId: string; canPlay: boolean }) {
+export function TurnTimeline({
+  log,
+  flags,
+  labels,
+  callId,
+  canPlay,
+}: {
+  log: TurnLog;
+  flags: CallFlag[];
+  labels: CallLabel[];
+  callId: string;
+  canPlay: boolean;
+}) {
   if (!log.turns.length) return <p className="text-[13px] text-muted">No caller turns were timed on this call.</p>;
   const flagsFor = (index: number) => flags.filter((f) => f.turn === index);
+  const answerFor = (f: CallFlag) => labels.find((l) => l.turn === f.turn && l.flag === f.type)?.answer;
   return (
     <div className="space-y-3">
       {flags.length ? (
@@ -145,6 +104,7 @@ export function TurnTimeline({ log, flags, callId, canPlay }: { log: TurnLog; fl
                       {flagsFor(turn.index).map((f, i) => (
                         <Badge key={i} tone={f.stage === "latency" ? "neutral" : "danger"} title={f.detail}>
                           {FLAG_LABEL[f.type] ?? f.type}
+                          {answerFor(f) ? <span className="font-normal text-ink-2">· {ANSWER_LABEL[answerFor(f)!]}</span> : null}
                         </Badge>
                       ))}
                     </div>

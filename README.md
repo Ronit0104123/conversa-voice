@@ -63,6 +63,10 @@ docs/       Architecture and design decisions
   model, so it costs nothing per call. The agent's quality numbers (flag rate
   per turn, end-of-turn wait) are kept per version for before/after.
   See [backend/app/quality/flags.py](backend/app/quality/flags.py).
+- **A review queue that turns flags into labels.** Listen to a flagged turn
+  (and to exactly what Smart Turn heard before it decided), then answer:
+  had the caller finished, or what did they really say. Answers are the
+  training data for turn detection and the test set for speech recognition.
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
@@ -159,7 +163,8 @@ backend/app/
                        post-call work (analysis, webhook)
   recording/           call recordings: stereo FLAC writer, clips, retention
   quality/             turn log (per-turn timing from pipeline frames),
-                       automatic flags, per-agent quality report
+                       automatic flags, per-agent quality report,
+                       review labels
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
   llm/                 small OpenAI client for non-call LLM work

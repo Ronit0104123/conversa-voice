@@ -328,7 +328,7 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
           {detail.analysis ? <AnalysisCard analysis={detail.analysis} /> : null}
           {detail.turn_log?.turns.length ? (
             <Card title="Turn-taking" aside={<span className="text-[11.5px] text-faint">per caller turn</span>}>
-              <TurnTimeline log={detail.turn_log} flags={detail.flags ?? []} callId={c.id} canPlay={Boolean(detail.recording)} />
+              <TurnTimeline log={detail.turn_log} flags={detail.flags ?? []} labels={detail.labels ?? []} callId={c.id} canPlay={Boolean(detail.recording)} />
             </Card>
           ) : null}
           <Card title="Latency by stage" aside={<span className="text-[11.5px] text-faint">median per call</span>}>

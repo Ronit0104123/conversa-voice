@@ -72,6 +72,7 @@ export function GuardedLink({
 const NAV = [
   { href: "/studio", label: "Agents", match: (p: string) => p === "/studio" || p.startsWith("/studio/agents") },
   { href: "/studio/calls", label: "Calls", match: (p: string) => p.startsWith("/studio/calls") },
+  { href: "/studio/review", label: "Review", match: (p: string) => p.startsWith("/studio/review") },
 ];
 
 function SignIn({ onSubmit, rejected, onCancel }: { onSubmit: (token: string) => void; rejected: boolean; onCancel?: () => void }) {

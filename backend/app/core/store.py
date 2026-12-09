@@ -143,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "analysis", "recording", "turn_log", "flags", "quality",
+        "analysis", "recording", "turn_log", "flags", "quality", "labels",
     }
 )
 
@@ -210,6 +210,21 @@ class CallRepo:
         projection = {"agent_version": 1, "started_at": 1, "quality": 1, "flags": 1}
         cursor = db().calls.find({"agent_id": agent_id, "quality": {"$exists": True}}, projection)
         cursor = cursor.sort("started_at", DESCENDING).limit(limit)
+        return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
+
+    @staticmethod
+    async def flagged_rows(
+        flag_types: List[str], agent_id: Optional[str] = None, limit: int = 200, labelled_only: bool = False
+    ) -> List[Dict[str, Any]]:
+        """Newest first: recorded calls with any of these flags, with what the
+        review queue and the dataset export need (no transcript)."""
+        query: Dict[str, Any] = {"flags.type": {"$in": flag_types}, "recording": {"$type": "object"}}
+        if agent_id:
+            query["agent_id"] = agent_id
+        if labelled_only:
+            query["labels.0"] = {"$exists": True}
+        projection = {"agent_id": 1, "agent_version": 1, "started_at": 1, "flags": 1, "labels": 1, "turn_log": 1, "recording": 1}
+        cursor = db().calls.find(query, projection).sort("started_at", DESCENDING).limit(limit)
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
     @staticmethod

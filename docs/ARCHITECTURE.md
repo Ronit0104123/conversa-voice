@@ -192,6 +192,8 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
 | 🔒 `POST /calls/{id}/analyze` | re-run post-call analysis on a saved call (after changing the fields) |
 | 🔒 `POST /calls/{id}/flags` | re-run the automatic flags on a saved call |
+| 🔒 `GET /review?agent_id=&limit=` | the review queue: unanswered flags on recorded calls, newest first, and the answers so far |
+| 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
@@ -323,6 +325,27 @@ flag rate per caller turn and p50/p90 waits, overall and per agent version,
 so a change to the prompt or turn settings shows up as before/after.
 
 Calls with flags keep their recordings past the 30-day retention.
+
+### Review
+
+Flags are guesses; the Studio's Review page turns them into checked labels
+([backend/app/quality/labels.py](../backend/app/quality/labels.py)). It lists
+unanswered flags from recorded calls, newest first, with the turn to play
+and, for turn-end flags, the caller's audio exactly as Smart Turn heard it:
+from 0.5 s before the speech began (at most the last 8 s) up to the moment
+it decided.
+
+| Flags | Question | Answers |
+|---|---|---|
+| `cut_off`, `late_end` | had the caller finished? | `incomplete`, `complete`, `unsure` |
+| `missed_speech`, `caller_correction`, `agent_asked_again` | what did the caller say? | `corrected` with the text, `dismissed` |
+| `talked_over` | was it a real problem? | `confirmed`, `dismissed` |
+
+Answers are stored on the call as `labels`, one per flag (a new answer
+replaces the old one; it can be undone). A `complete`/`incomplete` label
+keeps `decision_at`, so it is a Smart Turn training example; a correction
+keeps what the speech service heard and what was said, so it is an ASR test
+case. Slow replies and slow tools are measurements and aren't reviewed.
 
 ## 10. Post-call analysis
 
