@@ -346,7 +346,28 @@ export type CallDetail = {
   usage: Record<string, number>;
   analysis?: CallAnalysis | null;
   recording?: CallRecording | null;
+  turn_log?: TurnLog;
 };
+
+// ── Turn log (backend/app/quality/turn_log.py) ───────────────────────────────
+/** Seconds on the call's clock, which is also the position in the recording. */
+export type Span = [number, number | null];
+
+export type TurnPrediction = { at: number; complete: boolean; p: number };
+
+export type CallerTurn = {
+  index: number;
+  speech: [number, number][];
+  predictions: TurnPrediction[];
+  end: number | null;
+  ended_by: "model" | "wait_cap" | "silence" | "hangup";
+  text: string;
+  reply?: Span;
+  barge_in: boolean;
+  tools?: { name: string; start: number; end: number | null }[];
+};
+
+export type TurnLog = { turns: CallerTurn[]; agent_speech: [number, number][] };
 
 /** The call's audio file (admins only): stereo FLAC, caller left, agent right. */
 export type CallRecording = {

@@ -52,6 +52,11 @@ docs/       Architecture and design decisions
   turn can be cut out later for review or training without saving a clip per
   turn. Old recordings are deleted after 30 days unless a turn was flagged.
   See [backend/app/recording/](backend/app/recording/).
+- **A timed log of every turn.** For each caller turn: when they spoke (VAD),
+  what Smart Turn said at each pause and with what probability, why the turn
+  ended (model, wait cap, silence timer), and when the agent answered. The
+  times are positions in the recording, so the Studio can play any turn.
+  See [backend/app/quality/turn_log.py](backend/app/quality/turn_log.py).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
@@ -147,6 +152,7 @@ backend/app/
   agent/               runtime tools (end_call + webhook tools), reply sanitizer,
                        post-call work (analysis, webhook)
   recording/           call recordings: stereo FLAC writer, clips, retention
+  quality/             turn log (per-turn timing from pipeline frames)
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
   llm/                 small OpenAI client for non-call LLM work

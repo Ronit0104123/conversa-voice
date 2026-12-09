@@ -67,6 +67,7 @@ from app.core.writer import CallWriter
 from app.recording.recorder import CallRecorder
 from app.recording.store import recording_path
 from app.observers.metrics import setup_observers
+from app.quality.turn_log import TurnLogObserver
 from app.services import BuiltServices, build_services
 
 logger = structlog.get_logger(__name__)
@@ -250,6 +251,8 @@ async def run_bot(
         {"stt": svc.stt_name, "llm": svc.llm_name, "tts": svc.tts_name},
         record,
     )
+    turn_log = TurnLogObserver(record, end_of_turn, recorded=recorder is not None)
+    worker.add_observer(turn_log)
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(worker)
 
@@ -374,6 +377,7 @@ async def run_bot(
         cap_task.cancel()
         if recorder is not None:
             recorder.finish()
+        turn_log.close()
         await record.finish()  # final save, after every queued write has landed
         logger.info("call.ended", session_id=state.session_id, outcome=record.outcome)
         await after_call(config, state)

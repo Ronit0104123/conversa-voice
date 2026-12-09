@@ -376,6 +376,8 @@ async def get_call(call_id: str, request: Request):
         "analysis": call.analysis,
         # Admins only: the audio itself is served by app/api/recordings.py.
         "recording": call.recording if full else None,
+        # When each side spoke and how each caller turn ended (app/quality/turn_log.py).
+        "turn_log": call.turn_log or {"turns": [], "agent_speech": []},
     }
 
 

@@ -143,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "analysis", "recording",
+        "analysis", "recording", "turn_log",
     }
 )
 

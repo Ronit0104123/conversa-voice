@@ -137,7 +137,7 @@ metrics live inside one call document.
 | `agents` | `_id`, `name`, `description`, `config` (`AgentConfig`), `version`, `is_public`, `phone_numbers`, `phone_keys` (indexed, last 10 digits), `archived`, `created_at`, `updated_at` | A config change bumps `version` atomically (`$inc`). Only the seeded `demo` agent is public. |
 | `agent_versions` | `agent_id`, `version`, `config`, `created_at` | Immutable copy of each saved config; unique index on (`agent_id`, `version`). |
 | `copilot_chats` | `_id` (the agent id), `messages` (`role`, `content`, `actions`, `at`), `updated_at` | The Copilot's saved conversation about one agent, capped at 200 messages; deleted with the agent or when the user clears it. |
-| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis`, `recording` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
+| `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis`, `recording`, `turn_log` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
 | `meta` | `_id: "benchmark"` | The last provider benchmark run, so it survives restarts. |
 
 **Stages** are ordered codes with timestamps (`connected`, tool calls,
@@ -260,7 +260,38 @@ left channel, the agent on the right
 - **Consent.** The call widget says calls may be recorded and shows REC while
   one is. For phone numbers, say it in the agent's first message.
 
-## 9. Post-call analysis
+## 9. Turn log
+
+Every call stores when each side spoke and how each caller turn ended
+([backend/app/quality/turn_log.py](../backend/app/quality/turn_log.py)).
+`TurnLogObserver` watches the pipeline's frames and writes one row per
+caller turn into `calls.turn_log`:
+
+| Field | From |
+|---|---|
+| `speech` | VAD start/stop frames, moved back by VAD's `start_secs` / `stop_secs` to when the speech really began and ended |
+| `predictions` | Smart Turn's verdict at each pause (`TurnMetricsData`: complete or not, probability) |
+| `end`, `ended_by` | `UserStoppedSpeakingFrame`; `model` (Smart Turn said complete), `wait_cap` (it said incomplete and the cap ran out), `silence` (silence-timer agents), `hangup` |
+| `text` | the final transcript |
+| `reply` | the agent's answer to this turn, from `BotStarted/StoppedSpeakingFrame` |
+| `barge_in`, `tools` | the turn began over the agent; tool calls made while answering it |
+
+plus `agent_speech` for the whole call. Times are seconds on the call's
+clock, which the recorder starts at the recording's first sample, so a turn
+is also a span of the audio file. Nothing is logged before that sample (the
+speech services take a second or two to connect).
+
+A test call with Hinglish speech from Gemini TTS shows what this catches.
+The caller paused for 1.2 s in "Mera address hai, matlab, … baarah, MG Road".
+Smart Turn scored the first half complete at p 0.54, the turn ended, and the
+agent started talking 0.3 s after the caller had resumed. That is a cut-off,
+and the flags in the next step find it automatically.
+
+The Studio's call page draws each turn on a strip (speech runs, each Smart
+Turn verdict, the end, the reply) with a button that plays that span of the
+recording.
+
+## 10. Post-call analysis
 
 An agent's `analysis` config lists fields (`choice`, `text`, `boolean`,
 `number`) with a description each, and optionally a headline `outcome_field`.
@@ -278,7 +309,7 @@ After the call ([backend/app/analysis/extractor.py](../backend/app/analysis/extr
 The result is stored on the call and sent in the post-call webhook. Analysis never runs
 during the call, so it adds no latency, and a failure just leaves it empty.
 
-## 10. Evals
+## 11. Evals
 
 `python -m app.evals <suite.yaml>` ([backend/app/evals/](../backend/app/evals/))
 runs text-only conversations between the agent and an LLM playing the
@@ -308,14 +339,14 @@ scenarios: confirm, cancel, reschedule, address change, wrong person, busy, an
 English speaker, "I never ordered this", a caller offering an OTP) and
 [lead_qualification.yaml](../backend/evals/lead_qualification.yaml) (5).
 
-## 11. Mock mode
+## 12. Mock mode
 
 Without keys (or with `PROVIDER_MODE=mock`) every stage has a mock built on the
 same Pipecat base classes: scripted STT lines triggered by real VAD, an LLM
 that streams a short canned reply saying it is a mock, and a tone TTS. The whole UI, including the Studio's test call,
 works end to end, and the browser widget also accepts typed input.
 
-## 12. Not built yet
+## 13. Not built yet
 
 - Per-organization accounts and roles (today: one admin token).
 - Phone carriers beyond Twilio (Exotel, Plivo, Telnyx).

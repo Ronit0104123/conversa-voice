@@ -8,6 +8,7 @@ import { api } from "@/lib/api";
 import type { AgentSummary, CallDetail, CallSummary, TranscriptLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AuthedAudio } from "./audio";
+import { TurnTimeline } from "./calls/TurnTimeline";
 import { formatCost, formatDateTime, formatMs, formatSeconds, humanize, parseTime, timeAgo } from "./format";
 import { GuardedLink, useStudio } from "./StudioShell";
 import { Badge, buttonClass, ErrorNote, OutcomeBadge, SelectInput, Skeleton } from "./ui";
@@ -324,6 +325,11 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
         </Card>
         <div className="space-y-4">
           {detail.analysis ? <AnalysisCard analysis={detail.analysis} /> : null}
+          {detail.turn_log?.turns.length ? (
+            <Card title="Turn-taking" aside={<span className="text-[11.5px] text-faint">per caller turn</span>}>
+              <TurnTimeline log={detail.turn_log} callId={c.id} canPlay={Boolean(detail.recording)} />
+            </Card>
+          ) : null}
           <Card title="Latency by stage" aside={<span className="text-[11.5px] text-faint">median per call</span>}>
             <StageLatency latency={detail.latency ?? {}} />
           </Card>

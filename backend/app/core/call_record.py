@@ -66,6 +66,9 @@ class CallRecord:
         # The call's audio file (app/recording), set when the call ends:
         # {file, sample_rate, channels, duration_secs}.
         self.recording: Optional[Dict[str, Any]] = None
+        # Per-turn timing (app/quality/turn_log.py): {turns, agent_speech}.
+        # Kept current during the call and saved with every checkpoint.
+        self.turn_log: Dict[str, Any] = {}
         # Monotonic time of the call's first recorded sample; turn timestamps
         # are seconds from here (see mark_clock).
         self._clock_start: Optional[float] = None
@@ -89,6 +92,10 @@ class CallRecord:
         file starts, so every timestamp is also a position in the recording."""
         if self._clock_start is None:
             self._clock_start = time.monotonic()
+
+    @property
+    def clock_started(self) -> bool:
+        return self._clock_start is not None
 
     def elapsed(self) -> float:
         """Seconds since the clock started (starting it if needed)."""
@@ -205,6 +212,7 @@ class CallRecord:
             "stack": self.stack,
             "analysis": self.analysis,
             "recording": self.recording,
+            "turn_log": self.turn_log,
         }
 
     # ── reporting ─────────────────────────────────────────────────────────────
