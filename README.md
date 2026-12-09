@@ -25,6 +25,7 @@ natural: latency, turn-taking and interruptions.
 frontend/   Next.js 16: landing page (/) and the Studio (/studio)
 backend/    Pipecat 1.12 voice runtime + FastAPI API, one process on :7860
 docs/       Architecture and design decisions
+training/   Smart Turn fine-tuning kit (data mix + Modal runner)
 ```
 
 ## What's interesting in here
@@ -69,6 +70,12 @@ docs/       Architecture and design decisions
   training data for turn detection and the test set for speech recognition.
   Both download as Hugging Face audiofolders, cut from the recordings
   (see [backend/app/quality/dataset.py](backend/app/quality/dataset.py)).
+- **Fine-tune turn detection on your own calls.** The training kit mixes the
+  reviewed turns with the public Smart Turn clips in your languages and
+  retrains it on one rented GPU (Modal). A benchmark replays the recorded
+  turns through Pipecat's own analyzer, so you see the cut-off and late
+  rates for each model before an agent switches. See
+  [training/smart_turn/](training/smart_turn/).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.

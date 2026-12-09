@@ -168,3 +168,17 @@ async def test_the_turn_log_keeps_the_judged_audio_end():
     (turn,) = record.turn_log["turns"]
     assert turn["predictions"] == [{"at": 2.47, "complete": True, "p": 0.9, "heard_until": 2.43}]
     assert record.clock_of(record._clock_start + 5) == 5.0 and CallRecord("x").clock_of(1.0) is None
+
+
+def test_the_training_kit_holds_out_the_same_calls():
+    """training/smart_turn/prepare.py can't import the backend, so it carries
+    its own copy of the split rule; they must agree or the benchmark's test
+    split would include training calls."""
+    import hashlib
+    from pathlib import Path
+
+    src = (Path(__file__).parents[2] / "training" / "smart_turn" / "prepare.py").read_text()
+    ns = {"hashlib": hashlib, "TEST_SHARE": 0.2}
+    exec(src[src.index("def held_out"):src.index("def load_ours")], ns)
+    ids = [f"call-{i}-{i * 7919}" for i in range(500)]
+    assert [ns["held_out"](i) for i in ids] == [held_out(i) for i in ids]

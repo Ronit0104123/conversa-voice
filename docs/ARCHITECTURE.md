@@ -371,6 +371,11 @@ Turn export through Pipecat's own analyzer: accuracy, the cut-off rate
 were), per source, and ms per turn. `--split test` keeps to the held-out
 calls the training kit doesn't train on.
 
+[training/smart_turn/](../training/smart_turn/) fine-tunes a model: it mixes
+the reviewed exports (split by call) with the public clips in the agent's
+languages and runs pipecat-ai/smart-turn's own `train.py` on one Modal L4,
+which exports the int8 ONNX the analyzer loads.
+
 The replay is faithful: on a test call, re-scoring each verdict's window
 from the recording gave 0.559 / 0.008 / 0.982 where the live model had said
 0.539 / 0.013 / 0.987. On an earlier call, before the sync map and
