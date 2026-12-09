@@ -76,6 +76,7 @@ class CallRecord:
         # Monotonic time of the call's first recorded sample; turn timestamps
         # are seconds from here (see mark_clock).
         self._clock_start: Optional[float] = None
+        self.judged_until: Optional[float] = None  # monotonic end of the audio behind Smart Turn's latest verdict
         self.stack: Dict[str, Any] = stack or {}
         self.started_at = _now()
         self.ended_at: Optional[datetime] = None
@@ -92,14 +93,24 @@ class CallRecord:
 
     # ── the call's clock ──────────────────────────────────────────────────────
     def mark_clock(self) -> None:
-        """Start the call's clock (once). The recorder calls this when the audio
-        file starts, so every timestamp is also a position in the recording."""
+        """Start the call's clock (once), at the caller's first audio
+        (app/recording/sync.py maps it onto the recording)."""
         if self._clock_start is None:
             self._clock_start = time.monotonic()
 
     @property
     def clock_started(self) -> bool:
         return self._clock_start is not None
+
+    def clock_of(self, monotonic: float) -> Optional[float]:
+        """A time.monotonic() reading on the call's clock."""
+        if self._clock_start is None:
+            return None
+        return round(max(monotonic - self._clock_start, 0.0), 3)
+
+    def note_judged(self, monotonic: float) -> None:
+        """Smart Turn is judging the caller's audio up to this moment."""
+        self.judged_until = monotonic
 
     def elapsed(self) -> float:
         """Seconds since the clock started (starting it if needed)."""

@@ -156,7 +156,7 @@ function from `TurnTakingConfig` to Pipecat 1.12 objects:
 | Setting | Pipecat |
 |---|---|
 | `end_of_turn: auto` | `smart_turn` (Sarvam doesn't detect turns itself) |
-| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3(stop_secs=smart_turn_max_wait_secs))` (bundled ONNX model, CPU) |
+| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))`: Pipecat's local Smart Turn v3 (bundled ONNX model, or the fine-tuned one named in `smart_turn_model`, CPU), reporting the end of the audio behind each verdict |
 | `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
 | `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)` |
 | `interruption_min_words` 0/1 | start = `VADUserTurnStartStrategy` + `TranscriptionUserTurnStartStrategy` |
@@ -195,6 +195,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `GET /review?agent_id=&limit=` | the review queue: unanswered flags on recorded calls, newest first, and the answers so far |
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
 | 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
+| 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
@@ -250,8 +251,15 @@ left channel, the agent on the right
   (it pads the quiet side with silence) and hands over a chunk every 2
   seconds, which is appended to the file. Memory stays flat and a crash
   mid-call keeps the audio up to that point.
-- **One clock.** The recorder starts the call's clock (`CallRecord.mark_clock`)
-  at the file's first sample, so turn timestamps are positions in the file.
+- **One clock, mapped onto the file.** The call's clock starts at the
+  caller's first audio. `AudioClock`, just before turn detection, stamps each
+  caller audio frame with the clock time turn detection gets it; the
+  recorder notes where each stamped frame lands in the file. The two drift
+  apart because `AudioBufferProcessor` pads the caller's track whenever the
+  agent's runs ahead (0.2 s by the end of a 25-second test call), so the
+  recording keeps `sync`, a list of `[clock, offset]` steps, and every clip
+  and dataset maps clock times through it
+  ([backend/app/recording/sync.py](../backend/app/recording/sync.py)).
 - **Clips on demand, not per turn.** `clips.read_clip` reads any span of one
   channel, resampled to 16 kHz (what Smart Turn and most ASR models take).
   `GET /api/calls/{id}/clip?start=&end=&channel=` serves it as WAV and
@@ -275,7 +283,7 @@ caller turn into `calls.turn_log`:
 | Field | From |
 |---|---|
 | `speech` | VAD start/stop frames, moved back by VAD's `start_secs` / `stop_secs` to when the speech really began and ended |
-| `predictions` | Smart Turn's verdict at each pause (`TurnMetricsData`: complete or not, probability) |
+| `predictions` | Smart Turn's verdict at each pause (`TurnMetricsData`: complete or not, probability), and `heard_until`: the end of the audio it judged (the last chunk in its buffer) |
 | `end`, `ended_by` | `UserStoppedSpeakingFrame`; `model` (Smart Turn said complete), `wait_cap` (it said incomplete and the cap ran out), `silence` (silence-timer agents), `hangup` |
 | `text` | the final transcript |
 | `reply` | the agent's answer to this turn, from `BotStarted/StoppedSpeakingFrame` |
@@ -349,6 +357,25 @@ replaces the old one; it can be undone). A `complete`/`incomplete` label
 keeps `decision_at`, so it is a Smart Turn training example; a correction
 keeps what the speech service heard and what was said, so it is an ASR test
 case. Slow replies and slow tools are measurements and aren't reviewed.
+
+### Smart Turn models
+
+An agent picks its turn model in the editor (`turn_taking.smart_turn_model`):
+Pipecat's bundled v3.2, or any `<name>.onnx` in `smart_turn.models_dir`
+(`backend/data/models/smart-turn`, see `GET /turn-models`). A missing file
+falls back to the bundled model, so calls never break.
+
+`python -m scripts.benchmark_smart_turn <dataset>` scores models on a Smart
+Turn export through Pipecat's own analyzer: accuracy, the cut-off rate
+("done" when the caller wasn't) and the late rate ("not done" when they
+were), per source, and ms per turn. `--split test` keeps to the held-out
+calls the training kit doesn't train on.
+
+The replay is faithful: on a test call, re-scoring each verdict's window
+from the recording gave 0.559 / 0.008 / 0.982 where the live model had said
+0.539 / 0.013 / 0.987. On an earlier call, before the sync map and
+`heard_until`, a cut-off the live model scored 0.72 replayed as 0.04: a
+couple of hundred milliseconds of drift changes the verdict.
 
 ### Datasets
 

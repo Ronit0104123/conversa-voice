@@ -29,8 +29,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from app.quality.flags import RESUME_WINDOW_SECS
 from app.quality.labels import ENDPOINT_FLAGS, TRANSCRIPT_FLAGS
+from app.quality.turn_log import heard_until, on_recording_clock
 from app.recording.clips import MODEL_RATE, encode, read_clip
 from app.recording.store import recording_path
+from app.recording.sync import window_to_file
 
 MODEL_WINDOW_SECS = 8.0
 PRE_SPEECH_SECS = 0.5
@@ -45,19 +47,27 @@ def _turns(call: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
 
 
 def model_window(turn: Dict[str, Any], decision_at: float) -> List[float]:
-    """The caller audio Smart Turn scored at `decision_at`."""
-    start = turn["speech"][0][0] - PRE_SPEECH_SECS if turn.get("speech") else decision_at - MODEL_WINDOW_SECS
-    return [round(max(0.0, start, decision_at - MODEL_WINDOW_SECS), 3), round(decision_at, 3)]
+    """The caller audio Smart Turn scored for its verdict at `decision_at`:
+    from 0.5 s before the speech began, at most 8 s, to the VAD stop."""
+    end = heard_until(turn, decision_at)
+    start = turn["speech"][0][0] - PRE_SPEECH_SECS if turn.get("speech") else end - MODEL_WINDOW_SECS
+    return [round(max(0.0, start, end - MODEL_WINDOW_SECS), 3), round(end, 3)]
+
+
+def _sync(call: Dict[str, Any]) -> Optional[List[List[float]]]:
+    return (call.get("recording") or {}).get("sync")
 
 
 def _example(call: Dict[str, Any], turn: Dict[str, Any], at: float, complete: bool, source: str, flag: Optional[str] = None) -> Dict[str, Any]:
+    window = model_window(turn, at)
     return {
         "call_id": call["id"],
         "agent_id": call.get("agent_id"),
         "agent_version": call.get("agent_version"),
         "turn": turn["index"],
         "decision_at": round(at, 3),
-        "window": model_window(turn, at),
+        "window": window,  # on the call's clock
+        "file_window": window_to_file(window, _sync(call)),  # in the recording
         "endpoint_bool": complete,
         "source": source,
         "flag": flag,
@@ -84,7 +94,11 @@ def _auto(call: Dict[str, Any], turn: Dict[str, Any], next_turn: Optional[Dict[s
 
 
 def endpoint_examples(call: Dict[str, Any], include_auto: bool = False) -> List[Dict[str, Any]]:
-    """Smart Turn examples from one call (no audio yet)."""
+    """Smart Turn examples from one call (no audio yet). Only calls whose turn
+    log is on the recording's clock: a few tens of ms off changes what the
+    model hears."""
+    if not on_recording_clock(call.get("turn_log") or {}):
+        return []
     turns = _turns(call)
     out = []
     for label in call.get("labels") or []:
@@ -104,6 +118,8 @@ def endpoint_examples(call: Dict[str, Any], include_auto: bool = False) -> List[
 
 def transcript_examples(call: Dict[str, Any]) -> List[Dict[str, Any]]:
     """ASR test cases from one call (no audio yet)."""
+    if not on_recording_clock(call.get("turn_log") or {}):
+        return []
     turns = _turns(call)
     out = []
     for label in call.get("labels") or []:
@@ -118,13 +134,15 @@ def transcript_examples(call: Dict[str, Any]) -> List[Dict[str, Any]]:
         else:
             continue
         start, end = turn["speech"][0][0] - TURN_PAD_SECS, turn["speech"][-1][1] + TURN_PAD_SECS
+        window = [round(max(0.0, start), 3), round(min(end, start + 60), 3)]
         out.append(
             {
                 "call_id": call["id"],
                 "agent_id": call.get("agent_id"),
                 "agent_version": call.get("agent_version"),
                 "turn": turn["index"],
-                "window": [round(max(0.0, start), 3), round(min(end, start + 60), 3)],
+                "window": window,
+                "file_window": window_to_file(window, _sync(call)),
                 "text": text,
                 "heard": heard,
                 "source": source,
@@ -141,7 +159,8 @@ def _write(examples: Iterable[Dict[str, Any]], sink: Sink, row: Callable[[Dict[s
         if path is None or not path.is_file():
             skipped += 1
             continue
-        audio = read_clip(path, ex["window"][0], ex["window"][1], channel="caller", sample_rate=MODEL_RATE)
+        start, end = ex.get("file_window") or ex["window"]
+        audio = read_clip(path, start, end, channel="caller", sample_rate=MODEL_RATE)
         if not len(audio):
             skipped += 1
             continue

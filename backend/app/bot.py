@@ -65,6 +65,7 @@ from app.config import get_app_config
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
 from app.recording.recorder import CallRecorder
+from app.recording.sync import AudioClock
 from app.recording.store import recording_path
 from app.observers.metrics import setup_observers
 from app.quality.turn_log import TurnLogObserver
@@ -198,7 +199,9 @@ async def run_bot(
     context = LLMContext(tools=tools) if tools else LLMContext()
 
     turn_strategies, mute_strategies, vad_params = build_turn_params(
-        config.turn_taking, first_message=config.first_message_mode == "assistant_first"
+        config.turn_taking,
+        first_message=config.first_message_mode == "assistant_first",
+        on_judged=record.note_judged,  # the turn log's heard_until
     )
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
@@ -219,6 +222,7 @@ async def run_bot(
             svc.stt,
             TranscriptFilter(),  # drop noise-only transcripts ("3.", "uh")
             TypedInputLogger(state),
+            AudioClock(record),  # the call's clock, as turn detection hears the caller
             user_aggregator,
             svc.llm,
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.

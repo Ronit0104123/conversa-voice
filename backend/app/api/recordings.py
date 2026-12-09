@@ -13,8 +13,10 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 
 from app.api.auth import require_admin
+from app.core.store import CallRepo, init_db
 from app.recording.clips import encode, read_clip
 from app.recording.store import recording_path
+from app.recording.sync import to_file
 
 router = APIRouter(prefix="/api/calls", tags=["recordings"], dependencies=[Depends(require_admin)])
 
@@ -41,9 +43,13 @@ async def clip(
     end: float = Query(..., gt=0),
     channel: Literal["caller", "agent", "both"] = "caller",
 ):
-    """A WAV clip (16 kHz mono) between two points of the call, in seconds."""
+    """A WAV clip (16 kHz mono) between two moments of the call, in seconds on
+    the call's clock (the turn log's times)."""
     if end <= start or end - start > MAX_CLIP_SECS:
         raise HTTPException(status_code=422, detail=f"A clip is 0 to {MAX_CLIP_SECS:.0f} seconds long")
     path = _file_or_404(call_id)
-    samples = await run_in_threadpool(read_clip, path, start, end, channel)
+    await init_db()
+    call = await CallRepo.get(call_id)
+    sync = ((call or {}).get("recording") or {}).get("sync")
+    samples = await run_in_threadpool(read_clip, path, to_file(start, sync), to_file(end, sync), channel)
     return Response(encode(samples, 16000), media_type="audio/wav")

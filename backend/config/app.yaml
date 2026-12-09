@@ -35,6 +35,13 @@ recording:
   dir: data/recordings
   retention_days: 30
 
+# ── Smart Turn models ─────────────────────────────────────────────────────────
+# Fine-tuned end-of-turn models (training/smart_turn/) go here as
+# <name>.onnx; agents pick one in turn_taking.smart_turn_model. Pipecat's
+# bundled v3.2 is used when none is picked.
+smart_turn:
+  models_dir: data/models/smart-turn
+
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
 

@@ -75,7 +75,54 @@ async def test_recorder_writes_both_tracks_and_notes_the_file(tmp_path):
     assert 4.5 <= len(audio) / rate <= 5.5  # 3 s of caller, then 2 s of agent
     assert np.abs(audio[: rate * 2, 0]).max() > 0.4  # caller on the left
     assert np.abs(audio[-rate:, 1]).max() > 0.4  # agent on the right, after the caller
-    assert record.elapsed() >= 0  # the recorder started the call's clock
+    assert record.recording["sync"] == []  # no clock stamps on these frames
+
+
+# ── keeping the call's clock and the file in step ─────────────────────────────
+
+async def test_audio_clock_starts_the_clock_and_stamps_the_callers_audio():
+    from app.recording.sync import CLOCK_KEY, AudioClock
+
+    record = CallRecord("c")
+    frames = [InputAudioRawFrame(audio=_tone(0.02, 16000), sample_rate=16000, num_channels=1) for _ in range(3)]
+    (received, _) = await run_test(AudioClock(record), frames_to_send=frames)
+    assert record.clock_started
+    stamps = [f.metadata[CLOCK_KEY] for f in received if isinstance(f, InputAudioRawFrame)]
+    assert len(stamps) == 3 and stamps == sorted(stamps) and stamps[0] >= 0
+
+
+async def test_the_recorder_tracks_where_the_callers_audio_lands_in_the_file(tmp_path):
+    from app.recording.sync import CLOCK_KEY
+
+    def caller(clock):
+        f = InputAudioRawFrame(audio=_tone(0.02, 16000), sample_rate=16000, num_channels=1)
+        f.metadata[CLOCK_KEY] = round(clock, 3)
+        return f
+
+    from pipecat.tests.utils import SleepFrame
+
+    record = CallRecord("c")
+    recorder = CallRecorder(record, tmp_path / "c.flac", 16000)
+    # 1 s of caller; then the frames reach the recorder half a second late
+    # (held up further down the pipeline), so it pads the caller's track with
+    # silence it thinks was missed. Turn detection heard no gap: the next
+    # frame is at 1.02 s on the clock but about 1.5 s in the file.
+    first = [caller(0.02 * (i + 1)) for i in range(50)]
+    then = [caller(1.0 + 0.02 * (i + 1)) for i in range(50)]
+    await run_test(recorder, frames_to_send=[*first, SleepFrame(sleep=0.5), *then])
+    recorder.finish()
+    sync = record.recording["sync"]
+    assert sync[0] == [0.02, 0.0]
+    assert len(sync) == 2 and sync[1][0] == 1.02 and 0.4 < sync[1][1] < 0.6  # from the first late frame
+
+
+def test_clock_times_map_onto_the_file():
+    from app.recording.sync import to_file, window_to_file
+
+    sync = [[0.0, 0.0], [5.0, 0.2], [9.0, 0.45]]
+    assert to_file(1.0, sync) == 1.0 and to_file(6.0, sync) == 6.2 and to_file(12.0, sync) == 12.45
+    assert to_file(3.0, None) == 3.0 and to_file(3.0, []) == 3.0
+    assert window_to_file([4.9, 5.1], sync) == [4.9, 5.3]
 
 
 # ── clips ─────────────────────────────────────────────────────────────────────

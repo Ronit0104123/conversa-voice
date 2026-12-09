@@ -6,8 +6,9 @@ LLMUserAggregatorParams. Every strategy is built fresh per call because they
 keep per-call state.
 
 How the end of the caller's turn is decided (`end_of_turn`):
-  smart_turn Pipecat Smart Turn v3 (bundled ONNX model, CPU) on VAD pauses,
-             waiting at most `smart_turn_max_wait_secs` when it's unsure.
+  smart_turn Pipecat Smart Turn v3 (bundled ONNX model, or a fine-tuned one
+             named in `smart_turn_model`, CPU) on VAD pauses, waiting at
+             most `smart_turn_max_wait_secs` when it's unsure.
   silence    end the turn after `silence_timeout_secs` without speech.
   auto       smart_turn (Sarvam doesn't detect turns itself).
 
@@ -20,7 +21,7 @@ Interruptions (barge-in):
 """
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.turns.user_mute import (
@@ -66,20 +67,29 @@ def _start_strategies(cfg: TurnTakingConfig) -> List[BaseUserTurnStartStrategy]:
     ]
 
 
-def _stop_strategies(mode: str, cfg: TurnTakingConfig) -> List[BaseUserTurnStopStrategy]:
+OnJudged = Callable[[float], None]
+
+
+def _stop_strategies(mode: str, cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None) -> List[BaseUserTurnStopStrategy]:
     if mode == "silence":
         return [SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=cfg.silence_timeout_secs)]
     # Imported lazily: loading the module is cheap, but the analyzer loads its
     # ONNX model on construction, so only build it when it is used.
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
-    from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
 
-    analyzer = LocalSmartTurnAnalyzerV3(params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs))
+    from app.agents.smart_turn import TimedSmartTurn
+    from app.agents.turn_models import resolve
+
+    analyzer = TimedSmartTurn(
+        smart_turn_model_path=resolve(cfg.smart_turn_model),
+        params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
+        on_judged=on_judged,
+    )
     return [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)]
 
 
-def _turn_strategies(cfg: TurnTakingConfig) -> UserTurnStrategies:
-    return UserTurnStrategies(start=_start_strategies(cfg), stop=_stop_strategies(effective_end_of_turn(cfg), cfg))
+def _turn_strategies(cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None) -> UserTurnStrategies:
+    return UserTurnStrategies(start=_start_strategies(cfg), stop=_stop_strategies(effective_end_of_turn(cfg), cfg, on_judged))
 
 
 def _mute_strategies(cfg: TurnTakingConfig, first_message: bool) -> List[BaseUserMuteStrategy]:
@@ -93,12 +103,14 @@ def _mute_strategies(cfg: TurnTakingConfig, first_message: bool) -> List[BaseUse
     return mutes
 
 
-def build_turn_params(cfg: TurnTakingConfig, *, first_message: bool = True) -> TurnParams:
+def build_turn_params(cfg: TurnTakingConfig, *, first_message: bool = True, on_judged: Optional[OnJudged] = None) -> TurnParams:
     """(user turn strategies, user mute strategies, VAD params) for one call.
 
     `first_message`: the agent speaks first (assistant_first with a message).
+    `on_judged`: told the time.monotonic() of the end of the audio behind
+    each Smart Turn verdict (CallRecord.note_judged).
     The strategies are always explicit (never None), so the STT's own
     recommendation can't silently override the agent's settings.
     """
     vad = VADParams(confidence=cfg.vad_confidence, start_secs=cfg.vad_start_secs, stop_secs=cfg.vad_stop_secs)
-    return _turn_strategies(cfg), _mute_strategies(cfg, first_message), vad
+    return _turn_strategies(cfg, on_judged), _mute_strategies(cfg, first_message), vad

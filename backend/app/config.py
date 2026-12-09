@@ -49,6 +49,7 @@ class AppConfig(BaseModel):
     features: Dict[str, Any] = Field(default_factory=dict)
     logging: Dict[str, Any] = Field(default_factory=dict)
     recording: Dict[str, Any] = Field(default_factory=dict)
+    smart_turn: Dict[str, Any] = Field(default_factory=dict)
 
     def requested_mode(self, service: str) -> str:
         """The configured mode (mock|live|auto) for a service, before key checks.

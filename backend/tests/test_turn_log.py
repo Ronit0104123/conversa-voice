@@ -63,7 +63,12 @@ async def test_a_turn_with_a_mid_sentence_pause_and_a_reply():
 
     turn = record.turn_log["turns"][0]
     assert turn["speech"] == [[2.1, 3.05], [3.6, 5.42]]
-    assert turn["predictions"] == [{"at": 3.27, "complete": False, "p": 0.18}, {"at": 5.63, "complete": True, "p": 0.91}]
+    # heard_until: the VAD stop, the end of the audio Smart Turn judged
+    assert turn["predictions"] == [
+        {"at": 3.27, "complete": False, "p": 0.18, "heard_until": 3.25},
+        {"at": 5.63, "complete": True, "p": 0.91, "heard_until": 5.62},
+    ]
+    assert "clock" not in record.turn_log  # not recorded: times aren't file positions
     assert turn["end"] == 5.7 and turn["ended_by"] == "model"
     assert turn["text"] == "haan ji, address wahi hai"
     assert turn["reply"] == [6.31, 9.8] and turn["barge_in"] is False and turn["index"] == 0
@@ -155,6 +160,17 @@ async def test_recorded_calls_log_nothing_before_the_recording_starts():
     await push(obs, clock, 3.0, VADUserStoppedSpeakingFrame())
     await push(obs, clock, 3.1, UserStoppedSpeakingFrame())
     assert record.turn_log["turns"][0]["speech"] == [[2.0, 3.0]]
+    assert record.turn_log["clock"] == "recording"
+
+
+def test_heard_until_finds_the_verdicts_audio_end():
+    from app.quality.turn_log import heard_until, on_recording_clock
+
+    turn = {"predictions": [{"at": 3.27, "complete": False, "p": 0.1, "heard_until": 3.25}, {"at": 5.63, "complete": True, "p": 0.9}]}
+    assert heard_until(turn, 3.27) == 3.25
+    assert heard_until(turn, 5.63) == 5.63  # older logs: fall back to the verdict time
+    assert heard_until({}, 4.0) == 4.0
+    assert on_recording_clock({"clock": "recording"}) and not on_recording_clock({}) and not on_recording_clock(None)
 
 
 async def test_reply_text_is_what_the_agent_spoke_after_the_turn():

@@ -104,7 +104,8 @@ function ReviewCard({
   }
 
   const endpoint = ENDPOINT_FLAGS.includes(flag.type);
-  const heardFrom = item.decision_at !== null ? Math.max((item.speech_start ?? 0) - PRE_SPEECH_SECS, item.decision_at - MODEL_WINDOW_SECS) : null;
+  const heardTo = item.heard_until ?? item.decision_at;
+  const heardFrom = heardTo !== null ? Math.max((item.speech_start ?? 0) - PRE_SPEECH_SECS, heardTo - MODEL_WINDOW_SECS) : null;
   return (
     <li className="rounded-xl border border-line bg-white p-4">
       <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted">
@@ -134,11 +135,11 @@ function ReviewCard({
       </div>
       <div className="mt-3 flex flex-wrap gap-2">
         <ClipButton callId={item.call_id} start={flag.span[0]} end={flag.span[1]} label="Play turn" />
-        {endpoint && heardFrom !== null && item.decision_at !== null ? (
+        {endpoint && heardFrom !== null && heardTo !== null ? (
           <ClipButton
             callId={item.call_id}
             start={heardFrom}
-            end={item.decision_at}
+            end={heardTo}
             channel="caller"
             label="What Smart Turn heard"
             title="The caller's audio up to the moment the turn was decided"

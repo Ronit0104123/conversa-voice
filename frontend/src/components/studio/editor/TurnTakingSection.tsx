@@ -1,8 +1,10 @@
 "use client";
 
 import { ChevronRight, Info } from "lucide-react";
-import type { EndOfTurnMode, TurnTakingConfig } from "@/lib/types";
-import { Field, Segmented, Slider, Stepper, Toggle } from "../ui";
+import { useEffect, useState } from "react";
+import { api } from "@/lib/api";
+import type { EndOfTurnMode, TurnModel, TurnTakingConfig } from "@/lib/types";
+import { Field, Segmented, SelectInput, Slider, Stepper, Toggle } from "../ui";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
 const EOT_HELP: Record<EndOfTurnMode, string> = {
@@ -26,6 +28,42 @@ function minWordsHelp(n: number, enabled: boolean): string {
   if (n <= 1) return "Any speech stops the agent, even a cough or “mm-hmm”.";
   if (n <= 3) return `The caller must say ${n} words. Ignores backchannels like “mm-hmm”, “okay” and coughs.`;
   return `The caller must say ${n} words. Only deliberate interruptions stop the agent.`;
+}
+
+/** Smart Turn models on the server: the bundled one and any fine-tuned ones. */
+function useTurnModels(): TurnModel[] | null {
+  const [models, setModels] = useState<TurnModel[] | null>(null);
+  useEffect(() => {
+    api<{ models: TurnModel[] }>("/api/turn-models")
+      .then((r) => setModels(r.models))
+      .catch(() => setModels(null));
+  }, []);
+  return models;
+}
+
+function TurnModelPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const models = useTurnModels();
+  const known = models?.some((m) => m.name === value) ?? true;
+  return (
+    <Field
+      label="Turn model"
+      htmlFor="smart-turn-model"
+      hint={
+        known
+          ? "Fine-tuned models from training/smart_turn/ appear here once their .onnx file is in the models folder. Benchmark one before switching."
+          : "This model's file isn't on the server; calls use the bundled model until it is."
+      }
+    >
+      <SelectInput id="smart-turn-model" value={value} onChange={(e) => onChange(e.target.value)} disabled={!models}>
+        {!known ? <option value={value}>{value} (missing)</option> : null}
+        {(models ?? [{ name: "", label: "smart-turn-v3.2 (bundled)", bundled: true }]).map((m) => (
+          <option key={m.name} value={m.name}>
+            {m.label}
+          </option>
+        ))}
+      </SelectInput>
+    </Field>
+  );
 }
 
 /** Section 3: barge-in, end-of-turn detection and voice activity detection. */
@@ -115,6 +153,10 @@ export function TurnTakingSection({ config, update }: SectionProps) {
             format={(v) => `${v.toFixed(1)} s`}
             hint="If Smart Turn thinks the caller is mid-sentence, the agent still answers after this much silence."
           />
+        ) : null}
+
+        {effective === "smart_turn" ? (
+          <TurnModelPicker value={t.smart_turn_model ?? ""} onChange={(v) => set({ smart_turn_model: v })} />
         ) : null}
 
       </Panel>

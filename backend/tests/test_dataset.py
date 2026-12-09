@@ -13,7 +13,8 @@ from app.quality.dataset import dir_sink, endpoint_examples, model_window, summa
 from app.quality.flags import flag_call
 from app.quality.labels import make_label
 
-REAL = json.loads((Path(__file__).parent / "fixtures" / "turn_log_address_cutoff.json").read_text())
+# A recorded call: its times are positions in the audio file.
+REAL = {**json.loads((Path(__file__).parent / "fixtures" / "turn_log_address_cutoff.json").read_text()), "clock": "recording"}
 RATE = 16000
 
 
@@ -45,6 +46,16 @@ def test_the_window_is_what_smart_turn_heard():
     assert model_window(turn, 21.064) == [round(turn["speech"][0][0] - 0.5, 3), 21.064]
     long_turn = {"speech": [[2.0, 14.0]]}
     assert model_window(long_turn, 14.3) == [6.3, 14.3]  # at most the last 8 s
+    # Newer logs know when the judged audio ended (the VAD stop), a little
+    # before the verdict came out.
+    timed = {"speech": [[2.0, 3.0]], "predictions": [{"at": 3.26, "complete": True, "p": 0.9, "heard_until": 3.2}]}
+    assert model_window(timed, 3.26) == [1.5, 3.2]
+
+
+def test_calls_not_on_the_recording_clock_give_no_examples():
+    call = real_call(labels=[(1, "cut_off", "incomplete")])
+    call["turn_log"] = {k: v for k, v in REAL.items() if k != "clock"}
+    assert endpoint_examples(call, include_auto=True) == [] and transcript_examples(call) == []
 
 
 def test_a_reviewed_cut_off_is_a_not_finished_example():
@@ -75,6 +86,7 @@ def test_transcript_examples_from_corrections_and_confirmations():
         ],
         "agent_speech": [],
     }
+    log["clock"] = "recording"
     call = {"id": "c2", "turn_log": log, "flags": flag_call(log)}
     assert {(f["turn"], f["type"]) for f in call["flags"]} == {(0, "caller_correction"), (2, "missed_speech")}
     call["labels"] = [make_label(call, 0, "caller_correction", "corrected", "pin code 400070"), make_label(call, 2, "missed_speech", "dismissed")]

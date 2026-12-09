@@ -24,6 +24,7 @@ from app.agents.prompting import render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_key
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
+from app.agents.turn_models import available as available_turn_models
 from app.analysis import analyze_call
 from app.api import copilot, datasets, demo_tools, public, quality, recordings, review
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
@@ -170,6 +171,12 @@ async def public_demo():
 async def catalog():
     # Key checks may probe the local Ollama app over HTTP; keep that off the event loop.
     return await run_in_threadpool(build_catalog)
+
+
+@api.get("/turn-models", dependencies=viewer)
+async def turn_models():
+    """Smart Turn models an agent can pick: the bundled one and any fine-tuned ones."""
+    return {"models": await run_in_threadpool(available_turn_models)}
 
 
 @api.get("/templates", dependencies=viewer)

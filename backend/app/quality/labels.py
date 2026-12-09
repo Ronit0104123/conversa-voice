@@ -19,6 +19,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.quality.turn_log import heard_until
+
 ENDPOINT_FLAGS = frozenset({"cut_off", "late_end"})
 TRANSCRIPT_FLAGS = frozenset({"missed_speech", "caller_correction", "agent_asked_again"})
 REVIEWABLE = ENDPOINT_FLAGS | TRANSCRIPT_FLAGS | {"talked_over"}
@@ -49,6 +51,11 @@ def decision_time(flag: Dict[str, Any], turn: Optional[Dict[str, Any]]) -> Optio
     if preds:
         return preds[-1]["at"]
     return (turn or {}).get("end")
+
+
+def _heard(flag: Dict[str, Any], turn: Dict[str, Any]) -> Optional[float]:
+    at = decision_time(flag, turn)
+    return heard_until(turn, at) if at is not None else None
 
 
 def make_label(call: Dict[str, Any], turn: int, flag_type: str, answer: str, transcript: Optional[str] = None) -> Dict[str, Any]:
@@ -113,6 +120,7 @@ def pending(call: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "reply_text": turn.get("reply_text", ""),
                 "speech_start": (turn.get("speech") or [[None]])[0][0],
                 "decision_at": decision_time(flag, turn) if flag["type"] in ENDPOINT_FLAGS else None,
+                "heard_until": _heard(flag, turn) if flag["type"] in ENDPOINT_FLAGS else None,
                 "answers": sorted(ANSWERS[flag["type"]]),
             }
         )
