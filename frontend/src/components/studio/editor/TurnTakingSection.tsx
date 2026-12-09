@@ -6,23 +6,19 @@ import { Field, Segmented, Slider, Stepper, Toggle } from "../ui";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
 const EOT_HELP: Record<EndOfTurnMode, string> = {
-  auto: "Uses the STT's own turn detection when it has one (Deepgram Flux), otherwise Smart Turn.",
-  stt: "The speech-to-text model decides when the caller has finished. Fastest and most natural; Deepgram Flux only.",
+  auto: "Smart Turn decides when the caller has finished (recommended).",
   smart_turn: "Pipecat Smart Turn v3, a small audio model running on the server, listens for a finished thought.",
   silence: "Ends the turn after a fixed stretch of silence. Simple and predictable, but slower and can cut off slow speakers.",
 };
 
 const EOT_LABEL: Record<Exclude<EndOfTurnMode, "auto">, string> = {
-  stt: "STT end-of-turn",
   smart_turn: "Smart Turn",
   silence: "Silence timeout",
 };
 
 /** What the runtime will actually use (mirrors app/agents/turns.py). */
-export function effectiveEndOfTurn(cfg: TurnTakingConfig, sttOwnsTurns: boolean): Exclude<EndOfTurnMode, "auto"> {
-  if (cfg.end_of_turn === "auto") return sttOwnsTurns ? "stt" : "smart_turn";
-  if (cfg.end_of_turn === "stt" && !sttOwnsTurns) return "smart_turn";
-  return cfg.end_of_turn;
+export function effectiveEndOfTurn(cfg: TurnTakingConfig): Exclude<EndOfTurnMode, "auto"> {
+  return cfg.end_of_turn === "auto" ? "smart_turn" : cfg.end_of_turn;
 }
 
 function minWordsHelp(n: number, enabled: boolean): string {
@@ -33,14 +29,10 @@ function minWordsHelp(n: number, enabled: boolean): string {
 }
 
 /** Section 3: barge-in, end-of-turn detection and voice activity detection. */
-export function TurnTakingSection({ config, update, catalog }: SectionProps) {
+export function TurnTakingSection({ config, update }: SectionProps) {
   const t = config.turn_taking;
   const set = (patch: Partial<TurnTakingConfig>) => patchBlock(update, "turn_taking", patch);
-  const sttEntry = catalog?.stt.find((p) => p.id === config.stt.provider);
-  // Without a catalog, assume the schema default (Deepgram Flux) is the only turn-owning STT.
-  const sttOwnsTurns = sttEntry ? Boolean(sttEntry.owns_turn_detection) : config.stt.provider === "deepgram_flux";
-  const effective = effectiveEndOfTurn(t, sttOwnsTurns);
-  const sttName = sttEntry?.label ?? config.stt.provider;
+  const effective = effectiveEndOfTurn(t);
 
   return (
     <Section
@@ -86,12 +78,6 @@ export function TurnTakingSection({ config, update, catalog }: SectionProps) {
           onChange={(v) => set({ end_of_turn: v })}
           options={[
             { value: "auto", label: "Auto" },
-            {
-              value: "stt",
-              label: "STT",
-              disabled: !sttOwnsTurns && t.end_of_turn !== "stt",
-              title: sttOwnsTurns ? undefined : `${sttName} doesn't detect turns itself`,
-            },
             { value: "smart_turn", label: "Smart Turn" },
             { value: "silence", label: "Silence" },
           ]}
@@ -101,7 +87,7 @@ export function TurnTakingSection({ config, update, catalog }: SectionProps) {
           <Info size={14} className="mt-px shrink-0 text-faint" />
           <span>
             This agent will use <span className="font-medium">{EOT_LABEL[effective]}</span>
-            {t.end_of_turn === "stt" && !sttOwnsTurns ? ` because ${sttName} can't detect turns itself.` : "."}
+            .
           </span>
         </p>
 
@@ -118,31 +104,19 @@ export function TurnTakingSection({ config, update, catalog }: SectionProps) {
           />
         ) : null}
 
-        {effective === "stt" ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Slider
-              label="End-of-turn confidence"
-              value={t.eot_threshold}
-              min={0.5}
-              max={0.9}
-              step={0.01}
-              onChange={(v) => set({ eot_threshold: v })}
-              format={(v) => v.toFixed(2)}
-              minLabel="Snappier"
-              maxLabel="Fewer cut-offs"
-            />
-            <Slider
-              label="Force end of turn after"
-              value={t.eot_timeout_ms}
-              min={500}
-              max={10000}
-              step={100}
-              onChange={(v) => set({ eot_timeout_ms: v })}
-              format={(v) => `${(v / 1000).toFixed(1)} s`}
-              hint="Ends the turn after this much silence even when unsure."
-            />
-          </div>
+        {effective === "smart_turn" ? (
+          <Slider
+            label="Longest wait when unsure"
+            value={t.smart_turn_max_wait_secs}
+            min={0.5}
+            max={3}
+            step={0.1}
+            onChange={(v) => set({ smart_turn_max_wait_secs: v })}
+            format={(v) => `${v.toFixed(1)} s`}
+            hint="If Smart Turn thinks the caller is mid-sentence, the agent still answers after this much silence."
+          />
         ) : null}
+
       </Panel>
 
       <details className="group rounded-lg border border-line-2">

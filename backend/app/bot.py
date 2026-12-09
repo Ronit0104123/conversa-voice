@@ -28,7 +28,6 @@ import wave
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-import httpx
 import structlog
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
@@ -191,27 +190,6 @@ async def resolve_outbound(body: Dict[str, Any]) -> Optional[OutboundCall]:
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-async def _warm_llm(provider: str, model: Optional[str], system_prompt: str) -> None:
-    """Prime the free cloud LLM's connection and prompt cache while the first
-    message plays, so the caller's first question doesn't pay the cold start."""
-    if provider != "ollama" or not model:
-        return
-    from app.config import ollama_host
-
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            await client.post(
-                f"{ollama_host()}/v1/chat/completions",
-                json={
-                    "model": model,
-                    "max_completion_tokens": 1,
-                    "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": "hi"}],
-                },
-            )
-    except httpx.HTTPError:
-        pass
-
-
 def _call_recorder(call_id: str) -> Optional[FrameProcessor]:
     """Dev only (RECORD_CALLS=1): save the caller's audio track to
     backend/data/recordings/<call_id>.wav, e.g. to benchmark speech recognition
@@ -238,10 +216,6 @@ def _call_recorder(call_id: str) -> Optional[FrameProcessor]:
     return recorder
 
 
-def _pricing_provider(name: str) -> str:
-    return "anthropic" if name.startswith("anthropic") else name
-
-
 # ── the call ──────────────────────────────────────────────────────────────────
 
 async def run_bot(
@@ -260,7 +234,7 @@ async def run_bot(
     first_message = render_first_message(config, overrides) if config.first_message_mode == "assistant_first" else ""
 
     svc: BuiltServices = build_services(config, system_prompt)
-    end_of_turn = effective_end_of_turn(config.turn_taking, svc.stt_owns_turns)
+    end_of_turn = effective_end_of_turn(config.turn_taking)
     # The call report lives in memory and is saved by an ordered background
     # writer: the call never waits on a database round trip.
     record.stack = {**svc.record_stack(), "end_of_turn": end_of_turn}
@@ -271,7 +245,7 @@ async def run_bot(
     context = LLMContext(tools=tools) if tools else LLMContext()
 
     turn_strategies, mute_strategies, vad_params = build_turn_params(
-        config.turn_taking, svc.stt_owns_turns, first_message=config.first_message_mode == "assistant_first"
+        config.turn_taking, first_message=config.first_message_mode == "assistant_first"
     )
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
@@ -320,7 +294,7 @@ async def run_bot(
     )
     setup_observers(
         worker,
-        {"stt": svc.stt_name, "llm": _pricing_provider(svc.llm_name), "tts": svc.tts_name},
+        {"stt": svc.stt_name, "llm": svc.llm_name, "tts": svc.tts_name},
         record,
     )
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
@@ -424,7 +398,6 @@ async def run_bot(
         record.mark_stage("connected")
         if state.contact is not None:
             await campaigns.call_started(state.contact, state.session_id, config.call.max_duration_secs)
-        asyncio.create_task(_warm_llm(svc.llm_name, svc.llm_model, system_prompt))
         asyncio.create_task(warm_pool())
         if config.first_message_mode != "assistant_first":
             return  # user_first: wait for the caller

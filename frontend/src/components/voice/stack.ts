@@ -2,7 +2,7 @@
  * Turn the different stack shapes the backend sends into one display form.
  *
  * Shapes seen in the wild:
- *  - agent summaries: {stt: "deepgram_flux", llm: "ollama:gpt-oss:120b-cloud", tts: "sarvam:priya"}
+ *  - agent summaries: {stt: "sarvam", llm: "openai:gpt-4.1-mini", tts: "sarvam:priya"}
  *  - RTVI "session" / /api/config: {stt: {provider, model, mode, voice?}, ...}
  *  - call records: {mode, stt, stt_model, llm, llm_model, tts, tts_model}
  */

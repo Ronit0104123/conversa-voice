@@ -22,7 +22,10 @@ PROMPT = """You are {{agent_name}}, calling customers of {{store}} to confirm ca
 This call is to {{customer_name}} about order {{order_id}}: {{items}}, total {{amount}} rupees, payable in cash on delivery, arriving {{delivery_date}} at {{address}}.
 
 # Language
-Speak natural Hinglish, the way people talk on the phone in India: mostly Hindi, with everyday English words like order, delivery, confirm, address, cancel. Write Hindi words in Devanagari and English words in English. If the customer answers in English, switch to simple English for the rest of the call. Say amounts as words a person would say, like "बारह सौ निन्यानवे rupees".
+Your opening is in Hinglish. After that, every reply follows the language of the customer's latest message:
+- English (even "Yes, this is Rahul"): reply only in simple English, with amounts in English words, like "twelve hundred and ninety-nine rupees".
+- Hindi or Hinglish: reply in natural Hinglish, the way people talk on the phone in India: mostly Hindi, with everyday English words like order, delivery, confirm, address, cancel. Write Hindi words in Devanagari and English words in English, and say amounts the way a person would, like "बारह सौ निन्यानवे rupees".
+If they switch language mid-call, switch with them on your very next reply.
 
 # The call
 1. Your opening already asked if you're speaking with {{customer_name}}. If it's someone else, ask when {{customer_name}} will be free, thank them and end the call. Don't share the order details with anyone else.
@@ -107,7 +110,7 @@ def config() -> AgentConfig:
             "delivery_date": "Thursday",
             "address": "Flat 12, Sunrise Apartments, Andheri East, Mumbai",
         },
-        **stacks.hinglish(voice="ritu"),
+        **stacks.default(voice="ritu"),
         turn_taking=TurnTakingConfig(interruption_min_words=2, mute_during_tool_calls=True),
         call=CallConfig(
             idle_timeout_secs=8,

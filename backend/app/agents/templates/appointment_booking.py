@@ -26,7 +26,7 @@ TEMPLATE = {
         knowledge=KNOWLEDGE,
         first_message="Hi, thanks for calling {{business}}, this is {{agent_name}}. Would you like to book an appointment?",
         variables={"business": "Studio Lumen"},
-        **stacks.english(),
+        **stacks.default(),
         tools=[check_availability_tool(), book_appointment_tool()],
     ),
 }

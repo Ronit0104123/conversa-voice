@@ -22,8 +22,6 @@ from app.agents.schema import AgentConfig, AnalysisConfig, AnalysisField
 
 logger = structlog.get_logger(__name__)
 
-# Providers whose OpenAI-compatible endpoint honours response_format=json_object.
-_JSON_MODE = {"ollama", "groq", "openai", "google"}
 _MAX_TRANSCRIPT_CHARS = 12_000
 _TRUE = {"true", "yes", "y", "1", "haan", "ha"}
 _FALSE = {"false", "no", "n", "0", "nahi"}
@@ -69,6 +67,7 @@ def build_messages(cfg: AnalysisConfig, transcript: str, variables: Dict[str, st
         "Return one JSON object with exactly these keys:\n" + "\n".join(keys) + "\n\n"
         "Rules: use only what the transcript says. If something wasn't said or settled, use null. "
         "The caller may speak Hindi, English or a mix; write text values in English. "
+        
         "Dates as YYYY-MM-DD when the transcript gives a day."
     )
     user = (f"Call context:\n{context}\n\n" if context else "") + f"Transcript:\n{transcript}"
@@ -138,8 +137,6 @@ async def analyze_call(
     if not any(line.get("role") == "user" for line in transcript):
         return None
     provider = config.llm.provider
-    if provider == "mock":
-        return None
     messages = build_messages(cfg, format_transcript(transcript), variables or {})
     try:
         reply = await llm.chat(
@@ -148,8 +145,7 @@ async def analyze_call(
             model=config.llm.model,
             max_tokens=1200,
             temperature=0,
-            reasoning_effort="low",
-            json_mode=provider in _JSON_MODE,
+            json_mode=True,
             client=client,
         )
     except llm.LLMUnavailable as e:

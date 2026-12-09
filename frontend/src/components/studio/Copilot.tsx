@@ -14,7 +14,7 @@ type Reply = { reply: string; actions: Action[]; agent_id: string | null };
 export const AGENT_UPDATED_EVENT = "conversa:agent-updated";
 
 const STARTERS = [
-  "Build a receptionist for my salon that books appointments in Hindi and English",
+  "Build a receptionist for my salon that books appointments in Hinglish",
   "Make a support agent for an online shoe store that answers return questions",
   "Create a restaurant agent that takes table reservations",
 ];

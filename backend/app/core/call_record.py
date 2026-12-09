@@ -74,6 +74,7 @@ class CallRecord:
         self.turn_count = 0
         self.latencies_ms: List[float] = []
         self.stage_ms: Dict[str, List[float]] = defaultdict(list)
+        self.turn_breakdowns: List[Dict[str, Any]] = []
         self.usage: Dict[str, float] = defaultdict(float)
         self._writer: Optional["CallWriter"] = None
         self._save_queued = False
@@ -122,6 +123,11 @@ class CallRecord:
     def add_stage_latency(self, stage: str, ms: float) -> None:
         self.stage_ms[stage].append(round(ms, 1))
 
+    def add_turn_breakdown(self, total_ms: float, parts: Dict[str, float]) -> None:
+        """Where one reply's response time went: endpointing wait, transcription,
+        turn detection, LLM, TTS… in order, summing to `total_ms`."""
+        self.turn_breakdowns.append({"total_ms": round(total_ms, 1), "parts": {k: round(v, 1) for k, v in parts.items()}})
+
     def add_usage(self, **amounts: Optional[float]) -> None:
         for key, value in amounts.items():
             if value:
@@ -160,6 +166,7 @@ class CallRecord:
             out["p50_ms"] = round(statistics.median(self.latencies_ms), 1)
             out["p95_ms"] = _p95(self.latencies_ms)
         out["stages"] = {k: round(statistics.median(v), 1) for k, v in self.stage_ms.items() if v}
+        out["turn_breakdowns"] = list(self.turn_breakdowns)
         return out
 
     def duration_secs(self) -> Optional[float]:

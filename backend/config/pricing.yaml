@@ -12,61 +12,25 @@
 # Keys are model ids with "-" and "." replaced by "_".
 # ──────────────────────────────────────────────────────────────────────────────
 
+
 stt:
-  deepgram:
-    nova_3_medical:
-      unit: "minute"
-      price_usd: null   # verify at https://deepgram.com/pricing before quoting
-  deepgram_flux:
-    flux_general_en:
-      unit: "minute"
-      price_usd: null   # verify at https://deepgram.com/pricing before quoting
+  sarvam:
+    saaras_v4:
+      unit: "hour"
+      price_usd: null   # verify at https://www.sarvam.ai/api-pricing before quoting
 
 llm:
-  anthropic:
-    claude_haiku_4_5:
-      input:
-        unit: "1M tokens"
-        price_usd: 1.00
-        source: "https://www.anthropic.com/pricing"
-        checked: "2026-10-05"
-      output:
-        unit: "1M tokens"
-        price_usd: 5.00
-        source: "https://www.anthropic.com/pricing"
-        checked: "2026-10-05"
-    claude_sonnet_5_5:
-      input:
-        unit: "1M tokens"
-        price_usd: 2.00
-        source: "https://www.anthropic.com/pricing"
-        checked: "2026-10-05"
-      output:
-        unit: "1M tokens"
-        price_usd: 10.00
-        source: "https://www.anthropic.com/pricing"
-        checked: "2026-10-05"
-
   openai:
-    gpt_4_1:
+    gpt_4_1_mini:
       input:
         unit: "1M tokens"
-        price_usd: 2.00
-        source: "https://openai.com/api/pricing/"
-        checked: "2026-10-04"
+        price_usd: null   # verify at https://openai.com/api/pricing/ before quoting
       output:
         unit: "1M tokens"
-        price_usd: 8.00
-        source: "https://openai.com/api/pricing/"
-        checked: "2026-10-04"
-
-  google:
-    gemini_3_6_flash: null  # rate not verified
+        price_usd: null
 
 tts:
-  cartesia:
-    sonic_3_6: null   # verify at https://cartesia.ai/pricing (credit-based plans)
-  elevenlabs:
-    eleven_flash_v2_5: null
-  inworld:
-    inworld_tts_2: null
+  sarvam:
+    bulbul_v3:
+      unit: "10K characters"
+      price_usd: null   # verify at https://www.sarvam.ai/api-pricing before quoting

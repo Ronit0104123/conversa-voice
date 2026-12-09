@@ -94,3 +94,14 @@ async def test_summary_and_webhook_payload():
     assert payload["transcript"][0]["text"] == "Hi" and payload["variables"] == {"name": "Ronit"}
     assert set(payload) == {"event", "call", "transcript", "stages", "metrics", "usage", "variables", "analysis"}
     assert payload["analysis"] is None and summary["analysis_outcome"] is None and summary["campaign_id"] is None
+
+
+def test_turn_breakdowns_are_kept_in_order():
+    from app.core.call_record import CallRecord
+
+    record = CallRecord("c1", agent_id="a", channel="web")
+    record.add_turn_breakdown(1834.56, {"endpointing_wait": 200.0, "transcription": 346.04, "llm_inference": 780.2})
+    record.add_turn_breakdown(950.0, {"llm_inference": 600.0})
+    out = record.metrics()["turn_breakdowns"]
+    assert [b["total_ms"] for b in out] == [1834.6, 950.0]
+    assert out[0]["parts"]["transcription"] == 346.0

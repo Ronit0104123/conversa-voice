@@ -60,3 +60,15 @@ def test_first_message():
 def test_bad_timezone_falls_back_to_utc():
     cfg = agent(timezone="Not/AZone")
     assert "(Not/AZone)" in render_system_prompt(cfg, None, NOW)
+
+
+def test_agents_follow_the_callers_language():
+    assert "Reply in the language of the caller's latest message" in render_system_prompt(agent())
+
+
+def test_persona_follows_the_voice():
+    female = render_system_prompt(agent(tts={"voice": "priya"}))
+    male = render_system_prompt(agent(tts={"voice": "aditya"}))
+    assert "बोल रही हूँ" in female and "woman's voice" in female
+    assert "बोल रहा हूँ" in male and "man's voice" in male
+    assert "# Your voice" not in render_system_prompt(agent(tts={"voice": "someone-custom"}))

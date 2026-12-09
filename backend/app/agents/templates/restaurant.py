@@ -27,7 +27,7 @@ TEMPLATE = {
         knowledge=KNOWLEDGE,
         first_message="Good evening, {{restaurant}}, this is {{agent_name}}. Would you like to book a table?",
         variables={"restaurant": "Trattoria Sole"},
-        **stacks.english(),
+        **stacks.default(),
         tools=[reserve_table_tool()],
     ),
 }

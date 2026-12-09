@@ -17,7 +17,7 @@ from pipecat.observers.service_metrics_observer import (
     ServiceUsageRecord,
 )
 from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
-from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
+from pipecat.observers.user_bot_latency_observer import MeasuredFrom, UserBotLatencyObserver
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 
@@ -53,6 +53,15 @@ def setup_observers(worker: PipelineWorker, providers: dict[str, str], record: C
         if not record.add_latency(latency_ms):
             return  # an idle check-in, not a reply to the caller
         await send({"type": "metric", "name": "user_to_bot", "value_ms": round(latency_ms, 1)})
+
+    @latency_obs.event_handler("on_latency_breakdown")
+    async def on_latency_breakdown(_obs, breakdown) -> None:
+        if breakdown.measured_from != MeasuredFrom.USER_SILENCE:
+            return  # the greeting, timed from connect, isn't a reply
+        parts: dict[str, float] = {}
+        for part in breakdown.contributions:
+            parts[part.key] = parts.get(part.key, 0.0) + part.duration_secs * 1000.0
+        record.add_turn_breakdown(breakdown.total_secs * 1000.0, parts)
 
     @metrics_obs.event_handler("on_service_latency")
     async def on_service_latency(_obs, record_: ServiceLatencyRecord) -> None:

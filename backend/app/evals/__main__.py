@@ -4,7 +4,6 @@ Run an eval suite from the command line.
     uv run python -m app.evals evals/cod_confirmation.yaml
     uv run python -m app.evals evals/cod_confirmation.yaml --runs 5 --only confirms cancels
     uv run python -m app.evals evals/lead_qualification.yaml --min-pass-rate 0.8   # for CI
-    uv run python -m app.evals evals/cod_confirmation.yaml --agent-provider groq   # compare models
 
 Prints one line per run and a summary, and writes the full report (every
 transcript, tool call and check) to data/evals/.
@@ -41,10 +40,7 @@ def main() -> int:
     parser.add_argument("--runs", type=int, help="runs per scenario (default: the suite's)")
     parser.add_argument("--only", nargs="+", help="scenario ids to run")
     parser.add_argument("--concurrency", type=int, default=3)
-    parser.add_argument("--agent-provider", help="run the agent on this LLM provider instead of its own")
-    parser.add_argument("--agent-model", help="with --agent-provider: the model (default: the provider's)")
-    parser.add_argument("--caller-provider", help="LLM provider for the simulated caller (default: the agent's)")
-    parser.add_argument("--caller-model")
+    parser.add_argument("--caller-model", help="OpenAI model for the simulated caller (default: the agent's)")
     parser.add_argument("--min-pass-rate", type=float, default=0.0, help="exit 1 below this pass rate (0–1)")
     args = parser.parse_args()
 
@@ -56,10 +52,7 @@ def main() -> int:
             runs=args.runs,
             only=args.only,
             concurrency=args.concurrency,
-            caller_provider=args.caller_provider,
             caller_model=args.caller_model,
-            agent_provider=args.agent_provider,
-            agent_model=args.agent_model,
             on_result=_print_run,
         )
     )

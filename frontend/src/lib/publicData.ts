@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Catalog, Template } from "@/lib/types";
 import { API_URL } from "@/lib/utils";
 
 /** Median per-stage latency over recent calls, measured by the backend. */
@@ -48,6 +47,4 @@ function usePublic<T>(path: string): { data: T | null; error: boolean } {
   return state;
 }
 
-export const useCatalog = () => usePublic<Catalog>("/api/public/catalog");
-export const useTemplates = () => usePublic<{ templates: Template[] }>("/api/public/templates");
 export const useLatency = () => usePublic<Latency>("/api/public/latency");

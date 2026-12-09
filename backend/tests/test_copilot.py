@@ -2,11 +2,10 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.agents.catalog import build_catalog
 from app.agents.schema import AgentConfig
 from app.agents.repo import AgentRepo
 from app.api import copilot as copilot_api
-from app.api.copilot import Toolbox, _diff, catalog_problems, deep_merge, tools_for
+from app.api.copilot import Toolbox, _diff, deep_merge, voice_problems, tools_for
 from app.api.main import app
 from app.core.store import CopilotChatRepo, init_db
 
@@ -19,13 +18,10 @@ def test_deep_merge_merges_objects_and_replaces_lists():
     assert _diff(base, out) == ["tools", "tts.voice"]
 
 
-def test_catalog_problems_catch_bad_models_and_voices():
-    catalog = build_catalog()
-    ok = AgentConfig()
-    assert catalog_problems(ok, catalog) == []
-    bad = AgentConfig.model_validate({"stt": {"provider": "sarvam", "model": "auto"}, "tts": {"provider": "sarvam", "voice": "nobody"}})
-    problems = " ".join(catalog_problems(bad, catalog))
-    assert "stt.model 'auto'" in problems and "tts.voice 'nobody'" in problems
+def test_voice_problems_catch_unknown_voices():
+    assert voice_problems(AgentConfig()) == []
+    assert voice_problems(AgentConfig.model_validate({"tts": {"voice": "ritu"}})) == []
+    assert "tts.voice 'nobody'" in " ".join(voice_problems(AgentConfig.model_validate({"tts": {"voice": "nobody"}})))
 
 
 @pytest.fixture
@@ -45,9 +41,9 @@ async def test_create_update_and_tools(toolbox):
     assert set(result["changed"]) == {"turn_taking.interruption_min_words", "tts.voice"}
 
     # Invalid changes are rejected with readable details, and nothing is saved.
-    bad = await toolbox.update_agent(agent_id, {"stt": {"provider": "sarvam", "model": "auto"}})
-    assert bad["error"] == "invalid config" and any("stt.model" in d for d in bad["details"])
-    bad = await toolbox.update_agent(agent_id, {"turn_taking": {"eot_threshold": 5}})
+    bad = await toolbox.update_agent(agent_id, {"tts": {"voice": "nobody"}})
+    assert bad["error"] == "invalid config" and any("tts.voice" in d for d in bad["details"])
+    bad = await toolbox.update_agent(agent_id, {"turn_taking": {"vad_stop_secs": 5}})
     assert bad["error"] == "invalid config"
     assert (await toolbox.get_agent(agent_id))["version"] == 2
 
@@ -105,7 +101,7 @@ async def test_scoped_toolbox_stays_inside_the_open_agent(toolbox):
     # Its own agent works, with or without the id spelled out.
     assert (await scoped.call("get_agent", {}))["id"] == mine
     assert (await scoped.call("update_agent", {"agent_id": mine, "changes": {"agent_name": "Asha"}}))["ok"]
-    assert "error" not in await scoped.call("get_catalog", {"stage": "tts"})
+    assert "error" not in await scoped.call("list_voices", {})
     assert {a["agent_id"] for a in scoped.actions} == {mine}
 
 

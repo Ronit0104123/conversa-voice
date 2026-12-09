@@ -22,38 +22,54 @@ class _Base(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
 
-# ── Speech-to-text ────────────────────────────────────────────────────────────
+# ── Voice stack ───────────────────────────────────────────────────────────────
+# Every agent speaks Hinglish on the same stack (config/models.yaml): Sarvam
+# Saaras v4 STT, OpenAI gpt-4.1-mini, Sarvam Bulbul v3 TTS. The provider fields
+# stay in the document so a call record says what ran; anything else stored by
+# an older build is reset to the stack.
+
+def _fixed(value: str):
+    def coerce(cls, v):
+        return value
+    return field_validator("provider", mode="before")(classmethod(coerce))
+
+
 class STTConfig(_Base):
-    # deepgram_flux | deepgram | sarvam   (see GET /api/catalog)
-    provider: str = "deepgram_flux"
-    model: Optional[str] = None  # None → provider default from config/models.yaml
-    language: Optional[str] = None  # e.g. "en", "en-IN", "hi-IN", "multi"
+    provider: Literal["sarvam"] = "sarvam"
     # Words/names the recognizer should favour (product names, people, jargon).
     keyterms: List[str] = Field(default_factory=list)
-    # Sarvam only. "codemix" keeps Hinglish as spoken: Hindi in Devanagari,
-    # English words in Latin script.
-    mode: Optional[Literal["transcribe", "codemix", "translit", "verbatim", "translate"]] = None
+
+    _provider = _fixed("sarvam")
 
 
-# ── Language model ────────────────────────────────────────────────────────────
 class LLMConfig(_Base):
-    # ollama | groq | anthropic | openai | google
-    provider: str = "ollama"
-    model: Optional[str] = None
+    provider: Literal["openai"] = "openai"
+    model: Literal["gpt-4.1-mini"] = "gpt-4.1-mini"
     temperature: Optional[float] = Field(default=None, ge=0, le=2)
     max_tokens: int = Field(default=400, ge=32, le=4096)
-    # low | medium | high — only for reasoning models (gpt-oss, o-series).
-    reasoning_effort: Optional[Literal["low", "medium", "high"]] = "low"
+
+    _provider = _fixed("openai")
+
+    @field_validator("model", mode="before")
+    @classmethod
+    def _model(cls, v):
+        return "gpt-4.1-mini"
 
 
-# ── Text-to-speech ────────────────────────────────────────────────────────────
 class TTSConfig(_Base):
-    # sarvam | deepgram_flux | deepgram | cartesia | elevenlabs | inworld
-    provider: str = "sarvam"
-    model: Optional[str] = None
-    voice: Optional[str] = None  # voice name / id; None → provider default
-    language: Optional[str] = None
+    provider: Literal["sarvam"] = "sarvam"
+    voice: Optional[str] = None  # a Bulbul v3 voice id; None → ritu
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
+
+    _provider = _fixed("sarvam")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy(cls, data):
+        # A voice or speed from another provider means nothing to Bulbul.
+        if isinstance(data, dict) and data.get("provider") not in (None, "sarvam"):
+            return {"provider": "sarvam"}
+        return data
 
 
 # ── Turn-taking & interruptions ───────────────────────────────────────────────
@@ -69,21 +85,25 @@ class TurnTakingConfig(_Base):
     mute_during_tool_calls: bool = True
 
     # How the agent decides the caller has finished their turn:
-    #   auto       — "stt" when the STT detects turns itself (Deepgram Flux), else "smart_turn"
-    #   stt        — the STT's own end-of-turn model (Deepgram Flux only)
+    #   auto       — Smart Turn
     #   smart_turn — Pipecat Smart Turn v3 (small model bundled with Pipecat, runs on CPU)
     #   silence    — end the turn after `silence_timeout_secs` of silence
-    end_of_turn: Literal["auto", "stt", "smart_turn", "silence"] = "auto"
+    end_of_turn: Literal["auto", "smart_turn", "silence"] = "auto"
     silence_timeout_secs: float = Field(default=0.8, ge=0.2, le=5.0)
-    # Deepgram Flux end-of-turn confidence: lower = snappier, higher = fewer cut-offs.
-    eot_threshold: float = Field(default=0.7, ge=0.5, le=0.9)
-    # Deepgram Flux: force end of turn after this much silence, even if unsure.
-    eot_timeout_ms: int = Field(default=5000, ge=500, le=10000)
+    # Smart Turn: when the model thinks the caller hasn't finished, the longest
+    # silence it waits through before ending the turn anyway. Pipecat's 3 s
+    # default made every misjudged Hindi turn feel stuck.
+    smart_turn_max_wait_secs: float = Field(default=1.0, ge=0.5, le=3.0)
 
     # Voice activity detection (Silero).
     vad_confidence: float = Field(default=0.7, ge=0.3, le=0.95)
     vad_start_secs: float = Field(default=0.2, ge=0.05, le=1.0)
     vad_stop_secs: float = Field(default=0.2, ge=0.1, le=2.0)
+
+    @field_validator("end_of_turn", mode="before")
+    @classmethod
+    def _no_stt_turns(cls, v):
+        return "auto" if v == "stt" else v  # Sarvam doesn't detect turns itself
 
 
 # ── Call behaviour ────────────────────────────────────────────────────────────

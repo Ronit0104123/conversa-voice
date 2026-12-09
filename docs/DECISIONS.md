@@ -163,3 +163,15 @@ framework would add a layer to every turn and hide the request we're trying to
 keep under a second. If an agent ever needs real multi-step flows (for
 example identity check → payment → escalation), the plan is explicit stages
 in the config, each with its own prompt and tools, run by the same runtime.
+
+## 19. One fixed Hinglish stack
+Agents used to pick from many STT, LLM and TTS providers. In an audit with a
+real call to every option, several failed (models retired, credits run out,
+voices that didn't exist), and the Studio was offering choices nobody had
+tested. Conversa now builds Hinglish agents only, on the stack that won the
+benchmark on Hinglish phone audio: Sarvam Saaras v4 in codemix mode for
+speech-to-text, OpenAI gpt-4.1-mini, and Sarvam Bulbul v3 for the voice. One
+Sarvam key covers both speech stages, and every option the Studio shows (the
+Bulbul voices) is checked against the live API. Sarvam doesn't detect end of
+turn, so Smart Turn v3 does, with its wait when unsure capped at 1 s. Older
+agent documents are moved onto the stack when they load.

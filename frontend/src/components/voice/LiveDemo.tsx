@@ -5,8 +5,9 @@ import { LiveCall, type CallSuggestion } from "./LiveCall";
 import { VoiceProvider } from "./VoiceProvider";
 
 const DEMO_SUGGESTIONS: CallSuggestion[] = [
-  { label: "Ask", say: "“What does Conversa do?”" },
-  { label: "Book", say: "“Book me a table for two tomorrow evening”" },
+  { label: "Confirm", say: "“हाँ, confirm कर दो”" },
+  { label: "Reschedule", say: "“Thursday नहीं, Saturday को भेज दो”" },
+  { label: "Switch language", say: "answer in English" },
   { label: "Interrupt", say: "talk over her mid-sentence" },
 ];
 

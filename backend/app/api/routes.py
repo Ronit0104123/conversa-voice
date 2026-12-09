@@ -25,7 +25,7 @@ from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_k
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.analysis import analyze_call
-from app.api import campaigns, copilot, demo_tools, playground, telephony
+from app.api import campaigns, copilot, demo_tools, public, telephony
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -59,25 +59,16 @@ def _defaults(service: str, provider: str) -> Dict[str, Any]:
 
 def resolved_stack(config: AgentConfig) -> Dict[str, Dict[str, Any]]:
     """The agent's providers with models.yaml defaults filled in (no secrets)."""
-    stt, llm, tts = _defaults("stt", config.stt.provider), _defaults("llm", config.llm.provider), _defaults("tts", config.tts.provider)
+    stt, tts = _defaults("stt", config.stt.provider), _defaults("tts", config.tts.provider)
     return {
-        "stt": {
-            "provider": config.stt.provider,
-            "model": config.stt.model or stt.get("model"),
-            "language": config.stt.language or stt.get("language"),
-        },
-        "llm": {"provider": config.llm.provider, "model": config.llm.model or llm.get("model")},
-        "tts": {
-            "provider": config.tts.provider,
-            "model": config.tts.model or tts.get("model"),
-            "voice": config.tts.voice or tts.get("voice") or tts.get("voice_id"),
-            "language": config.tts.language or tts.get("language"),
-        },
+        "stt": {"provider": config.stt.provider, "model": stt.get("model"), "language": stt.get("language")},
+        "llm": {"provider": config.llm.provider, "model": config.llm.model},
+        "tts": {"provider": config.tts.provider, "model": tts.get("model"), "voice": config.tts.voice or tts.get("voice"), "language": tts.get("language")},
     }
 
 
 def _stack_labels(config: AgentConfig) -> Dict[str, str]:
-    """Compact one-line labels for the agent list: "ollama:gpt-oss:120b-cloud"."""
+    """Compact one-line labels for the agent list: "openai:gpt-4.1-mini"."""
     s = resolved_stack(config)
 
     def label(provider: str, detail: Optional[str]) -> str:
@@ -381,6 +372,7 @@ async def get_call(call_id: str, request: Request):
         ],
         "latency": latency,
         "turn_latencies_ms": metrics.get("user_to_bot_ms") or [],
+        "turn_breakdowns": metrics.get("turn_breakdowns") or [],
         "usage": call.usage or {},
         "analysis": call.analysis,
     }
@@ -428,11 +420,11 @@ async def stats(agent_id: Optional[str] = None):
 
 
 # One router for the app to mount (app/server.py, app/api/main.py): the /api
-# routes above plus the public built-in demo tools and the landing-page playground.
+# routes above plus the public built-in demo tools and the landing page's public data.
 router = APIRouter()
 router.include_router(api)
 router.include_router(demo_tools.router)
-router.include_router(playground.router)
+router.include_router(public.router)
 router.include_router(copilot.router)
 router.include_router(campaigns.router)
 router.include_router(telephony.router)

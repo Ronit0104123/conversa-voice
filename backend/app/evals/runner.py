@@ -123,7 +123,6 @@ async def run_scenario(
     *,
     max_turns: int,
     chat_fn: ChatFn = llm.chat,
-    caller_provider: Optional[str] = None,
     caller_model: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> RunResult:
@@ -134,7 +133,6 @@ async def run_scenario(
         variables=scenario.variables,
         max_turns=max_turns,
         chat_fn=chat_fn,
-        caller_provider=caller_provider,
         caller_model=caller_model,
         tool_transport=transport,
         call_id=f"eval-{scenario.id}-{run}",
@@ -167,23 +165,14 @@ async def run_suite(
     only: Optional[List[str]] = None,
     concurrency: int = 3,
     chat_fn: ChatFn = llm.chat,
-    caller_provider: Optional[str] = None,
     caller_model: Optional[str] = None,
-    agent_provider: Optional[str] = None,
-    agent_model: Optional[str] = None,
     on_result=None,
 ) -> SuiteReport:
     config, agent_label = await resolve_config(suite)
-    if agent_provider or agent_model:
-        # Same agent on a different model, for comparing models on one suite.
-        llm_config = config.llm.model_copy(
-            update={"provider": agent_provider or config.llm.provider, "model": agent_model or None}
-        )
-        config = config.model_copy(update={"llm": llm_config})
     report = SuiteReport(
         suite=suite.suite,
         agent=agent_label,
-        model=f"{config.llm.provider}:{config.llm.model or llm.default_model(config.llm.provider)}",
+        model=f"{config.llm.provider}:{config.llm.model}",
     )
     scenarios = [s for s in suite.scenarios if not only or s.id in only]
     gate = asyncio.Semaphore(concurrency)
@@ -197,7 +186,6 @@ async def run_suite(
                 run,
                 max_turns=suite.max_turns,
                 chat_fn=chat_fn,
-                caller_provider=caller_provider,
                 caller_model=caller_model,
                 transport=transport,
             )

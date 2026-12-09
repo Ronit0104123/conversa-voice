@@ -17,62 +17,43 @@ from pathlib import Path
 import httpx
 from dotenv import dotenv_values
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 REPO = Path(__file__).resolve().parents[2]
 ENV = REPO / ".env"
 EXAMPLE = REPO / ".env.example"
 
 PROVIDERS = [
     {
-        "env": "DEEPGRAM_API_KEY",
-        "name": "Deepgram — speech-to-text + voice (Flux)",
-        "url": "https://console.deepgram.com/signup",
-        "how": "Sign up (Google login works) → API Keys → Create Key. $200 free credit, no card.",
+        "env": "SARVAM_API_KEY",
+        "name": "Sarvam — speech-to-text (Saaras v4) and voice (Bulbul v3)",
+        "url": "https://dashboard.sarvam.ai",
+        "how": "Sign up → API Keys. Starter credit on signup.",
         "required": True,
     },
     {
-        "env": "GROQ_API_KEY",
-        "name": "Groq — optional faster free LLM (set LLM_PROVIDER=groq)",
-        "url": "https://console.groq.com/keys",
-        "how": "Sign up → API Keys → Create. Free tier, no card.",
-        "required": False,
+        "env": "OPENAI_API_KEY",
+        "name": "OpenAI — language model (gpt-4.1-mini)",
+        "url": "https://platform.openai.com/api-keys",
+        "how": "Sign in → API keys → Create new secret key.",
+        "required": True,
     },
-    {
-        "env": "SARVAM_API_KEY",
-        "name": "Sarvam — optional Hindi/Indian voices (STT_PROVIDER=sarvam TTS_PROVIDER=sarvam)",
-        "url": "https://dashboard.sarvam.ai",
-        "how": "Sign up → API Keys. Free signup credit.",
-        "required": False,
-    },
-]
-OPTIONAL_PAID = [
-    {"env": "ANTHROPIC_API_KEY", "name": "Anthropic (paid upgrade)", "required": False},
-    {"env": "CARTESIA_API_KEY", "name": "Cartesia (paid upgrade)", "required": False},
 ]
 
 
 def verify(env: str, key: str) -> tuple[bool | None, str]:
     """True = valid, False = rejected, None = couldn't tell (network etc.)."""
     try:
-        if env == "ANTHROPIC_API_KEY":
-            r = httpx.get(
-                "https://api.anthropic.com/v1/models",
-                headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+        if env == "SARVAM_API_KEY":
+            # A one-word synthesis: 402 means the key works but has no credits left.
+            r = httpx.post(
+                "https://api.sarvam.ai/text-to-speech",
+                headers={"api-subscription-key": key},
+                json={"text": "हाँ", "target_language_code": "hi-IN", "speaker": "ritu", "model": "bulbul:v3"},
                 timeout=15,
             )
-        elif env == "DEEPGRAM_API_KEY":
-            r = httpx.get("https://api.deepgram.com/v1/projects", headers={"Authorization": f"Token {key}"}, timeout=15)
-        elif env == "GROQ_API_KEY":
-            r = httpx.get("https://api.groq.com/openai/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=15)
-        elif env == "SARVAM_API_KEY":
-            return (True, "saved (verified on first call)") if key else (False, "not set")
-        elif env == "CARTESIA_API_KEY":
-            r = httpx.get(
-                "https://api.cartesia.ai/voices",
-                headers={"X-API-Key": key, "Cartesia-Version": "2025-04-16"},
-                timeout=15,
-            )
+            if r.status_code == 402:
+                return False, "valid, but out of credits (top up at dashboard.sarvam.ai)"
+        elif env == "OPENAI_API_KEY":
+            r = httpx.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=15)
         else:
             return None, "no check available"
     except httpx.HTTPError as e:
@@ -107,11 +88,7 @@ def main() -> int:
     all_ok = True
 
     print("\nConversa voice stack — API keys\n" + "─" * 34)
-    from app.config import ollama_available
-
-    print(("✓" if ollama_available() else "✗") + " LLM: gpt-oss-120b via Ollama Cloud (free) — " +
-          ("Ollama app running" if ollama_available() else "start the Ollama app and run `ollama signin`"))
-    for p in PROVIDERS + [q for q in OPTIONAL_PAID if current.get(q["env"])]:
+    for p in PROVIDERS:
         key = current.get(p["env"], "")
         status, msg = verify(p["env"], key) if key else (False, "not set")
         mark = {True: "✓", False: "✗", None: "?"}[status]

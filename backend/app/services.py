@@ -4,8 +4,9 @@ Conversa — service factory.
 Builds the Pipecat STT / LLM / TTS services for one call from the agent's
 config. This is the ONLY place where provider-specific Pipecat imports happen.
 
-Settings = config/models.yaml provider defaults, overridden by whatever the
-agent sets (model, language, keyterms, voice, speed, temperature, …).
+Every agent runs on the fixed stack in config/models.yaml (Sarvam Saaras v4,
+OpenAI gpt-4.1-mini, Sarvam Bulbul v3); the agent sets keyterms, voice, speed
+and temperature.
 
 Mode resolution (config.provider_mode): `auto` uses a live provider when its
 API key is present and falls back to the mock otherwise, so a call always
@@ -14,24 +15,20 @@ recorded on the call (BuiltServices.record_stack).
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, Optional, TypeVar
 
 import structlog
 from pipecat.processors.frame_processor import FrameProcessor
 
-from app.agents.schema import AgentConfig, LLMConfig, STTConfig, TTSConfig, TurnTakingConfig
-from app.config import get_app_config, get_models_config, get_secrets, ollama_host, provider_mode
+from app.agents.schema import AgentConfig, LLMConfig, STTConfig, TTSConfig
+from app.config import get_app_config, get_models_config, get_secrets, provider_mode
 from app.mock.llm import MockLLMService
 from app.mock.stt import MockSTTService
 from app.mock.tts import MockTTSService
 
 logger = structlog.get_logger(__name__)
 T = TypeVar("T")
-
-# STT providers that decide end of turn themselves.
-TURN_DETECTING_STT = {"deepgram_flux"}
 
 
 @dataclass
@@ -50,8 +47,6 @@ class BuiltServices:
     stt: FrameProcessor
     llm: FrameProcessor
     tts: FrameProcessor
-    # True when the STT does its own end-of-turn detection (Deepgram Flux).
-    stt_owns_turns: bool
     choices: Dict[str, ServiceChoice] = field(default_factory=dict)
 
     @property
@@ -118,253 +113,84 @@ def _defaults(service: str, provider: str) -> Dict[str, Any]:
     return dict(get_models_config().provider_config(service, provider) or {})
 
 
-# ── STT ───────────────────────────────────────────────────────────────────────
+# ── STT: Sarvam Saaras ────────────────────────────────────────────────────────
 
-def stt_settings(cfg: STTConfig, turns: TurnTakingConfig) -> Dict[str, Any]:
-    """models.yaml defaults for the agent's STT provider + the agent's overrides."""
+def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
+    """models.yaml defaults + the agent's keyterms."""
     merged = _defaults("stt", cfg.provider)
-    if cfg.model:
-        merged["model"] = cfg.model
-    if cfg.language:
-        merged["language"] = cfg.language
-    if cfg.mode:
-        merged["mode"] = cfg.mode
     merged["keyterms"] = [t.strip() for t in cfg.keyterms if t and t.strip()]
-    if cfg.provider == "deepgram_flux":
-        merged["eot_threshold"] = turns.eot_threshold
-        merged["eot_timeout_ms"] = turns.eot_timeout_ms
-        merged["should_interrupt"] = turns.interruptions_enabled
     return merged
 
 
-def _flux_language_hints(language: Optional[str]) -> Optional[list]:
-    """Flux takes language hints (multilingual model only), as Pipecat Languages."""
-    if not language or language in ("multi", "auto"):
-        return None
-    from pipecat.transcriptions.language import Language
+def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
+    from app.agent.sarvam_stt import PrerollSarvamSTTService
 
-    try:
-        return [Language(language)]
-    except ValueError:
-        return None
-
-
-def build_stt(provider: str, cfg: Dict[str, Any]) -> tuple[FrameProcessor, bool]:
-    keyterms: List[str] = cfg.get("keyterms") or []
-    if provider == "deepgram_flux":
-        from pipecat.services.deepgram.flux.stt import DeepgramFluxSTTService
-
-        settings: Dict[str, Any] = dict(model=cfg.get("model") or "flux-general-en", keyterm=keyterms)
-        for k in ("eot_threshold", "eot_timeout_ms"):
-            if cfg.get(k) is not None:
-                settings[k] = cfg[k]
-        if settings["model"] == "flux-general-multi" and (hints := _flux_language_hints(cfg.get("language"))):
-            settings["language_hints"] = hints
-        return (
-            DeepgramFluxSTTService(
-                api_key=_key(provider),
-                settings=DeepgramFluxSTTService.Settings(**settings),
-                # No eager end of turn: speculative replies to callers who pause
-                # mid-sentence stack up into double answers.
-                enable_eager_end_of_turn=False,
-                should_interrupt=bool(cfg.get("should_interrupt", True)),
-                mip_opt_out=True,
-            ),
-            True,
-        )
-    if provider == "deepgram":
-        from pipecat.services.deepgram.stt import DeepgramSTTService
-
-        settings = dict(model=cfg.get("model") or "nova-3", language=cfg.get("language") or "en-US", smart_format=True)
-        if keyterms:
-            settings["keyterm"] = keyterms
-        return DeepgramSTTService(api_key=_key(provider), settings=DeepgramSTTService.Settings(**settings)), False
-    if provider == "sarvam":
-        from pipecat.services.sarvam.stt import SarvamRealtimeSTTService
-
-        # Manual endpointing: our VAD + turn detection decide when the caller has
-        # finished, and Sarvam transcribes the whole utterance in one piece
-        # (its own server-side VAD split sentences and dropped words at the cuts).
-        settings = dict(
-            model=cfg.get("model") or "saaras:v3-realtime",
-            language_code=cfg.get("language") or "en-IN",
-            stream_type=cfg.get("stream_type", "balanced"),
-        )
-        if cfg.get("mode"):
-            settings["mode"] = cfg["mode"]
-        if keyterms:
-            settings["prompt"] = f"Words likely to come up: {', '.join(keyterms)}."
-        return (
-            SarvamRealtimeSTTService(
-                api_key=_key(provider),
-                endpointing="manual",
-                prefix_padding_ms=int(cfg.get("prefix_padding_ms", 300)),
-                settings=SarvamRealtimeSTTService.Settings(**settings),
-            ),
-            False,
-        )
-    raise ValueError(f"Unsupported STT provider: {provider}")
+    # Manual endpointing: our VAD + turn detection decide when the caller has
+    # finished, and Sarvam transcribes the whole utterance in one piece (its
+    # own server-side VAD split sentences and dropped words at the cuts). The
+    # pre-roll replays the speech the VAD needed to hear before it fired.
+    settings: Dict[str, Any] = dict(
+        model=cfg.get("model") or "saaras:v4",
+        language_code=cfg.get("language") or "hi-IN",
+        stream_type=cfg.get("stream_type", "balanced"),
+        mode=cfg.get("mode") or "codemix",
+    )
+    if cfg.get("keyterms"):
+        settings["prompt"] = f"Words likely to come up: {', '.join(cfg['keyterms'])}."
+    return PrerollSarvamSTTService(
+        api_key=_key(provider),
+        endpointing="manual",
+        preroll_ms=int(cfg.get("preroll_ms", 500)),
+        settings=PrerollSarvamSTTService.Settings(**settings),
+    )
 
 
-# ── LLM ───────────────────────────────────────────────────────────────────────
-
-# Models that accept a reasoning_effort parameter (others reject it).
-_REASONING_MODEL = re.compile(r"(gpt-oss|^o\d|/o\d|gpt-5)", re.I)
-
+# ── LLM: OpenAI ───────────────────────────────────────────────────────────────
 
 def llm_settings(cfg: LLMConfig) -> Dict[str, Any]:
     merged = _defaults("llm", cfg.provider)
-    if cfg.model:
-        merged["model"] = cfg.model
+    merged["model"] = cfg.model
     merged["max_tokens"] = cfg.max_tokens
     if cfg.temperature is not None:
         merged["temperature"] = cfg.temperature
-    if cfg.reasoning_effort:
-        merged["reasoning_effort"] = cfg.reasoning_effort
-    if not _REASONING_MODEL.search(str(merged.get("model") or "")):
-        merged.pop("reasoning_effort", None)
     return merged
 
 
 def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> FrameProcessor:
-    max_tokens = int(cfg.get("max_tokens", 400))
-    temperature = float(cfg["temperature"]) if cfg.get("temperature") is not None else None
-    effort = cfg.get("reasoning_effort")
-    if provider in ("ollama", "groq", "openai"):
-        if provider == "ollama":
-            from pipecat.services.ollama.llm import OLLamaLLMService as Service
+    from pipecat.services.openai.llm import OpenAILLMService
 
-            kwargs: Dict[str, Any] = {"base_url": f"{ollama_host()}/v1"}
-            default_model = "gpt-oss:120b-cloud"
-        elif provider == "groq":
-            from pipecat.services.groq.llm import GroqLLMService as Service
-
-            kwargs = {"api_key": _key(provider)}
-            default_model = "openai/gpt-oss-120b"
-        else:
-            from pipecat.services.openai.llm import OpenAILLMService as Service
-
-            kwargs = {"api_key": _key(provider)}
-            default_model = "gpt-4.1"
-        settings: Dict[str, Any] = dict(
-            model=cfg.get("model") or default_model,
-            max_completion_tokens=max_tokens,
-            system_instruction=system_instruction,
-        )
-        if temperature is not None:
-            settings["temperature"] = temperature
-        if effort:
-            if provider == "groq":
-                settings["reasoning_effort"] = effort
-            else:
-                settings["extra"] = {"reasoning_effort": effort}
-        return Service(settings=Service.Settings(**settings), **kwargs)
-    if provider in ("anthropic", "anthropic_sonnet"):
-        from pipecat.services.anthropic.llm import AnthropicLLMService
-
-        settings = dict(
-            model=cfg.get("model") or "claude-haiku-4-5",
-            max_tokens=max_tokens,
-            enable_prompt_caching=bool(cfg.get("enable_prompt_caching", True)),
-            system_instruction=system_instruction,
-        )
-        if temperature is not None:
-            settings["temperature"] = temperature
-        return AnthropicLLMService(
-            api_key=_key(provider), settings=AnthropicLLMService.Settings(**settings), retry_on_timeout=True
-        )
-    if provider == "google":
-        from pipecat.services.google.llm import GoogleLLMService
-
-        settings = dict(
-            model=cfg.get("model") or "gemini-3.6-flash", max_tokens=max_tokens, system_instruction=system_instruction
-        )
-        if temperature is not None:
-            settings["temperature"] = temperature
-        return GoogleLLMService(api_key=_key(provider), settings=GoogleLLMService.Settings(**settings))
-    raise ValueError(f"Unsupported LLM provider: {provider}")
+    settings: Dict[str, Any] = dict(
+        model=cfg.get("model") or "gpt-4.1-mini",
+        max_completion_tokens=int(cfg.get("max_tokens", 400)),
+        system_instruction=system_instruction,
+    )
+    if cfg.get("temperature") is not None:
+        settings["temperature"] = float(cfg["temperature"])
+    return OpenAILLMService(api_key=_key(provider), settings=OpenAILLMService.Settings(**settings))
 
 
-# ── TTS ───────────────────────────────────────────────────────────────────────
+# ── TTS: Sarvam Bulbul ────────────────────────────────────────────────────────
 
 def tts_settings(cfg: TTSConfig) -> Dict[str, Any]:
     merged = _defaults("tts", cfg.provider)
-    if "voice_id" in merged and "voice" not in merged:
-        merged["voice"] = merged.pop("voice_id")
-    if cfg.model:
-        merged["model"] = cfg.model
     if cfg.voice:
         merged["voice"] = cfg.voice
-    if cfg.language:
-        merged["language"] = cfg.language
     merged["speed"] = cfg.speed
     return merged
 
 
 def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
+    from pipecat.services.sarvam.tts import SarvamTTSService
+
+    settings: Dict[str, Any] = dict(
+        model=cfg.get("model") or "bulbul:v3",
+        language=cfg.get("language") or "hi-IN",
+        voice=cfg.get("voice") or "ritu",
+    )
     speed = float(cfg.get("speed") or 1.0)
-    custom_speed = abs(speed - 1.0) > 1e-6  # only send a speed the agent changed
-    voice = cfg.get("voice")
-    if provider == "sarvam":
-        from pipecat.services.sarvam.tts import SarvamTTSService
-
-        settings: Dict[str, Any] = dict(model=cfg.get("model") or "bulbul:v3", language=cfg.get("language") or "en-IN")
-        if voice:
-            settings["voice"] = voice
-        if custom_speed:
-            settings["pace"] = _clamp(speed, 0.5, 2.0)
-        return SarvamTTSService(api_key=_key(provider), settings=SarvamTTSService.Settings(**settings))
-    if provider == "deepgram_flux":
-        from pipecat.services.deepgram.flux.tts import DeepgramFluxTTSService
-        from pipecat.services.tts_service import TextAggregationMode
-
-        settings = dict(voice=voice or "flux-heather-en")
-        if custom_speed:
-            settings["speed"] = round(_clamp(speed, 0.5, 1.5) / 0.05) * 0.05  # Flux steps of 0.05
-        return DeepgramFluxTTSService(
-            api_key=_key(provider),
-            mip_opt_out=True,
-            # Whole sentences give smooth, natural prosody; raw token streaming
-            # sounds choppy when the LLM streams in bursts.
-            text_aggregation_mode=TextAggregationMode.SENTENCE
-            if cfg.get("aggregation", "sentence") == "sentence"
-            else TextAggregationMode.TOKEN,
-            settings=DeepgramFluxTTSService.Settings(**settings),
-        )
-    if provider == "deepgram":
-        from pipecat.services.deepgram.tts import DeepgramTTSService
-
-        settings = dict(voice=voice or "aura-2-thalia-en")
-        if custom_speed:
-            settings["speed"] = _clamp(speed, 0.7, 1.5)
-        return DeepgramTTSService(api_key=_key(provider), settings=DeepgramTTSService.Settings(**settings))
-    if provider == "cartesia":
-        from pipecat.services.cartesia.tts import CartesiaTTSService, GenerationConfig
-
-        return CartesiaTTSService(
-            api_key=_key(provider),
-            settings=CartesiaTTSService.Settings(
-                voice=voice,
-                model=cfg.get("model") or "sonic-3.6",
-                language=cfg.get("language") or "en",
-                generation_config=GenerationConfig(speed=_clamp(speed, 0.6, 1.5)),
-            ),
-        )
-    if provider == "elevenlabs":
-        from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
-
-        settings = dict(voice=voice, model=cfg.get("model") or "eleven_flash_v2_5")
-        if custom_speed:
-            settings["speed"] = _clamp(speed, 0.7, 1.2)
-        return ElevenLabsTTSService(api_key=_key(provider), settings=ElevenLabsTTSService.Settings(**settings))
-    if provider == "inworld":
-        from pipecat.services.inworld.tts import InworldTTSService
-
-        settings = dict(voice=voice or "Ashley", model=cfg.get("model") or "inworld-tts-2")
-        if custom_speed:
-            settings["speaking_rate"] = _clamp(speed, 0.5, 1.5)
-        return InworldTTSService(api_key=_key(provider), settings=InworldTTSService.Settings(**settings))
-    raise ValueError(f"Unsupported TTS provider: {provider}")
+    if abs(speed - 1.0) > 1e-6:  # only send a pace the agent changed
+        settings["pace"] = _clamp(speed, 0.5, 2.0)
+    return SarvamTTSService(api_key=_key(provider), settings=SarvamTTSService.Settings(**settings))
 
 
 # ── Assembly ──────────────────────────────────────────────────────────────────
@@ -432,13 +258,12 @@ def build_services(config: AgentConfig, system_prompt: str) -> BuiltServices:
         choices["llm"] = ServiceChoice(llm_req, llm_req, llm_cfg.get("model"))
 
     stt_req = config.stt.provider
-    stt_cfg = stt_settings(config.stt, config.turn_taking)
-    built_stt = _live("stt", stt_req, lambda: build_stt(stt_req, stt_cfg))
-    if built_stt is None:
-        stt, owns_turns = _mock_stt(scripted=choices["llm"].mode == "mock"), False
+    stt_cfg = stt_settings(config.stt)
+    stt = _live("stt", stt_req, lambda: build_stt(stt_req, stt_cfg))
+    if stt is None:
+        stt = _mock_stt(scripted=choices["llm"].mode == "mock")
         choices["stt"] = ServiceChoice("mock", stt_req, "mock", mode="mock")
     else:
-        stt, owns_turns = built_stt
         choices["stt"] = ServiceChoice(stt_req, stt_req, stt_cfg.get("model"))
 
     tts_req = config.tts.provider
@@ -451,5 +276,5 @@ def build_services(config: AgentConfig, system_prompt: str) -> BuiltServices:
         choices["tts"] = ServiceChoice(tts_req, tts_req, tts_cfg.get("model"), voice=tts_cfg.get("voice"))
 
     return BuiltServices(
-        stt=stt, llm=llm, tts=tts, stt_owns_turns=owns_turns, choices={k: choices[k] for k in ("stt", "llm", "tts")}
+        stt=stt, llm=llm, tts=tts, choices={k: choices[k] for k in ("stt", "llm", "tts")}
     )

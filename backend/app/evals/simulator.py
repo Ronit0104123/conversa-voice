@@ -27,7 +27,7 @@ from app.agents.schema import AgentConfig
 ChatFn = Callable[..., Awaitable[llm.ChatResult]]
 
 HANGUP = "[HANGUP]"
-# Reasoning models sometimes return no text; ask the caller again this many times in all.
+# The caller model occasionally returns no text; ask again this many times in all.
 CALLER_ATTEMPTS = 3
 
 
@@ -138,7 +138,6 @@ class Simulation:
         variables: Optional[Dict[str, str]] = None,
         max_turns: int = 12,
         chat_fn: ChatFn = llm.chat,
-        caller_provider: Optional[str] = None,
         caller_model: Optional[str] = None,
         tool_transport: Optional[httpx.AsyncBaseTransport] = None,
         call_id: str = "eval",
@@ -148,8 +147,7 @@ class Simulation:
         self.overrides = variables or {}
         self.max_turns = max_turns
         self.chat = chat_fn
-        self.caller_provider = caller_provider or config.llm.provider
-        self.caller_model = caller_model or (config.llm.model if self.caller_provider == config.llm.provider else None)
+        self.caller_model = caller_model or config.llm.model
         self.tool_transport = tool_transport
         self.call = {
             "id": call_id,
@@ -187,11 +185,10 @@ class Simulation:
         for _ in range(CALLER_ATTEMPTS):
             reply = await self.chat(
                 messages,
-                provider=self.caller_provider,
+                provider=self.config.llm.provider,
                 model=self.caller_model,
                 max_tokens=600,
                 temperature=0.7,
-                reasoning_effort="low",
             )
             text = reply.content.strip().strip('"')
             # Hanging up before saying a word tests nothing; ask again.
@@ -258,7 +255,6 @@ class Simulation:
                 tools=self.tools or None,
                 max_tokens=self.config.llm.max_tokens,
                 temperature=self.config.llm.temperature,
-                reasoning_effort=self.config.llm.reasoning_effort,
             )
             self.conversation.agent_latencies_ms.append(reply.latency_ms)
             if not reply.tool_calls:

@@ -1,8 +1,7 @@
-"""Public playground + read-only Studio: limits, validation, no secrets."""
+"""Public landing-page data + read-only Studio: no secrets, masked callers."""
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.api import playground
 from app.api.main import app
 from app.core.store import CallRepo, init_db
 
@@ -12,7 +11,6 @@ pytestmark = pytest.mark.db
 @pytest.fixture
 async def client(monkeypatch):
     monkeypatch.delenv("ADMIN_TOKEN", raising=False)
-    playground._hits.clear()
     await init_db()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         yield ac
@@ -20,7 +18,7 @@ async def client(monkeypatch):
 
 async def test_public_reference_data(client):
     catalog = (await client.get("/api/public/catalog")).json()
-    assert {"stt", "llm", "tts"} <= set(catalog)
+    assert [catalog[s]["id"] for s in ("stt", "llm", "tts")] == ["sarvam", "openai", "sarvam"]
     assert "api_key" not in str(catalog).lower()
     templates = (await client.get("/api/public/templates")).json()["templates"]
     assert {t["id"] for t in templates} >= {"blank", "customer_support"}
@@ -32,30 +30,6 @@ async def test_latency_aggregates_skip_skipped_stages(client):
     assert body["calls"] >= 1
     assert body["median_ms"]["llm_ttfb"] > 0
     assert body["median_ms"].get("stt_ttfb", 1) > 0  # zero (skipped) samples are ignored
-
-
-async def test_tts_validation_and_missing_key(client):
-    assert (await client.post("/api/playground/tts", json={"text": ""})).status_code == 422
-    assert (await client.post("/api/playground/tts", json={"text": "x" * 281})).status_code == 422
-    # Tests run without provider keys → a clear 503, never a crash.
-    assert (await client.post("/api/playground/tts", json={"text": "hi"})).status_code == 503
-
-
-async def test_stt_rejects_empty_audio(client):
-    r = await client.post("/api/playground/stt", files={"audio": ("a.wav", b"", "audio/wav")}, data={"provider": "sarvam"})
-    assert r.status_code == 413
-
-
-async def test_rate_limit(client, monkeypatch):
-    monkeypatch.setitem(playground._LIMITS, "tts", 2)
-    codes = [(await client.post("/api/playground/tts", json={"text": "hi"})).status_code for _ in range(3)]
-    assert codes == [503, 503, 429]
-
-
-async def test_chat_validation(client):
-    assert (await client.post("/api/playground/chat", json={"messages": []})).status_code == 422
-    too_long = {"messages": [{"role": "user", "content": "x" * 601}]}
-    assert (await client.post("/api/playground/chat", json=too_long)).status_code == 422
 
 
 async def test_public_read_only_studio(monkeypatch):

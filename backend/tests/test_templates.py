@@ -30,7 +30,7 @@ def test_template_ids_are_unique_and_copies_are_private():
 def test_cod_template():
     config = get_template("cod_confirmation")["config"]
     assert [t.name for t in config.tools] == ["update_order"]
-    assert config.stt.provider == "sarvam" and config.stt.mode == "codemix" and config.tts.language == "hi-IN"
+    assert config.stt.provider == "sarvam" and config.tts.voice == "ritu"
     assert config.analysis.enabled and config.analysis.outcome_field == "disposition"
     assert {"customer_name", "order_id", "items", "amount", "delivery_date", "address"} <= set(config.variables)
     first = render_first_message(config, {"customer_name": "Meena"})
@@ -45,6 +45,6 @@ def test_lead_qualification_template():
     assert save_lead["interest"]["enum"] == ["hot", "warm", "cold"]
 
 
-def test_demo_agent_unchanged():
-    config = demo_agent_config()
-    assert config.agent_name == "Ava" and [t.name for t in config.tools] == ["check_availability", "book_appointment"]
+def test_demo_agent_is_the_cod_agent():
+    # The landing page demos the agent a campaign runs, nothing else.
+    assert demo_agent_config() == get_template("cod_confirmation")["config"]

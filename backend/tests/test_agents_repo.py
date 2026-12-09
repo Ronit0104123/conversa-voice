@@ -24,10 +24,10 @@ async def test_demo_agent_is_seeded():
     demo = await AgentRepo.get(DEMO_AGENT_ID)
     assert demo is not None
     assert demo.name == "Conversa demo" and demo.is_public and not demo.archived
-    assert demo.config.agent_name == "Ava"
-    assert demo.config.stt.provider == "deepgram_flux"
-    assert demo.config.llm.provider == "ollama" and demo.config.llm.model == "gpt-oss:120b-cloud"
-    assert demo.config.tts.provider == "sarvam" and demo.config.tts.voice == "priya"
+    assert demo.config.agent_name == "Riya" and demo.config.tools[0].name == "update_order"
+    assert demo.config.stt.provider == "sarvam"
+    assert demo.config.llm.provider == "openai" and demo.config.llm.model == "gpt-4.1-mini"
+    assert demo.config.tts.provider == "sarvam"
     assert demo.version in [v["version"] for v in await AgentRepo.versions(DEMO_AGENT_ID)]
 
 
@@ -58,12 +58,12 @@ async def test_update_bumps_version_only_on_config_change():
     assert same.version == 1 and same.name == "Bot 2"
     assert same.updated_at >= agent.updated_at
 
-    changed = AgentConfig(llm=LLMConfig(provider="groq"))
+    changed = AgentConfig(llm=LLMConfig(temperature=0.4))
     updated = await AgentRepo.update(agent.id, config=changed)
-    assert updated.version == 2 and updated.config.llm.provider == "groq"
+    assert updated.version == 2 and updated.config.llm.temperature == 0.4
     assert [v["version"] for v in await AgentRepo.versions(agent.id)] == [2, 1]
-    assert (await AgentRepo.get_version(agent.id, 1)).llm.provider == "ollama"
-    assert (await AgentRepo.get_version(agent.id, 2)).llm.provider == "groq"
+    assert (await AgentRepo.get_version(agent.id, 1)).llm.temperature is None
+    assert (await AgentRepo.get_version(agent.id, 2)).llm.temperature == 0.4
     assert await AgentRepo.get_version(agent.id, 3) is None
     assert await AgentRepo.update("missing", name="x") is None
 

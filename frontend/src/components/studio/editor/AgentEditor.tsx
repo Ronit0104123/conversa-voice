@@ -451,7 +451,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
           ) : null}
           {actionError ? <ErrorNote>{actionError}</ErrorNote> : null}
           {catalogError ? (
-            <ErrorNote>Couldn&apos;t load the provider catalog ({catalogError}). Provider fields are plain text until it loads.</ErrorNote>
+            <ErrorNote>Couldn&apos;t load the voice list ({catalogError}).</ErrorNote>
           ) : null}
           {loadedVersion !== null ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/20 bg-sky-500/[0.06] px-3 py-2.5 text-[13px] text-ink-2">

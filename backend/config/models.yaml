@@ -1,47 +1,25 @@
 # ──────────────────────────────────────────────────────────────────────────────
-# Provider defaults for Conversa.
+# The voice stack. Conversa builds Hinglish voice agents on one fixed stack:
 #
-# Every agent picks its own STT / LLM / TTS provider in the Studio. This file
-# holds each provider's defaults (model, voice, language, tuning); an agent's
-# config overrides any of them, and anything it leaves unset comes from here.
-# `default` / `fallback` pick the stack for /api/config and for a fresh agent.
+#   STT  Sarvam Saaras v4    Hindi, English and Hinglish in one stream (codemix)
+#   LLM  OpenAI gpt-4.1-mini fast first token, reliable tool calls
+#   TTS  Sarvam Bulbul v3    Indian voices that read Hindi and English alike
 #
-#   - Every provider below is a cloud API; nothing is downloaded or run locally
-#     (except Pipecat's Smart Turn model, which ships with Pipecat).
-#   - Model IDs verified against Pipecat 1.12 + provider docs on 2026-10-05.
-#   - Missing key + PROVIDER_MODE=auto → that service falls back to the mock.
-#
-# Free default stack:
-#   STT  Deepgram Flux       $200 signup credit, no card. Transcription + end-of-
-#                            turn detection in one model.
-#   LLM  gpt-oss-120b        Ollama Cloud free tier via the local Ollama app.
-#   TTS  Sarvam Bulbul v3    free credits; natural Indian-English voices.
+# An agent picks only the voice, speed and turn-taking; everything else comes
+# from here. A missing key with PROVIDER_MODE=auto falls back to the mock.
 # ──────────────────────────────────────────────────────────────────────────────
 
-# ── STT ───────────────────────────────────────────────────────────────────────
 stt:
-  default: deepgram_flux
-  fallback: [sarvam]
+  default: sarvam
   providers:
-    deepgram_flux:
-      # DeepgramFluxSTTService (v2/listen). Detects end of turn itself, so the
-      # runtime lets it drive turn-taking when end_of_turn is auto/stt.
-      # eot_threshold / eot_timeout_ms come from each agent's turn_taking config.
-      model: flux-general-en
-
-    deepgram:
-      # DeepgramSTTService (Nova-3) + Pipecat Smart Turn v3 or silence timeout.
-      model: nova-3
-      language: en-US
-
     sarvam:
-      # SarvamRealtimeSTTService with manual endpointing: the runtime's VAD +
-      # turn detection decide when the caller is done, Sarvam transcribes the
-      # whole utterance in one piece. Good for Hindi and Indian languages.
-      model: saaras:v3-realtime
-      language: en-IN          # "auto" to detect the language per utterance
+      # Manual endpointing: our VAD + turn detection decide when the caller has
+      # finished, and Sarvam transcribes the whole utterance in one piece.
+      model: saaras:v4
+      language: hi-IN          # with codemix, also transcribes English as spoken
+      mode: codemix
       stream_type: balanced
-      prefix_padding_ms: 300   # keep audio just before speech onset (no clipped first words)
+      preroll_ms: 500          # audio replayed at speech start, so the first word isn't clipped
 
     mock:
       fake_delay_ms: 250
@@ -52,77 +30,24 @@ stt:
         - "Great, tomorrow morning works for me."
         - "No, that's everything. Thank you!"
 
-# ── LLM ───────────────────────────────────────────────────────────────────────
 llm:
-  default: ollama
+  default: openai
   providers:
-    ollama:
-      # OLLamaLLMService → local Ollama app → Ollama Cloud (free tier).
-      # Requires the Ollama app running and `ollama signin`.
-      # For a server deploy, use OLLAMA_HOST=https://ollama.com + OLLAMA_API_KEY.
-      model: gpt-oss:120b-cloud
-      max_tokens: 400
-      reasoning_effort: low
-
-    groq:
-      # GroqLLMService. Free tier is ~8k tokens/min: fine for testing, use the
-      # paid tier for real traffic.
-      model: openai/gpt-oss-120b
-      max_tokens: 400
-      reasoning_effort: low
-
-    anthropic:
-      # Claude Haiku 4.5. Prompt caching on.
-      model: claude-haiku-4-5
-      max_tokens: 400
-      enable_prompt_caching: true
-
     openai:
-      model: gpt-4.1
-      max_tokens: 400
-
-    google:
-      model: gemini-3.6-flash
+      model: gpt-4.1-mini
       max_tokens: 400
 
     mock:
       fake_ttfb_ms: 350
       tokens_per_second: 45
 
-# ── TTS ───────────────────────────────────────────────────────────────────────
 tts:
   default: sarvam
-  fallback: [deepgram_flux]
   providers:
     sarvam:
-      # Bulbul v3, Indian-English voice "priya" (female).
       model: bulbul:v3
-      language: en-IN
-      voice: priya
-
-    deepgram_flux:
-      # DeepgramFluxTTSService (v2/speak), same Deepgram key as STT.
-      voice: flux-heather-en
-      aggregation: sentence   # smooth speech; "token" = lowest latency but can sound choppy
-
-    deepgram:
-      # DeepgramTTSService — Aura-2 (cheaper per character).
-      voice: aura-2-thalia-en
-
-    cartesia:
-      # Sonic 3.6, voice "Katie".
-      voice: "f786b574-daa5-4673-aa0c-cbe3e8534c02"
-      model: sonic-3.6
-      language: en
-
-    elevenlabs:
-      # Flash v2.5, voice "Rachel".
-      voice: "21m00Tcm4TlvDq8ikWAM"
-      model: eleven_flash_v2_5
-
-    inworld:
-      voice: Ashley
-      model: inworld-tts-2
+      language: hi-IN
+      voice: ritu
 
     mock:
       fake_ttfb_ms: 90

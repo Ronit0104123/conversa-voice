@@ -40,7 +40,7 @@ test:
 smoke:
 	cd backend && uv run python scripts/smoke_test.py
 
-# Simulated-caller evals (needs an LLM: Ollama, or e.g. ARGS="--agent-provider groq")
+# Simulated-caller evals (needs OPENAI_API_KEY; e.g. ARGS="--runs 1 --only confirms")
 evals:
 	cd backend && uv run python -m app.evals evals/cod_confirmation.yaml $(ARGS)
 	cd backend && uv run python -m app.evals evals/lead_qualification.yaml $(ARGS)

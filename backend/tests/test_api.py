@@ -47,10 +47,10 @@ async def test_public_demo_agent(client):
     assert r.status_code == 200
     body = r.json()
     assert body["agent_id"] == "demo"
-    assert body["agent_name"] == "Ava"
-    assert body["stack"]["stt"]["provider"] == "deepgram_flux"
-    assert body["stack"]["llm"] == {"provider": "ollama", "model": "gpt-oss:120b-cloud"}
-    assert body["stack"]["tts"]["voice"] == "priya"
+    assert body["agent_name"] == "Riya"
+    assert body["stack"]["stt"] == {"provider": "sarvam", "model": "saaras:v4", "language": "hi-IN"}
+    assert body["stack"]["llm"] == {"provider": "openai", "model": "gpt-4.1-mini"}
+    assert body["stack"]["tts"]["provider"] == "sarvam"
     assert "system_prompt" not in r.text and "config" not in body
 
 
@@ -63,22 +63,15 @@ async def test_retired_endpoints_are_gone(client):
 
 async def test_catalog_shape(client):
     cat = (await client.get("/api/catalog")).json()
-    ids = {s: [p["id"] for p in cat[s]] for s in ("stt", "llm", "tts")}
-    assert ids["stt"] == ["deepgram_flux", "deepgram", "sarvam"]
-    assert set(ids["llm"]) == {"ollama", "groq", "anthropic", "openai", "google"}
-    assert set(ids["tts"]) == {"sarvam", "deepgram_flux", "deepgram", "cartesia", "elevenlabs", "inworld"}
-
-    flux = cat["stt"][0]
-    assert flux["owns_turn_detection"] is True and flux["default_model"] == "flux-general-en"
-    assert flux["key_present"] is False  # tests run without provider keys
-    assert all(p["owns_turn_detection"] is False for p in cat["stt"][1:])
-
-    sarvam = next(p for p in cat["tts"] if p["id"] == "sarvam")
-    assert sarvam["default_voice"] == "priya"
-    assert {"aditya", "priya", "sophia"} <= {v["id"] for v in sarvam["voices"]}
-    for entry in (*cat["stt"], *cat["llm"], *cat["tts"]):
-        assert {"label", "key_present", "free_tier", "latency", "notes", "models", "languages", "default_model"} <= entry.keys()
-    assert all("voices" in p and "default_voice" in p for p in cat["tts"])
+    assert [cat[s]["id"] for s in ("stt", "llm", "tts")] == ["sarvam", "openai", "sarvam"]
+    assert cat["stt"]["model"] == "saaras:v4" and cat["llm"]["model"] == "gpt-4.1-mini"
+    assert cat["stt"]["key_present"] is False  # tests run without provider keys
+    assert cat["tts"]["default_voice"] == "ritu"
+    voices = {v["id"]: v["gender"] for v in cat["tts"]["voices"]}
+    assert voices["ritu"] == "female" and voices["shubh"] == "male"
+    assert "amelia" not in voices and "sophia" not in voices  # the API rejects them
+    for entry in cat.values():
+        assert {"label", "model_label", "key_present", "notes"} <= entry.keys()
 
 
 async def test_templates_are_general_purpose(client):
@@ -99,7 +92,7 @@ async def test_demo_agent_has_no_healthcare_copy(client):
     config = (await client.get("/api/agents/demo")).json()["config"]
     text = (config["system_prompt"] + config["knowledge"] + config["first_message"]).lower()
     assert not [w for w in HEALTHCARE_WORDS if w in text]
-    assert {t["name"] for t in config["tools"]} == {"check_availability", "book_appointment"}
+    assert {t["name"] for t in config["tools"]} == {"update_order"}
 
 
 # ── agents ────────────────────────────────────────────────────────────────────
@@ -107,7 +100,7 @@ async def test_demo_agent_has_no_healthcare_copy(client):
 async def test_agent_crud_and_versioning(client):
     agent = await _create(client, name="Salon", template_id="appointment_booking", description="Books cuts")
     assert agent["version"] == 1 and agent["is_public"] is False and agent["calls"] == 0
-    assert agent["stack"] == {"stt": "deepgram_flux", "llm": "ollama:gpt-oss:120b-cloud", "tts": "sarvam:priya"}
+    assert agent["stack"] == {"stt": "sarvam", "llm": "openai:gpt-4.1-mini", "tts": "sarvam:priya"}
     agent_id = agent["id"]
 
     listed = (await client.get("/api/agents")).json()["agents"]
@@ -137,7 +130,7 @@ async def test_agent_crud_and_versioning(client):
 
 async def test_create_defaults_to_blank_and_config_wins(client):
     blank = await _create(client)
-    assert blank["config"]["tools"] == [] and blank["config"]["stt"]["provider"] == "deepgram_flux"
+    assert blank["config"]["tools"] == [] and blank["config"]["stt"]["provider"] == "sarvam"
     custom = await _create(client, template_id="customer_support", config={"agent_name": "Zed"})
     assert custom["config"]["agent_name"] == "Zed" and custom["config"]["knowledge"] == ""
     r = await client.post("/api/agents", json={"name": "x", "template_id": "nope"})

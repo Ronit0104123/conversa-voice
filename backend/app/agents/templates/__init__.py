@@ -39,7 +39,7 @@ BLANK = {
     "name": "Blank agent",
     "description": "Start from scratch with the default stack and turn-taking settings.",
     "category": "general",
-    "config": AgentConfig(**stacks.english()),
+    "config": AgentConfig(**stacks.default()),
 }
 
 TEMPLATES: List[Dict[str, Any]] = [

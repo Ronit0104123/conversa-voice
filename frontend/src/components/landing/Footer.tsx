@@ -6,10 +6,7 @@ const COLS = [
     title: "Explore",
     links: [
       ["Live demo", "#try"],
-      ["Pipeline", "#pipeline"],
-      ["Playground", "#playground"],
-      ["Turn-taking", "#turns"],
-      ["Latency budget", "#latency"],
+      ["How it works", "#platform"],
     ],
   },
   {
@@ -17,15 +14,12 @@ const COLS = [
     links: [
       ["Open Studio", "/studio"],
       ["Call logs", "/studio/calls"],
-      ["How it works", "#how"],
-      ["Use cases", "#use-cases"],
+      ["Campaigns", "/studio/campaigns"],
     ],
   },
   {
     title: "Project",
     links: [
-      ["Providers", "#providers"],
-      ["FAQ", "#faq"],
       ["Source on GitHub", "https://github.com/Ronit0104123/conversa-voice"],
     ],
   },
@@ -38,7 +32,7 @@ export function Footer() {
         <div className="col-span-2 md:col-span-1">
           <Logo />
           <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-muted">
-            The platform for building voice agents. Choose the models, tune the turn-taking, connect your tools.
+            Build and test Hinglish voice agents, then connect them to your phone line and systems.
           </p>
         </div>
         {COLS.map((c) => (

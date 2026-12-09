@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Optional
 from zoneinfo import ZoneInfo
 
+from app.agents.catalog import voice_gender
 from app.agents.schema import AgentConfig, render_template
 
 VOICE_STYLE_RULES = """# How to speak (this is a live phone/voice call)
@@ -20,7 +21,21 @@ VOICE_STYLE_RULES = """# How to speak (this is a live phone/voice call)
 - Don't announce tool calls ("let me check", "one moment"); call the tool, then answer.
 - If you didn't catch something, say so and ask again rather than guessing. Never invent facts the caller didn't give you.
 - Never write JSON, code or tool syntax in a reply; use real tool calls only.
-- Reply in the caller's language when you can."""
+- Reply in the language of the caller's latest message: English if they spoke English, Hindi if Hindi, Hinglish if they mixed the two. Check this on every turn and switch the moment they do, even if your opening or earlier replies were in another language.
+- In Hindi, write Hindi words in Devanagari and keep everyday English words in English letters (order, delivery, appointment, payment), the way people mix them when they talk. The voice pronounces them properly only then. Don't swap them for formal Hindi words people don't use on calls."""
+
+# The voice decides who the caller hears, so the persona has to match it. Hindi
+# verbs carry the speaker's gender, and models default to masculine forms.
+PERSONA = {
+    "female": (
+        "# Your voice\nYou speak with a woman's voice, so you are a woman. In Hindi, always use feminine forms "
+        "for yourself (मैं बोल रही हूँ, कर सकती हूँ, बता देती हूँ), never masculine ones (बोल रहा, सकता, देता)."
+    ),
+    "male": (
+        "# Your voice\nYou speak with a man's voice, so you are a man. In Hindi, always use masculine forms "
+        "for yourself (मैं बोल रहा हूँ, कर सकता हूँ, बता देता हूँ), never feminine ones (बोल रही, सकती, देती)."
+    ),
+}
 
 
 def _zone(config: AgentConfig) -> ZoneInfo:
@@ -67,6 +82,7 @@ def render_system_prompt(
 ) -> str:
     values = call_variables(config, overrides, now)
     parts = [render_template(config.system_prompt, values).strip()]
+    parts.append(PERSONA.get(voice_gender(config.tts.voice) or "", ""))
     if config.voice_style_rules:
         parts.append(VOICE_STYLE_RULES)
     parts.append(_calendar(config, now))

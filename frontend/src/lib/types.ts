@@ -6,36 +6,29 @@
  */
 
 // ── Agent config (schema.py) ──────────────────────────────────────────────────
-export type SarvamMode = "transcribe" | "codemix" | "translit" | "verbatim" | "translate";
-
+// Every agent speaks Hinglish on one fixed stack: Sarvam Saaras v4 → GPT-4.1
+// mini → Sarvam Bulbul v3. The provider fields are fixed; the agent picks the rest.
 export type STTConfig = {
-  provider: string;
-  model: string | null;
-  language: string | null;
+  provider: "sarvam";
+  /** Names and jargon the recognizer should favour. */
   keyterms: string[];
-  /** Sarvam only; "codemix" keeps Hinglish as spoken. */
-  mode: SarvamMode | null;
 };
 
-export type ReasoningEffort = "low" | "medium" | "high";
-
 export type LLMConfig = {
-  provider: string;
-  model: string | null;
+  provider: "openai";
+  model: "gpt-4.1-mini";
   temperature: number | null;
   max_tokens: number;
-  reasoning_effort: ReasoningEffort | null;
 };
 
 export type TTSConfig = {
-  provider: string;
-  model: string | null;
+  provider: "sarvam";
+  /** A Bulbul v3 voice id; null = ritu. */
   voice: string | null;
-  language: string | null;
   speed: number;
 };
 
-export type EndOfTurnMode = "auto" | "stt" | "smart_turn" | "silence";
+export type EndOfTurnMode = "auto" | "smart_turn" | "silence";
 
 export type TurnTakingConfig = {
   interruptions_enabled: boolean;
@@ -44,8 +37,7 @@ export type TurnTakingConfig = {
   mute_during_tool_calls: boolean;
   end_of_turn: EndOfTurnMode;
   silence_timeout_secs: number;
-  eot_threshold: number;
-  eot_timeout_ms: number;
+  smart_turn_max_wait_secs: number;
   vad_confidence: number;
   vad_start_secs: number;
   vad_stop_secs: number;
@@ -143,9 +135,9 @@ export function defaultAgentConfig(): AgentConfig {
     first_message_mode: "assistant_first",
     variables: {},
     timezone: "Asia/Kolkata",
-    stt: { provider: "deepgram_flux", model: null, language: null, keyterms: [], mode: null },
-    llm: { provider: "ollama", model: null, temperature: null, max_tokens: 400, reasoning_effort: "low" },
-    tts: { provider: "sarvam", model: null, voice: null, language: null, speed: 1.0 },
+    stt: { provider: "sarvam", keyterms: [] },
+    llm: { provider: "openai", model: "gpt-4.1-mini", temperature: null, max_tokens: 400 },
+    tts: { provider: "sarvam", voice: null, speed: 1.0 },
     turn_taking: {
       interruptions_enabled: true,
       interruption_min_words: 0,
@@ -153,8 +145,7 @@ export function defaultAgentConfig(): AgentConfig {
       mute_during_tool_calls: true,
       end_of_turn: "auto",
       silence_timeout_secs: 0.8,
-      eot_threshold: 0.7,
-      eot_timeout_ms: 5000,
+      smart_turn_max_wait_secs: 1.0,
       vad_confidence: 0.7,
       vad_start_secs: 0.2,
       vad_stop_secs: 0.2,
@@ -230,25 +221,23 @@ export function templateVariables(text: string): string[] {
 export const BUILTIN_VARIABLES = ["agent_name", "today", "now"] as const;
 
 // ── Catalog & templates (§3.2) ────────────────────────────────────────────────
-export type CatalogModel = { id: string; label: string };
-export type CatalogVoice = { id: string; label: string; language?: string; gender?: string };
+export type CatalogVoice = { id: string; label: string; gender?: string };
 
-export type ProviderEntry = {
+/** One stage of the fixed stack (GET /api/catalog). */
+export type StackEntry = {
   id: string;
   label: string;
+  model_label: string;
+  model?: string | null;
+  notes: string;
   key_present: boolean;
-  free_tier?: string;
-  latency?: string;
-  notes?: string;
-  models: CatalogModel[];
-  voices?: CatalogVoice[];
-  languages: string[];
-  default_model?: string | null;
-  default_voice?: string | null;
-  owns_turn_detection?: boolean;
 };
 
-export type Catalog = { stt: ProviderEntry[]; llm: ProviderEntry[]; tts: ProviderEntry[] };
+export type Catalog = {
+  stt: StackEntry;
+  llm: StackEntry;
+  tts: StackEntry & { voices: CatalogVoice[]; default_voice?: string | null };
+};
 
 export type Template = {
   id: string;

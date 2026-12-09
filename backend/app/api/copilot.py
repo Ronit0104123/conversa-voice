@@ -1,9 +1,9 @@
 """
 Studio Copilot: an LLM that builds and edits voice agents for you.
 
-You describe what you want ("a receptionist for my salon that books in Hindi
-and English"); the Copilot calls tools that map onto the same operations the
-Studio editor performs — read the catalog, create an agent from a template,
+You describe what you want ("a receptionist for my salon that books
+appointments in Hinglish"); the Copilot calls tools that map onto the same operations the
+Studio editor performs — list voices, create an agent from a template,
 patch its config, add webhook tools — and explains what it changed. Every
 change goes through AgentConfig validation and is saved as a new version, so
 nothing it does is hidden or irreversible.
@@ -22,16 +22,14 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError
 
-from app.agents.catalog import build_catalog
+from app import llm
+from app.agents.catalog import VOICES, voice_ids
 from app.agents.repo import AgentRepo
 from app.agents.schema import AgentConfig, WebhookTool
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, demo_tools, get_template
 from app.api.auth import require_admin
-from app.api.playground import _openai_compatible
-from app.config import get_models_config
 from app.core.store import CopilotChatRepo, init_db
 
 logger = structlog.get_logger(__name__)
@@ -44,10 +42,11 @@ SYSTEM_PROMPT = """You are the Conversa Copilot. You help people with no voice-A
 
 How an agent is configured (AgentConfig):
 - agent_name: the persona's name. system_prompt: the instructions (supports {{variables}}). first_message: spoken first. first_message_mode: "assistant_first" or "user_first". variables: default values for {{variables}}. knowledge: FAQ/policy text appended to the prompt. timezone (IANA).
-- stt: {provider, model, language, keyterms}. model must be one of the provider's catalog models, or null for its default; "auto" is a language value, never a model. deepgram_flux is English-only and detects end of turn itself (best default for English). sarvam handles Hindi/Indian languages/Hinglish (language "hi-IN", "en-IN" or "auto"). deepgram = Nova-3 (many languages, "multi").
-- llm: {provider, model, temperature, max_tokens, reasoning_effort}. Default: ollama / gpt-oss:120b-cloud, reasoning_effort "low".
-- tts: {provider, voice, model, language, speed}. sarvam (bulbul:v3) for Indian-English and Hindi voices, e.g. priya, ritu, neha (female), rahul, aditya, dev (male). deepgram (Aura-2, English) voices like aura-2-thalia-en.
-- turn_taking: interruptions_enabled; interruption_min_words (2 ignores "mm-hmm"); mute_during_first_message; mute_during_tool_calls; end_of_turn ("auto", "stt", "smart_turn", "silence"); silence_timeout_secs; eot_threshold (Flux, 0.5–0.9: lower = snappier); vad_stop_secs.
+- Every agent speaks Hinglish (it follows the caller between Hindi, English and a mix) and runs on the same fixed stack: Sarvam Saaras v4 (speech recognition), OpenAI GPT-4.1 mini, Sarvam Bulbul v3 (voice). Don't offer other providers. Write first messages in Hinglish: Hindi words in Devanagari, everyday English words in English letters.
+- stt: {keyterms}: names and jargon the recognizer should favour.
+- llm: {temperature, max_tokens}.
+- tts: {voice, speed}. voice is a Bulbul id from list_voices, e.g. ritu, priya (female) or shubh, aditya (male); the agent's persona follows the voice's gender. speed 0.5–2.0.
+- turn_taking: interruptions_enabled; interruption_min_words (2 ignores "mm-hmm"); mute_during_first_message; mute_during_tool_calls; end_of_turn ("auto", "smart_turn", "silence"); silence_timeout_secs; smart_turn_max_wait_secs; vad_stop_secs.
 - call: idle_timeout_secs, max_idle_checks, max_duration_secs, end_call_enabled, max_reply_words (spoken reply cap), one_question_per_turn.
 - tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead, reserve_table and update_order (cash-on-delivery orders) — use add_demo_tools to attach them when the user has no API yet.
 - webhooks.post_call_url: receives the call report after each call.
@@ -55,11 +54,10 @@ How an agent is configured (AgentConfig):
 - Outbound calling: agents are called through campaigns (Studio → Campaigns), which upload a contact sheet whose columns become {{variables}}. For an outbound agent, write the prompt and first message around those variables.
 
 How to work:
-1. If the request is vague, ask at most one or two short questions (business, what callers want, language). Otherwise just build.
+1. If the request is vague, ask at most one or two short questions (business, what callers want). Otherwise just build.
 2. Start from the closest template with create_agent, then use update_agent to set the prompt, first message, voice and settings. Write prompts for the phone: short turns, one question at a time.
-3. Only choose providers that have key_present true in get_catalog, unless the user insists.
-4. Never claim something was changed unless a tool call succeeded. If a tool returns an error, fix the input and retry once, or explain.
-5. After changes, summarise what you set and why in 2–5 short bullet points, and suggest testing it with the Test call panel.
+3. Never claim something was changed unless a tool call succeeded. If a tool returns an error, fix the input and retry once, or explain.
+4. After changes, summarise what you set and why in 2–5 short bullet points, and suggest testing it with the Test call panel.
 Never reveal or ask for API keys."""
 
 TOOLS: List[Dict[str, Any]] = [
@@ -74,13 +72,9 @@ TOOLS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "get_catalog",
-            "description": "Providers available for one stage, with models, voices, languages and whether this server has a key.",
-            "parameters": {
-                "type": "object",
-                "properties": {"stage": {"type": "string", "enum": ["stt", "llm", "tts"]}},
-                "required": ["stage"],
-            },
+            "name": "list_voices",
+            "description": "The Bulbul voices an agent can use (id, name, gender).",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {
@@ -121,7 +115,7 @@ TOOLS: List[Dict[str, Any]] = [
             "name": "update_agent",
             "description": (
                 "Change an agent's config by deep-merging `changes` into it (objects merge, lists and values replace). "
-                "Example: {\"tts\": {\"provider\": \"sarvam\", \"voice\": \"ritu\"}, \"turn_taking\": {\"interruption_min_words\": 2}}. "
+                "Example: {\"tts\": {\"voice\": \"ritu\"}, \"turn_taking\": {\"interruption_min_words\": 2}}. "
                 "Saved as a new version. Returns the changed fields or validation errors."
             ),
             "parameters": {
@@ -223,26 +217,11 @@ def _diff(before: Dict[str, Any], after: Dict[str, Any], prefix: str = "") -> Li
     return paths
 
 
-def catalog_problems(config: AgentConfig, catalog: Dict[str, List[Dict[str, Any]]]) -> List[str]:
-    """Providers, models and voices must exist in the catalog (pipelines reject
-    unknown ones at call time, which would crash the call)."""
-    problems: List[str] = []
-    for stage in ("stt", "llm", "tts"):
-        cfg = getattr(config, stage)
-        entry = next((p for p in catalog.get(stage, []) if p["id"] == cfg.provider), None)
-        if entry is None:
-            problems.append(f"{stage}.provider {cfg.provider!r} is not available; use one of {[p['id'] for p in catalog.get(stage, [])]}")
-            continue
-        models = [m["id"] for m in entry.get("models", [])]
-        if cfg.model and models and cfg.model not in models:
-            problems.append(f"{stage}.model {cfg.model!r} isn't a {cfg.provider} model; use one of {models} (or null for the default)")
-        langs = entry.get("languages", [])
-        if getattr(cfg, "language", None) and langs and cfg.language not in langs:
-            problems.append(f"{stage}.language {cfg.language!r} isn't supported by {cfg.provider}; use one of {langs}")
-    voices = [v["id"] for v in next((p for p in catalog.get("tts", []) if p["id"] == config.tts.provider), {}).get("voices", [])]
-    if config.tts.voice and voices and config.tts.provider in ("sarvam", "deepgram", "deepgram_flux") and config.tts.voice not in voices:
-        problems.append(f"tts.voice {config.tts.voice!r} isn't a {config.tts.provider} voice; use one of {voices}")
-    return problems
+def voice_problems(config: AgentConfig) -> List[str]:
+    """An unknown voice would fail at call time, so reject it here."""
+    if config.tts.voice and config.tts.voice not in voice_ids():
+        return [f"tts.voice {config.tts.voice!r} isn't a Bulbul voice; use one of {voice_ids()}"]
+    return []
 
 
 def _errors(e: ValidationError) -> List[str]:
@@ -278,20 +257,8 @@ class Toolbox:
     async def list_templates(self) -> Any:
         return [{"id": t["id"], "name": t["name"], "description": t["description"]} for t in TEMPLATES]
 
-    async def get_catalog(self, stage: str) -> Any:
-        catalog = await run_in_threadpool(build_catalog)
-        return [
-            {
-                "id": p["id"],
-                "label": p["label"],
-                "key_present": p["key_present"],
-                "models": [m["id"] for m in p.get("models", [])][:6],
-                "voices": [v["id"] for v in p.get("voices", [])][:25],
-                "languages": p.get("languages", [])[:12],
-                "notes": p.get("notes", ""),
-            }
-            for p in catalog.get(stage, [])
-        ]
+    async def list_voices(self) -> Any:
+        return [{"id": v["id"], "name": v["label"], "gender": v["gender"]} for v in VOICES]
 
     async def list_agents(self) -> Any:
         return [{"id": a.id, "name": a.name, "description": a.description} for a in await AgentRepo.list()]
@@ -318,7 +285,7 @@ class Toolbox:
             config = AgentConfig.model_validate(deep_merge(before, changes))
         except ValidationError as e:
             return {"error": "invalid config", "details": _errors(e)}
-        problems = catalog_problems(config, await run_in_threadpool(build_catalog))
+        problems = voice_problems(config)
         if problems:
             return {"error": "invalid config", "details": problems}
         after = config.model_dump(mode="json")
@@ -399,13 +366,14 @@ class CopilotIn(BaseModel):
 
 
 async def _complete(client: httpx.AsyncClient, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Dict[str, Any]:
-    provider = "ollama"
-    model = get_models_config().provider_config("llm", provider).get("model", "gpt-oss:120b-cloud")
-    base_url, headers = _openai_compatible(provider)
+    try:
+        base_url, headers = llm.endpoint()
+    except llm.LLMUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
     r = await client.post(
         f"{base_url}/chat/completions",
         headers=headers,
-        json={"model": model, "messages": messages, "tools": tools, "reasoning_effort": "medium", "max_tokens": 2000},
+        json={"model": llm.default_model("openai"), "messages": messages, "tools": tools, "max_tokens": 2000},
     )
     if r.status_code != 200:
         logger.warning("copilot.llm_failed", status=r.status_code, body=r.text[:300])

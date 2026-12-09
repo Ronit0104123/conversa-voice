@@ -70,7 +70,7 @@ def config() -> AgentConfig:
             "lead_source": "downloaded our guide to building internal tools last week",
             "lead_source_short": "downloaded our internal tools guide",
         },
-        **stacks.english(),
+        **stacks.default(),
         turn_taking=TurnTakingConfig(interruption_min_words=2),
         call=CallConfig(max_duration_secs=420, max_reply_words=35),
         tools=[check_availability_tool(), book_appointment_tool(), save_lead_tool()],

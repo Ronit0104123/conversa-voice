@@ -76,16 +76,12 @@ class ModelsConfig(BaseModel):
     tts: Dict[str, Any] = Field(default_factory=dict)
 
     def provider(self, service: str) -> str:
-        """Explicit <SERVICE>_PROVIDER wins; otherwise the first of `default` +
-        `fallback` (models.yaml) whose key is available, e.g. Groq when a Groq key
-        is set, else the free Ollama Cloud model."""
-        override = os.getenv(f"{service.upper()}_PROVIDER")
-        if override:
-            return override
+        """The stack's provider for `service` (models.yaml), or "mock" when
+        <SERVICE>_PROVIDER=mock."""
+        if os.getenv(f"{service.upper()}_PROVIDER") == "mock":
+            return "mock"
         section: Dict[str, Any] = getattr(self, service)
-        candidates = [section.get("default", "mock"), *section.get("fallback", [])]
-        secrets = get_secrets()
-        return next((c for c in candidates if secrets.has_key(c)), candidates[0])
+        return section.get("default", "mock")
 
     def provider_config(self, service: str, provider: Optional[str] = None) -> Dict[str, Any]:
         section: Dict[str, Any] = getattr(self, service)
@@ -114,33 +110,10 @@ class PricingConfig(BaseModel):
 
 # provider name → env var holding its key
 _KEY_ENV = {
-    "deepgram": "DEEPGRAM_API_KEY",
-    "deepgram_flux": "DEEPGRAM_API_KEY",
-    "anthropic": "ANTHROPIC_API_KEY",
-    "anthropic_sonnet": "ANTHROPIC_API_KEY",
-    "groq": "GROQ_API_KEY",
     "sarvam": "SARVAM_API_KEY",
     "openai": "OPENAI_API_KEY",
-    "google": "GOOGLE_API_KEY",
-    "cartesia": "CARTESIA_API_KEY",
-    "elevenlabs": "ELEVENLABS_API_KEY",
-    "inworld": "INWORLD_API_KEY",
 }
 
-
-def ollama_host() -> str:
-    return os.getenv("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
-
-
-@lru_cache(maxsize=1)
-def ollama_available() -> bool:
-    """True when the Ollama app answers (it proxies `-cloud` models to Ollama Cloud)."""
-    import httpx
-
-    try:
-        return httpx.get(f"{ollama_host()}/api/tags", timeout=1.5).status_code == 200
-    except httpx.HTTPError:
-        return False
 
 
 class Secrets:
@@ -154,8 +127,6 @@ class Secrets:
         p = provider.lower()
         if p == "mock":
             return True
-        if p == "ollama":
-            return ollama_available()
         return bool(self.key_for(p))
 
 

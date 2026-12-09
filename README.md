@@ -1,8 +1,10 @@
 # Conversa — a voice agent builder
 
-Conversa is a platform for building real-time voice agents. For each agent you
-pick the speech-to-text, LLM and text-to-speech providers, write the prompt,
-tune interruptions and turn-taking, attach your APIs as webhook tools, then
+Conversa is a platform for building and testing real-time Hinglish voice
+agents. They follow the caller between Hindi, English and a mix of the two.
+Every agent runs on one fixed stack: Sarvam Saaras v4 (speech-to-text),
+OpenAI GPT-4.1 mini and Sarvam Bulbul v3 (voice). For each agent
+you write the prompt, pick a voice, tune interruptions and turn-taking, attach your APIs as webhook tools, then
 call it from the browser or a phone number, and review every call with its
 transcript and per-stage latency. A built-in **Copilot** can build or edit an
 agent from a plain-English description.
@@ -22,7 +24,7 @@ It's a personal project, built to explore what makes voice agents feel
 natural: latency, turn-taking and interruptions.
 
 ```
-frontend/   Next.js 16: interactive landing page (/) and the Studio (/studio)
+frontend/   Next.js 16: landing page (/) and the Studio (/studio)
 backend/    Pipecat 1.12 voice runtime + FastAPI API, one process on :7860
 docs/       Architecture and design decisions
 ```
@@ -35,13 +37,12 @@ docs/       Architecture and design decisions
   builds a fresh Pipecat pipeline from it for every call. Every save is a new
   version, and each call records the version that answered it.
 - **Turn-taking you can tune.** Barge-in on/off, minimum words before the caller
-  can interrupt (so "mm-hmm" doesn't cut the agent off), and four end-of-turn
-  modes: STT-native (Deepgram Flux), Smart Turn v3, silence timer, or auto. All of
+  can interrupt (so "mm-hmm" doesn't cut the agent off), and end of turn by
+  Smart Turn v3 (with a cap on how long it waits when unsure) or a silence timer. All of
   it maps onto Pipecat strategies in [backend/app/agents/turns.py](backend/app/agents/turns.py).
 - **Latency measured, not guessed.** Every call stores per-turn response times
   and per-stage timings (end of turn, LLM first token, TTS first audio). The
-  landing page shows medians from real calls and can run a live benchmark of
-  every configured provider.
+  landing page shows the median response time from real calls.
 - **Replies kept phone-short in code.** A sanitizer between the LLM and TTS ends
   each reply at its first question (or around 40 words) and strips leaked
   JSON or markdown, because models don't reliably follow "be brief" prompts.
@@ -62,8 +63,7 @@ docs/       Architecture and design decisions
   phrases it must never say. `make evals` runs the COD and lead suites.
 - **Copilot.** A tool-calling LLM that creates and edits agents through the
   same operations as the editor. Its changes are validated against the schema
-  and the provider catalog, so it can't save a model or voice that would crash
-  a call. Opened on an agent, it works only on that agent and remembers its
+  and the voice list, so it can't save a voice that would crash a call. Opened on an agent, it works only on that agent and remembers its
   conversation about it until you clear the chat.
 
 ## Run it
@@ -78,11 +78,9 @@ Open **http://localhost:3000** (use `localhost`, because browsers only allow the
 microphone on https or localhost) and press **Start a call** to talk to the
 demo agent. The Studio is at **http://localhost:3000/studio**.
 
-The default stack costs nothing to try:
-- **LLM:** gpt-oss-120b on Ollama Cloud's free tier, through the Ollama app
-  (`ollama signin`, no key).
-- **Speech:** Deepgram (signup credit) for STT and Sarvam (starter credit) for
-  the voice.
+Keys:
+- **Sarvam** (starter credit) for speech-to-text and the voice.
+- **OpenAI** for the language model.
 - **Missing keys:** with `PROVIDER_MODE=auto`, any provider without a key falls
   back to a mock, so the app still runs end to end.
 
@@ -133,8 +131,7 @@ Set these in `.env` at the repo root.
 | `ADMIN_TOKEN` | Bearer token for every write and the Copilot. Unset: only localhost may use the private API. |
 | `PUBLIC_STUDIO` | `1` to let anyone browse the Studio read-only. |
 | `PROVIDER_MODE` | `auto` (default: live when a key is set, else mock), `mock`, or `live`. |
-| `DEEPGRAM_API_KEY`, `SARVAM_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `CARTESIA_API_KEY`, `ELEVENLABS_API_KEY`, `INWORLD_API_KEY` | Provider keys. They live in the environment only, never in agent configs. |
-| `OLLAMA_HOST`, `OLLAMA_API_KEY` | Ollama endpoint for a server deploy (`https://ollama.com` + key). Locally the Ollama app is used. |
+| `SARVAM_API_KEY`, `OPENAI_API_KEY` | Provider keys. They live in the environment only, never in agent configs. |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates and, for campaigns, Twilio's callbacks, so it must be https there. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Phone calls. Needed for campaigns and for `end_call` to hang up phone calls. |
 | `TWILIO_FROM_NUMBER` | Default caller ID for campaigns (each campaign can override it). |
@@ -143,9 +140,9 @@ Set these in `.env` at the repo root.
 | `RECORD_CALLS` | Dev only: save each call's caller audio to `backend/data/recordings/`. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |
 
-Provider defaults (models, voices, Flux end-of-turn settings) live in
-[`backend/config/models.yaml`](backend/config/models.yaml), and an agent's config
-overrides them field by field.
+The stack (models, language and the default voice) lives in
+[`backend/config/models.yaml`](backend/config/models.yaml). An agent sets its
+voice, speed, keyterms, temperature and turn-taking.
 
 ## Project layout
 
@@ -155,7 +152,7 @@ backend/app/
   bot.py               the per-call runtime: AgentConfig → Pipecat pipeline
   services.py          builds STT / LLM / TTS services from config + models.yaml
   agents/              schema, prompt rendering, turn-taking mapping, repo,
-                       provider catalog, templates/ (one file per template)
+                       stack + voice list, templates/ (one file per template)
   agent/               runtime tools (end_call + webhook tools), reply sanitizer,
                        post-call work (analysis, webhook, campaign result)
   campaigns/           contact import, call windows, retry policy, repo,
@@ -163,9 +160,9 @@ backend/app/
   telephony/           Twilio outbound calls and status callbacks
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
-  llm/                 small OpenAI-compatible client for non-call LLM work
+  llm/                 small OpenAI client for non-call LLM work
   api/                 routes (agents, calls, stats, campaigns, telephony),
-                       auth, demo tools, playground + benchmark, Copilot
+                       auth, demo tools, public landing data, Copilot
 backend/evals/         eval suites (YAML)
   core/                MongoDB store, per-call record, cost estimates
   observers/           latency and usage metrics
@@ -173,7 +170,7 @@ backend/evals/         eval suites (YAML)
 frontend/src/
   app/                 / (landing), /studio, /studio/agents/[id],
                        /studio/campaigns[/id], /studio/calls
-  components/landing/  interactive landing sections (pipeline, playground, …)
+  components/landing/  landing page: hero with the live demo, how it works
   components/studio/   Studio UI, editor sections, campaigns, Copilot
   components/voice/    LiveCall / LiveDemo (WebRTC call widget)
   lib/                 API client, shared types, browser audio helpers

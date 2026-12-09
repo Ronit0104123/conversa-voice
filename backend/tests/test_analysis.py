@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app import llm
-from app.agents.schema import AgentConfig, AnalysisConfig, AnalysisField, LLMConfig
+from app.agents.schema import AgentConfig, AnalysisConfig, AnalysisField
 from app.agents.templates import get_template
 from app.analysis import extractor
 from app.analysis.extractor import analyze_call, build_messages, coerce, format_transcript, parse_result
@@ -99,7 +99,7 @@ async def test_analyze_call(monkeypatch):
     result = await analyze_call(COD, TRANSCRIPT, {"order_id": "ZV1"})
     assert result["outcome"] == "confirmed"
     assert result["fields"]["language"] == "hinglish"
-    assert result["model"] == "ollama:gpt-oss:120b-cloud" and result["latency_ms"] == 12.5
+    assert result["model"] == "openai:gpt-4.1-mini" and result["latency_ms"] == 12.5
     assert seen["json_mode"] is True and seen["temperature"] == 0
 
 
@@ -108,8 +108,6 @@ async def test_analyze_call_skips_when_there_is_nothing_to_do(monkeypatch):
     monkeypatch.setattr(llm, "chat", _fake_chat("{}", seen))
     assert await analyze_call(AgentConfig(), TRANSCRIPT) is None  # analysis off
     assert await analyze_call(COD, [{"role": "assistant", "text": "Hello?"}]) is None  # nobody spoke
-    mock_llm = COD.model_copy(update={"llm": LLMConfig(provider="mock")})
-    assert await analyze_call(mock_llm, TRANSCRIPT) is None
     assert seen == {}
 
 

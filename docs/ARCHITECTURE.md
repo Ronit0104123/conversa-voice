@@ -43,7 +43,7 @@ for tests and split deployments.
    refused call speaks a short message and ends.
 2. **Build services** (`app/services.py`). For each stage, the provider's
    defaults from `config/models.yaml` are merged with the agent's overrides
-   (model, voice, language, speed, keyterms, Flux end-of-turn settings…). With
+   (voice, speed, keyterms, temperature…). With
    `PROVIDER_MODE=auto`, a provider whose key is missing is replaced by a mock,
    and the substitution is recorded in `call.stack`.
 3. **Render the prompt** (`app/agents/prompting.py`). System prompt =
@@ -59,13 +59,13 @@ for tests and split deployments.
 
 ```
 transport.input
-  → STT                         (Deepgram Flux / Nova-3 / Sarvam / mock)
+  → STT                         (Sarvam Saaras v4 / mock)
   → TranscriptFilter            drops noise-only transcripts ("uh", "3.")
   → user aggregator             VAD + turn strategies + mute strategies + idle check-ins
-  → LLM (+ tools)               Ollama / Groq / OpenAI / Anthropic / Google / mock
+  → LLM (+ tools)               OpenAI gpt-4.1-mini / mock
   → SpeechSanitizer             never speaks leaked tool JSON; enforces max_reply_words
                                 and one_question_per_turn
-  → TTS                         Sarvam / Deepgram Aura-2 / Flux TTS / Cartesia / ElevenLabs / Inworld / mock
+  → TTS                         Sarvam Bulbul v3 / mock
   → transport.output
   → [recorder]                  only with RECORD_CALLS
   → assistant aggregator
@@ -155,28 +155,20 @@ Tests run against a throwaway database on the same cluster, dropped after each r
 
 ## 4. Turn-taking mapping
 
-`build_turn_params(cfg, stt_owns_turns)` in `app/agents/turns.py` is a pure
+`build_turn_params(cfg)` in `app/agents/turns.py` is a pure
 function from `TurnTakingConfig` to Pipecat 1.12 objects:
 
 | Setting | Pipecat |
 |---|---|
-| `end_of_turn: auto` | `stt` when the STT detects turns itself (Deepgram Flux), else `smart_turn` |
-| `end_of_turn: stt` (Flux) | `ExternalUserTurnStrategies(enable_interruptions=…)`; Flux gets `eot_threshold` and `eot_timeout_ms`. With a non-Flux STT it falls back to `smart_turn`. |
-| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3())` (bundled ONNX model, CPU) |
+| `end_of_turn: auto` | `smart_turn` (Sarvam doesn't detect turns itself) |
+| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(LocalSmartTurnAnalyzerV3(stop_secs=smart_turn_max_wait_secs))` (bundled ONNX model, CPU) |
 | `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
-| `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)`; on Flux, stop = `ExternalUserTurnStopStrategy()` |
+| `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)` |
 | `interruption_min_words` 0/1 | start = `VADUserTurnStartStrategy` + `TranscriptionUserTurnStartStrategy` |
 | `interruptions_enabled: false` | `enable_interruptions=False` on the start strategies: the caller is still heard and answered, but never cuts the agent off |
 | `mute_during_first_message` | `MuteUntilFirstBotCompleteUserMuteStrategy` (only when the agent speaks first) |
 | `mute_during_tool_calls` | `FunctionCallUserMuteStrategy` |
 | `vad_confidence`, `vad_start_secs`, `vad_stop_secs` | `SileroVADAnalyzer(params=VADParams(…))` |
-
-**Known limitation (Flux + min words):** Flux sends no interim transcripts,
-only the final one at its end of turn, so words can only be counted then. With
-Flux and `interruption_min_words ≥ 2`, the agent is interrupted when the caller
-finishes a sentence of at least N words, not mid-sentence. Backchannels still
-never interrupt. With Smart Turn or silence mode, interim transcripts make the
-interruption happen mid-sentence.
 
 ## 5. HTTP API
 
@@ -218,23 +210,23 @@ The web call itself starts at the runner's `POST /start` with
 
 ## 6. Latency
 
-Measured on real calls from India with the free stack (Deepgram Flux → gpt-oss-120b
-on Ollama Cloud → Sarvam Bulbul v3): replies start **about 2 seconds** after the
-caller stops speaking. Most of that is the free LLM's time to first token
-(roughly 1–1.5 s); Flux end of turn and TTS first audio are a few hundred ms
-each. Paid low-latency LLMs (for example Groq's paid tier or Claude Haiku) are
-the biggest lever; we expect around 1.2–1.6 s but have not benchmarked it yet.
+The stack is Sarvam Saaras v4 → gpt-4.1-mini → Sarvam Bulbul v3. Typical turns
+take about 2.2 s: transcription ~350 ms, the LLM ~0.8–1 s to its first sentence,
+TTS ~200 ms, plus the end-of-turn wait. Smart Turn misjudging Hindi as
+unfinished caused 4–6 s outliers; its wait is now capped at 1 s. Every call stores a per-turn
+breakdown (end of turn, transcription, LLM, TTS), so real calls show where the
+time goes.
 
 Lessons from test calls, now defaults:
 - A fixed first message via `TTSSpeakFrame` skips an LLM round trip.
-- Warming the LLM while the greeting plays removes the first-turn cold start.
 - "Holding phrases" during fast tools made turns slower: the tool result
   queues behind the phrase's audio. `speak_on_start` is therefore empty by
   default; use it only for slow APIs.
 - Short replies (`max_reply_words`, one question per turn) cut both speaking
   time and barge-in confusion.
-- Speculative end of turn on Flux stacked up replies when callers paused
-  mid-answer, so it stays off.
+- Sarvam transcribes only audio sent after `speech_start`, which our VAD sends
+  ~200 ms into speech, so the first word was lost. The last 500 ms of audio is
+  replayed after `speech_start` (`app/agent/sarvam_stt.py`).
 
 Every call stores its real numbers; the Studio's call log shows them per turn.
 

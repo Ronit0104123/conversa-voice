@@ -29,7 +29,7 @@ TEMPLATE = {
         knowledge=KNOWLEDGE,
         first_message="Thanks for calling {{company}} support, this is {{agent_name}}. How can I help?",
         variables={"company": "Hearth & Kettle", "company_domain": "hearthandkettle.com"},
-        **stacks.english(),
+        **stacks.default(),
         turn_taking=TurnTakingConfig(interruption_min_words=2),
     ),
 }

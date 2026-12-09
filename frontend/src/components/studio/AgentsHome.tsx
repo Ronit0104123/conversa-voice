@@ -20,7 +20,7 @@ export function StatTile({ label, value, hint }: { label: string; value: string;
   );
 }
 
-/** "ollama:gpt-oss:120b-cloud" → provider + detail chips. */
+/** "sarvam:priya" → provider + detail chips. */
 export function StackChips({ stack, className }: { stack: AgentSummary["stack"] | null | undefined; className?: string }) {
   if (!stack) return null;
   return (
