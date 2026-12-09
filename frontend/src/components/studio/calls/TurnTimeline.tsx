@@ -2,7 +2,7 @@
 
 import { Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { CallerTurn, TurnLog } from "@/lib/types";
+import type { CallerTurn, CallFlag, FlagType, TurnLog } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAudioUrl } from "../audio";
 import { Badge } from "../ui";
@@ -12,6 +12,17 @@ const ENDED_BY: Record<CallerTurn["ended_by"], string> = {
   wait_cap: "wait cap",
   silence: "silence timer",
   hangup: "hang-up",
+};
+
+export const FLAG_LABEL: Record<FlagType, string> = {
+  cut_off: "cut off",
+  late_end: "ended late",
+  talked_over: "talked over",
+  slow_reply: "slow reply",
+  slow_tool: "slow tool",
+  missed_speech: "missed speech",
+  caller_correction: "caller corrected",
+  agent_asked_again: "asked again",
 };
 
 const lastSpeechEnd = (t: CallerTurn) => (t.speech.length ? t.speech[t.speech.length - 1][1] : null);
@@ -86,10 +97,16 @@ function Strip({ turn }: { turn: CallerTurn }) {
   );
 }
 
-export function TurnTimeline({ log, callId, canPlay }: { log: TurnLog; callId: string; canPlay: boolean }) {
+export function TurnTimeline({ log, flags, callId, canPlay }: { log: TurnLog; flags: CallFlag[]; callId: string; canPlay: boolean }) {
   if (!log.turns.length) return <p className="text-[13px] text-muted">No caller turns were timed on this call.</p>;
+  const flagsFor = (index: number) => flags.filter((f) => f.turn === index);
   return (
     <div className="space-y-3">
+      {flags.length ? (
+        <p className="text-[12.5px] text-ink-2">
+          {flags.length} flagged {flags.length === 1 ? "moment" : "moments"} on {new Set(flags.map((f) => f.turn)).size} of {log.turns.length} turns
+        </p>
+      ) : null}
       <p className="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] text-faint">
         <span><span className="mr-1 inline-block h-2 w-3 rounded-sm bg-brand-500 align-middle" />caller</span>
         <span><span className="mr-1 inline-block h-2 w-3 rounded-sm bg-ink-2/35 align-middle" />agent reply</span>
@@ -106,7 +123,7 @@ export function TurnTimeline({ log, callId, canPlay }: { log: TurnLog; callId: s
           const start = Math.max(0, (turn.speech[0]?.[0] ?? 0) - 0.3);
           const end = (turn.reply?.[0] ?? turn.end ?? spoke ?? start) + 1.0;
           return (
-            <li key={turn.index} className="rounded-lg border border-line-2 p-2.5">
+            <li key={turn.index} className={cn("rounded-lg border p-2.5", flagsFor(turn.index).length ? "border-amber-500/40" : "border-line-2")}>
               <div className="flex items-start gap-2">
                 {canPlay && turn.speech.length ? <ClipButton callId={callId} start={start} end={Math.min(end, start + 60)} /> : null}
                 <div className="min-w-0 flex-1">
@@ -123,6 +140,15 @@ export function TurnTimeline({ log, callId, canPlay }: { log: TurnLog; callId: s
                       <Badge key={i} tone="info">{t.name}{t.end !== null ? ` ${Math.round((t.end - t.start) * 1000)} ms` : ""}</Badge>
                     ))}
                   </div>
+                  {flagsFor(turn.index).length ? (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {flagsFor(turn.index).map((f, i) => (
+                        <Badge key={i} tone={f.stage === "latency" ? "neutral" : "danger"} title={f.detail}>
+                          {FLAG_LABEL[f.type] ?? f.type}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <div className="mt-2">

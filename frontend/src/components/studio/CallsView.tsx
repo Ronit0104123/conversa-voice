@@ -52,6 +52,7 @@ function CallRow({ call, selected, onSelect, showAgent }: { call: CallSummary; s
           <span className="mt-0.5 block truncate text-[12px] text-faint">
             {timeAgo(call.started_at)} · {call.turn_count} turns
             {call.duration_secs ? ` · ${formatSeconds(call.duration_secs)}` : ""}
+            {call.flag_count ? <span className="text-amber-600"> · {call.flag_count} flagged</span> : null}
           </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
@@ -327,7 +328,7 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
           {detail.analysis ? <AnalysisCard analysis={detail.analysis} /> : null}
           {detail.turn_log?.turns.length ? (
             <Card title="Turn-taking" aside={<span className="text-[11.5px] text-faint">per caller turn</span>}>
-              <TurnTimeline log={detail.turn_log} callId={c.id} canPlay={Boolean(detail.recording)} />
+              <TurnTimeline log={detail.turn_log} flags={detail.flags ?? []} callId={c.id} canPlay={Boolean(detail.recording)} />
             </Card>
           ) : null}
           <Card title="Latency by stage" aside={<span className="text-[11.5px] text-faint">median per call</span>}>

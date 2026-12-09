@@ -69,6 +69,10 @@ class CallRecord:
         # Per-turn timing (app/quality/turn_log.py): {turns, agent_speech}.
         # Kept current during the call and saved with every checkpoint.
         self.turn_log: Dict[str, Any] = {}
+        # Set after hang-up (app/quality/flags.py): flagged turns and the
+        # call's turn-taking numbers.
+        self.flags: List[Dict[str, Any]] = []
+        self.quality: Dict[str, Any] = {}
         # Monotonic time of the call's first recorded sample; turn timestamps
         # are seconds from here (see mark_clock).
         self._clock_start: Optional[float] = None
@@ -213,6 +217,8 @@ class CallRecord:
             "analysis": self.analysis,
             "recording": self.recording,
             "turn_log": self.turn_log,
+            "flags": self.flags,
+            "quality": self.quality,
         }
 
     # ── reporting ─────────────────────────────────────────────────────────────
@@ -238,6 +244,7 @@ class CallRecord:
             "estimated_cost_usd": round(cost, 6) if cost else None,
             "stack": self.stack,
             "analysis_outcome": (self.analysis or {}).get("outcome"),
+            "flag_count": len(self.flags),
         }
 
     def webhook_payload(self, variables: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -251,4 +258,5 @@ class CallRecord:
             "usage": {k: round(v, 6) for k, v in self.usage.items()},
             "variables": dict(variables or {}),
             "analysis": self.analysis,
+            "flags": list(self.flags),
         }

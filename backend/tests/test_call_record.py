@@ -92,7 +92,8 @@ async def test_summary_and_webhook_payload():
     payload = record.webhook_payload({"name": "Ronit"})
     assert payload["event"] == "call.ended" and payload["call"] == summary
     assert payload["transcript"][0]["text"] == "Hi" and payload["variables"] == {"name": "Ronit"}
-    assert set(payload) == {"event", "call", "transcript", "stages", "metrics", "usage", "variables", "analysis"}
+    assert set(payload) == {"event", "call", "transcript", "stages", "metrics", "usage", "variables", "analysis", "flags"}
+    assert payload["flags"] == [] and summary["flag_count"] == 0
     assert payload["analysis"] is None and summary["analysis_outcome"] is None
 
 

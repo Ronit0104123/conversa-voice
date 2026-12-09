@@ -57,6 +57,12 @@ docs/       Architecture and design decisions
   ended (model, wait cap, silence timer), and when the agent answered. The
   times are positions in the recording, so the Studio can play any turn.
   See [backend/app/quality/turn_log.py](backend/app/quality/turn_log.py).
+- **Bad turns flagged after every call.** Cut-offs, turns the wait cap ended
+  late, the agent talking over the caller, slow replies and tools, speech
+  with no transcript, callers correcting the agent. Rules on the turn log, no
+  model, so it costs nothing per call. The agent's quality numbers (flag rate
+  per turn, end-of-turn wait) are kept per version for before/after.
+  See [backend/app/quality/flags.py](backend/app/quality/flags.py).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
@@ -152,7 +158,8 @@ backend/app/
   agent/               runtime tools (end_call + webhook tools), reply sanitizer,
                        post-call work (analysis, webhook)
   recording/           call recordings: stereo FLAC writer, clips, retention
-  quality/             turn log (per-turn timing from pipeline frames)
+  quality/             turn log (per-turn timing from pipeline frames),
+                       automatic flags, per-agent quality report
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
   llm/                 small OpenAI client for non-call LLM work

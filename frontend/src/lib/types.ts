@@ -316,6 +316,7 @@ export type CallSummary = {
   estimated_cost_usd: number | null;
   stack: RawStack | null;
   analysis_outcome?: string | null;
+  flag_count?: number;
 };
 
 export type CallStage = { code: string; at: string; [key: string]: unknown };
@@ -347,6 +348,7 @@ export type CallDetail = {
   analysis?: CallAnalysis | null;
   recording?: CallRecording | null;
   turn_log?: TurnLog;
+  flags?: CallFlag[];
 };
 
 // ── Turn log (backend/app/quality/turn_log.py) ───────────────────────────────
@@ -368,6 +370,28 @@ export type CallerTurn = {
 };
 
 export type TurnLog = { turns: CallerTurn[]; agent_speech: [number, number][] };
+
+// ── Flags (backend/app/quality/flags.py) ────────────────────────────────────
+export type FlagType =
+  | "cut_off"
+  | "late_end"
+  | "talked_over"
+  | "slow_reply"
+  | "slow_tool"
+  | "missed_speech"
+  | "caller_correction"
+  | "agent_asked_again";
+
+/** A turn that probably went wrong, found from the turn log after the call. */
+export type CallFlag = {
+  type: FlagType;
+  stage: "turn_taking" | "latency" | "asr";
+  turn: number;
+  span: [number, number];
+  detail: string;
+  model_label?: "complete" | "incomplete";
+  decision_at?: number;
+};
 
 /** The call's audio file (admins only): stereo FLAC, caller left, agent right. */
 export type CallRecording = {

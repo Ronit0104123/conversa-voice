@@ -14,6 +14,7 @@ turn-taking, and writes one row per caller turn:
      "ended_by": "model",                      # model | wait_cap | silence
      "text": "haan ji, address wahi hai",      # final transcript
      "reply": [6.31, 9.80],                    # the agent's answer
+     "reply_text": "Theek hai, ...",           # what it said (as spoken)
      "barge_in": false,                        # started over the agent
      "tools": [{"name": "update_order", "start": 6.0, "end": 6.4}]}
 
@@ -35,6 +36,7 @@ from pipecat.frames.frames import (
     FunctionCallResultFrame,
     MetricsFrame,
     TranscriptionFrame,
+    TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
@@ -111,6 +113,12 @@ class TurnLog:
         return "model" if last and last["complete"] else "wait_cap"
 
     # ── agent ─────────────────────────────────────────────────────────────────
+    def agent_text(self, text: str) -> None:
+        """Text the agent speaks in answer to the last caller turn."""
+        turn = self._awaiting_reply
+        if turn is not None and text.strip():
+            turn["reply_text"] = " ".join(f"{turn.get('reply_text', '')} {text.strip()}".split())
+
     def agent_started(self, t: float) -> None:
         if self._agent_start is not None:
             return
@@ -166,6 +174,7 @@ _TIMED = (
     UserStoppedSpeakingFrame,
     MetricsFrame,
     TranscriptionFrame,
+    TTSTextFrame,
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
     FunctionCallInProgressFrame,
@@ -222,6 +231,8 @@ class TurnLogObserver(BaseObserver):
             handled = bool(turn)
         elif isinstance(frame, TranscriptionFrame):
             log.transcript(frame.text)
+        elif isinstance(frame, TTSTextFrame):
+            log.agent_text(frame.text)
         elif isinstance(frame, BotStartedSpeakingFrame):
             log.agent_started(now)
         elif isinstance(frame, BotStoppedSpeakingFrame):

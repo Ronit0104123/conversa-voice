@@ -155,3 +155,19 @@ async def test_recorded_calls_log_nothing_before_the_recording_starts():
     await push(obs, clock, 3.0, VADUserStoppedSpeakingFrame())
     await push(obs, clock, 3.1, UserStoppedSpeakingFrame())
     assert record.turn_log["turns"][0]["speech"] == [[2.0, 3.0]]
+
+
+async def test_reply_text_is_what_the_agent_spoke_after_the_turn():
+    from pipecat.frames.frames import TTSTextFrame
+
+    obs, clock, record = _observer()
+    await push(obs, clock, 0.2, TTSTextFrame("Namaste!", aggregated_by="sentence"))  # the greeting: no turn yet
+    await push(obs, clock, 1.0, VADUserStartedSpeakingFrame())
+    await push(obs, clock, 2.0, VADUserStoppedSpeakingFrame())
+    await push(obs, clock, 2.1, UserStoppedSpeakingFrame())
+    await push(obs, clock, 2.5, TTSTextFrame("Theek hai,", aggregated_by="word"))
+    await push(obs, clock, 2.6, BotStartedSpeakingFrame())
+    await push(obs, clock, 2.7, TTSTextFrame(" order confirm", aggregated_by="word"))
+    await push(obs, clock, 3.5, BotStoppedSpeakingFrame())
+    await push(obs, clock, 3.6, TTSTextFrame("late", aggregated_by="word"))  # after the reply: ignored
+    assert record.turn_log["turns"][0]["reply_text"] == "Theek hai, order confirm"

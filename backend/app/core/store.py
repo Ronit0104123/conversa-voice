@@ -143,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "analysis", "recording", "turn_log",
+        "analysis", "recording", "turn_log", "flags", "quality",
     }
 )
 
@@ -179,9 +179,9 @@ class CallRepo:
 
     @staticmethod
     async def recent(limit: int = 50, agent_id: Optional[str] = None) -> List[Doc]:
-        """Newest first, without transcripts (list views never need them)."""
+        """Newest first, without transcripts or turn logs (list views never need them)."""
         query = {"agent_id": agent_id} if agent_id else {}
-        cursor = db().calls.find(query, {"transcript": 0}).sort("started_at", DESCENDING).limit(limit)
+        cursor = db().calls.find(query, {"transcript": 0, "turn_log": 0}).sort("started_at", DESCENDING).limit(limit)
         return [Doc(d) async for d in cursor]
 
     @staticmethod
@@ -203,6 +203,14 @@ class CallRepo:
         flagged or labelled."""
         query = {"_id": {"$in": call_ids}, "$or": [{"flags.0": {"$exists": True}}, {"labels.0": {"$exists": True}}]}
         return {d["_id"] async for d in db().calls.find(query, {"_id": 1})}
+
+    @staticmethod
+    async def quality_rows(agent_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+        """Newest first: the per-call numbers behind an agent's quality page."""
+        projection = {"agent_version": 1, "started_at": 1, "quality": 1, "flags": 1}
+        cursor = db().calls.find({"agent_id": agent_id, "quality": {"$exists": True}}, projection)
+        cursor = cursor.sort("started_at", DESCENDING).limit(limit)
+        return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
     @staticmethod
     async def counts_by_agent() -> Dict[str, int]:

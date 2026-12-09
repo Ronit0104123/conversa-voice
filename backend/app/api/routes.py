@@ -25,7 +25,7 @@ from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_k
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.analysis import analyze_call
-from app.api import copilot, demo_tools, public, recordings
+from app.api import copilot, demo_tools, public, quality, recordings
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -331,6 +331,7 @@ def _call_summary(c: Doc, agent_names: Dict[str, str], full: bool = True) -> Dic
         "estimated_cost_usd": usage.get("cost_usd"),
         "stack": c.stack or {},
         "analysis_outcome": (c.analysis or {}).get("outcome"),
+        "flag_count": len(c.flags or []),
     }
 
 
@@ -378,6 +379,8 @@ async def get_call(call_id: str, request: Request):
         "recording": call.recording if full else None,
         # When each side spoke and how each caller turn ended (app/quality/turn_log.py).
         "turn_log": call.turn_log or {"turns": [], "agent_speech": []},
+        "flags": call.flags or [],
+        "quality": call.quality or {},
     }
 
 
@@ -430,3 +433,4 @@ router.include_router(demo_tools.router)
 router.include_router(public.router)
 router.include_router(copilot.router)
 router.include_router(recordings.router)
+router.include_router(quality.router)

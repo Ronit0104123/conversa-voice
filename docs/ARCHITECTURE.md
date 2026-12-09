@@ -191,6 +191,8 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /agents/{id}/prompt` | the fully rendered system prompt, first message and variables |
 | 👁 `GET /calls?agent_id=&limit=`, `GET /calls/{id}` | call log; detail adds stages, transcript, latency per stage, per-turn latency and usage |
 | 🔒 `POST /calls/{id}/analyze` | re-run post-call analysis on a saved call (after changing the fields) |
+| 🔒 `POST /calls/{id}/flags` | re-run the automatic flags on a saved call |
+| 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
 
@@ -285,11 +287,42 @@ A test call with Hinglish speech from Gemini TTS shows what this catches.
 The caller paused for 1.2 s in "Mera address hai, matlab, … baarah, MG Road".
 Smart Turn scored the first half complete at p 0.54, the turn ended, and the
 agent started talking 0.3 s after the caller had resumed. That is a cut-off,
-and the flags in the next step find it automatically.
+and the flags below find it automatically.
 
 The Studio's call page draws each turn on a strip (speech runs, each Smart
 Turn verdict, the end, the reply) with a button that plays that span of the
 recording.
+
+### Flags
+
+After every call, [backend/app/quality/flags.py](../backend/app/quality/flags.py)
+reads the turn log and marks turns that probably went wrong. No model and no
+API call: timing and a few Hinglish phrases, so it runs on every call and can
+be re-run on old ones (`POST /calls/{id}/flags`).
+
+| Flag | Stage | Rule |
+|---|---|---|
+| `cut_off` | turn-taking | the caller went on within 1.5 s of the turn ending, before the agent had been talking for 1 s |
+| `late_end` | turn-taking | Smart Turn said "not done", the wait cap ended the turn, and the caller had in fact finished |
+| `talked_over` | turn-taking | the agent talked over the caller for 1 s or more (not a barge-in, not right after a cut-off) |
+| `slow_reply` | latency | over 2 s from the end of the caller's speech to the agent's voice |
+| `slow_tool` | latency | a tool call took over 2.5 s |
+| `missed_speech` | ASR | 0.8 s or more of speech and no transcript |
+| `caller_correction` | ASR | the caller corrected the agent ("maine kaha…", "galat", "I said…"); flags the turn before |
+| `agent_asked_again` | ASR | the agent asked the caller to repeat |
+
+Each flag has a span of the recording to play. Turn-taking flags also carry
+`model_label` and `decision_at`: what Smart Turn should have said at the
+moment it decided. A cut-off by the model means "incomplete" there; a late
+end means "complete" at the first pause. Once a person confirms them, those
+are training labels for Smart Turn.
+
+`calls.quality` keeps per-call numbers (turns, flag counts, end-of-turn waits,
+reply times). `GET /agents/{id}/quality` adds them up across recent calls:
+flag rate per caller turn and p50/p90 waits, overall and per agent version,
+so a change to the prompt or turn settings shows up as before/after.
+
+Calls with flags keep their recordings past the 30-day retention.
 
 ## 10. Post-call analysis
 

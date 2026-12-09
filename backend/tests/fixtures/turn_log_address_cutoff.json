@@ -1,0 +1,95 @@
+{
+ "turns": [
+  {
+   "speech": [
+    [
+     6.108,
+     7.547
+    ]
+   ],
+   "predictions": [
+    {
+     "at": 7.833,
+     "complete": true,
+     "p": 0.644
+    }
+   ],
+   "barge_in": false,
+   "text": "Hi, what can you help me with?",
+   "end": 8.601,
+   "ended_by": "model",
+   "index": 0,
+   "reply": [
+    9.186,
+    17.834
+   ]
+  },
+  {
+   "speech": [
+    [
+     18.948,
+     20.787
+    ]
+   ],
+   "predictions": [
+    {
+     "at": 21.064,
+     "complete": true,
+     "p": 0.539
+    }
+   ],
+   "barge_in": false,
+   "text": "Can you tell me a bit more about that?",
+   "end": 21.843,
+   "ended_by": "model",
+   "index": 1,
+   "reply": [
+    22.803,
+    25.693
+   ]
+  },
+  {
+   "speech": [
+    [
+     22.528,
+     23.128
+    ],
+    [
+     23.326,
+     24.785
+    ]
+   ],
+   "predictions": [
+    {
+     "at": 23.399,
+     "complete": false,
+     "p": 0.009
+    },
+    {
+     "at": 25.044,
+     "complete": true,
+     "p": 0.987
+    }
+   ],
+   "barge_in": false,
+   "text": "Great, tomorrow morning works for me.",
+   "end": 25.838,
+   "ended_by": "model",
+   "index": 2
+  }
+ ],
+ "agent_speech": [
+  [
+   0.14,
+   5.047
+  ],
+  [
+   9.186,
+   17.834
+  ],
+  [
+   22.803,
+   25.693
+  ]
+ ]
+}

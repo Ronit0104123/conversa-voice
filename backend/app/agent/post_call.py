@@ -1,8 +1,9 @@
 """
 Work done after a call hangs up, in order:
 
-1. Post-call analysis: structured fields from the transcript.
-2. The post-call webhook, which carries the analysis.
+1. Flags: turns that probably went wrong, from the turn log (no API call).
+2. Post-call analysis: structured fields from the transcript.
+3. The post-call webhook, which carries the analysis and the flags.
 
 Each step logs its own failure and never stops the next one.
 """
@@ -15,8 +16,21 @@ from app.agent.state import CallState
 from app.agents.schema import AgentConfig
 from app.analysis import analyze_call
 from app.core.store import CallRepo
+from app.quality.flags import flag_call, summarize
 
 logger = structlog.get_logger(__name__)
+
+
+async def run_flags(state: CallState) -> None:
+    record = state.record
+    try:
+        record.flags = flag_call(record.turn_log)
+        record.quality = summarize(record.turn_log, record.flags)
+        await CallRepo.save(record.call_id, flags=record.flags, quality=record.quality)
+        if record.flags:
+            logger.info("call.flagged", session_id=state.session_id, flags=record.quality["flags"])
+    except Exception:
+        logger.exception("call.flags_failed", session_id=state.session_id)
 
 
 async def run_analysis(config: AgentConfig, state: CallState) -> None:
@@ -45,5 +59,6 @@ async def send_post_call_webhook(config: AgentConfig, state: CallState) -> None:
 
 
 async def after_call(config: AgentConfig, state: CallState) -> None:
+    await run_flags(state)
     await run_analysis(config, state)
     await send_post_call_webhook(config, state)
