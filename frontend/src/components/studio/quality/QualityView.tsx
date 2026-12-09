@@ -9,6 +9,8 @@ import { FLAG_LABEL } from "../flags";
 import { formatMs, timeAgo } from "../format";
 import { GuardedLink, useStudio } from "../StudioShell";
 import { Badge, buttonClass, ErrorNote, SelectInput, Skeleton } from "../ui";
+import { Card } from "./Card";
+import { TurnTuning } from "./TurnTuning";
 
 // Columns of the per-version table, most telling first.
 const COLUMNS: FlagType[] = ["cut_off", "late_end", "talked_over", "slow_reply", "missed_speech", "caller_correction", "agent_asked_again", "slow_tool"];
@@ -76,18 +78,6 @@ function ByVersion({ versions }: { versions: Record<string, QualityAggregate> })
         </tbody>
       </table>
     </div>
-  );
-}
-
-function Card({ title, aside, children }: { title: string; aside?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="rounded-xl border border-line bg-white">
-      <div className="flex items-center justify-between gap-2 border-b border-line-2 px-4 py-2.5">
-        <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
-        {aside}
-      </div>
-      <div className="p-4">{children}</div>
-    </section>
   );
 }
 
@@ -179,6 +169,7 @@ export function QualityView({ initialAgentId }: { initialAgentId: string | null 
           <Card title="By version" aside={<span className="text-[11.5px] text-faint">flags per caller turn</span>}>
             <ByVersion versions={report.by_version} />
           </Card>
+          {agentId ? <TurnTuning key={agentId} agentId={agentId} /> : null}
           <Card
             title="Recent flags"
             aside={

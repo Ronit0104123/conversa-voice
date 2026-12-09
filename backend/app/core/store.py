@@ -266,3 +266,19 @@ class CopilotChatRepo:
     @staticmethod
     async def clear(agent_id: str) -> None:
         await db().copilot_chats.delete_one({"_id": agent_id})
+
+
+# ── Turn tuning ───────────────────────────────────────────────────────────────
+
+
+class TurnTuningRepo:
+    """The latest turn-settings replay of each agent (app/quality/turn_tuning.py)."""
+
+    @staticmethod
+    async def get(agent_id: str) -> Optional[Dict[str, Any]]:
+        doc = await db().turn_tuning.find_one({"_id": agent_id})
+        return {k: v for k, v in doc.items() if k != "_id"} if doc else None
+
+    @staticmethod
+    async def save(agent_id: str, **fields: Any) -> None:
+        await db().turn_tuning.replace_one({"_id": agent_id}, {"_id": agent_id, **fields, "updated_at": _utcnow()}, upsert=True)

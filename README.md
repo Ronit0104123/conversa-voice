@@ -76,6 +76,11 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
   turns through Pipecat's own analyzer, so you see the cut-off and late
   rates for each model before an agent switches. See
   [training/smart_turn/](training/smart_turn/).
+- **Turn settings tuned on your own calls.** The Quality page replays the
+  agent's recorded calls through VAD and Smart Turn under other stop and
+  wait settings, and shows how often callers would have been cut off and
+  how long they would have waited. One click saves the best as a new
+  version. See [backend/app/quality/turn_tuning.py](backend/app/quality/turn_tuning.py).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
@@ -123,6 +128,9 @@ Keys:
   per-turn latency live.
 - **Calls:** every call with its transcript, analysis, stage codes, latency per
   stage, usage and estimated cost.
+- **Quality:** flag rates per caller turn for each version, and turn
+  settings replayed on the agent's recorded calls.
+- **Review:** flagged turns to listen to and answer, and the dataset downloads.
 
 Access: writes need `ADMIN_TOKEN`. With `PUBLIC_STUDIO=1`, anyone can browse the
 Studio read-only (agents, prompts, call logs). Caller numbers are masked for

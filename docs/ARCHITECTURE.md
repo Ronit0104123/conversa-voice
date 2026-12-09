@@ -196,6 +196,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
 | 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
 | 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
+| 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
@@ -381,6 +382,37 @@ from the recording gave 0.559 / 0.008 / 0.982 where the live model had said
 0.539 / 0.013 / 0.987. On an earlier call, before the sync map and
 `heard_until`, a cut-off the live model scored 0.72 replayed as 0.04: a
 couple of hundred milliseconds of drift changes the verdict.
+
+### Turn settings from replays
+
+[backend/app/quality/turn_replay.py](../backend/app/quality/turn_replay.py)
+replays a recorded call's caller track the way the live call heard it:
+Silero scores each 32 ms frame (once per call), VAD's state machine turns the
+scores into speech spans for a candidate `vad_stop_secs`, and at each VAD
+stop Smart Turn judges the window it would have buffered (0.5 s plus VAD's
+start before the turn's speech, at most 8 s); a "not done" still ends the
+turn `smart_turn_max_wait_secs` after the stop unless the caller goes on.
+
+The ground truth is what the caller did on the call: live turns that cut
+them off (the `cut_off` flag, or a reviewer's answer, which wins) are joined
+into one real turn. A replayed end before the caller's last word in a real
+turn is a cut-off; after it, the time taken is the wait. Hang-ups and
+"unsure" answers are left out.
+
+[turn_tuning.py](../backend/app/quality/turn_tuning.py) runs that over the
+agent's newest 30 recorded calls for VAD stop 0.2 / 0.3 / 0.5 s x max wait
+0.5–3 s (plus the current values), ranks settings by mean wait + 2 s per
+cut-off, and suggests the best when it beats the current one by 50 ms of that
+cost on at least 20 caller turns. The Quality page runs it in the background
+(about a second per call: Smart Turn's verdicts, cached per call), and
+"Apply" saves the two settings as a new version.
+
+On the test calls, the replayed VAD stops landed within 20 ms of the live
+ones, and the cut-offs matched (3 of 6 both ways). Clear verdicts replay
+almost exactly; borderline ones (p 0.4–0.8) move by up to 0.2, because 20 ms
+more or less trailing silence moves them that much. So small differences
+between settings are noise, and the replay assumes callers would have
+spoken as they did.
 
 ### Datasets
 

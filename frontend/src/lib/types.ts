@@ -473,3 +473,39 @@ export type Stats = {
   agents: number;
   leads: number;
 };
+
+// Turn-settings replay (backend app/quality/turn_tuning.py).
+export type TurnTuningRow = {
+  vad_stop_secs: number;
+  smart_turn_max_wait_secs: number;
+  current: boolean;
+  turns: number;
+  cut_offs: number;
+  cut_off_rate: number | null;
+  wait_p50_ms: number | null;
+  wait_p90_ms: number | null;
+  wait_mean_ms: number | null;
+  ended_by_model: number | null;
+  cost: number | null;
+};
+
+export type TurnTuningResult = {
+  calls: number;
+  turns: number;
+  skipped_calls: number;
+  model: string;
+  agent_version: number;
+  current: { vad_stop_secs: number; smart_turn_max_wait_secs: number };
+  live: Omit<TurnTuningRow, "vad_stop_secs" | "smart_turn_max_wait_secs" | "current">;
+  rows: TurnTuningRow[];
+  suggestion: TurnTuningRow | null;
+  reason: string;
+  cut_off_cost_secs: number;
+  finished_at: string;
+};
+
+export type TurnTuningStatus =
+  | { status: "idle" }
+  | { status: "running"; progress: { done: number; total: number }; started_at: string }
+  | { status: "done"; result: TurnTuningResult; updated_at?: string }
+  | { status: "failed"; error: string; updated_at?: string };
