@@ -109,7 +109,7 @@ export function AnalysisSection({ config, update }: SectionProps) {
     <Section
       id="analysis"
       title="Post-call analysis"
-      description="After every call, the agent's model reads the transcript and fills in these fields. Campaigns use them as each contact's result."
+      description="After every call, the agent's model reads the transcript and fills in these fields."
     >
       <Toggle
         checked={a.enabled}
@@ -147,7 +147,7 @@ export function AnalysisSection({ config, update }: SectionProps) {
         <Field
           label="Headline result"
           htmlFor={`${uid}-outcome`}
-          hint="A choice field shown as the call's result in call logs and campaign reports."
+          hint="A choice field shown as the call's result in call logs."
         >
           <SelectInput id={`${uid}-outcome`} value={a.outcome_field} onChange={(e) => set({ outcome_field: e.target.value })}>
             <option value="">None</option>

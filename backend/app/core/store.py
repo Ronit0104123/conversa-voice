@@ -9,7 +9,6 @@ Collections, each document shaped like the thing it stores:
                     stage codes, outcome, full transcript, latency summary, usage
   copilot_chats   — one document per agent (`_id` is the agent id): the Studio
                     Copilot's conversation about that agent
-  campaigns, campaign_contacts — outbound calling (app/campaigns/repo.py)
 
 A call is written twice (created at start, saved at the end) plus coalesced
 checkpoints in between, never one write per transcript line.
@@ -76,11 +75,6 @@ async def _ensure_indexes(database: AsyncDatabase) -> None:
     await database.agent_versions.create_index([("agent_id", ASCENDING), ("version", DESCENDING)], unique=True)
     await database.calls.create_index([("started_at", DESCENDING)])
     await database.calls.create_index([("agent_id", ASCENDING), ("started_at", DESCENDING)])
-    await database.calls.create_index("contact_id", sparse=True)
-
-    from app.campaigns.repo import ensure_indexes as ensure_campaign_indexes
-
-    await ensure_campaign_indexes(database)
 
 
 async def _seed() -> None:
@@ -149,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "campaign_id", "contact_id", "analysis",
+        "analysis",
     }
 )
 

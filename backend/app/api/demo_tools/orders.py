@@ -1,9 +1,9 @@
 """Demo order system for cash-on-delivery confirmation calls.
 
 The agent calls update_order once the customer decides. The order id comes
-from the arguments, or from the call's variables (a campaign puts each
-contact's order details there), so the model can't update the wrong order
-by mishearing a number.
+from the arguments, or from the call's variables (the order details passed
+when the call starts), so the model can't update the wrong order by
+mishearing a number.
 
 No "say" in the responses: these calls are often in Hindi or Hinglish, so
 the model words the reply in the customer's language.

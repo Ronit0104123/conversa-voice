@@ -25,7 +25,6 @@ import os
 import re
 import uuid
 import wave
-from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import structlog
@@ -63,9 +62,8 @@ from app.agents.prompting import call_variables, render_first_message, render_sy
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
-from app.campaigns import service as campaigns
 from app.config import BACKEND_DIR, get_app_config
-from app.core.store import Doc, init_db, warm_pool
+from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
 from app.observers.metrics import setup_observers
 from app.services import BuiltServices, build_services
@@ -159,33 +157,6 @@ async def resolve_agent(
     if channel == "web" and not agent.is_public and not _token_ok(body.get("admin_token")):
         return None, "unauthorized"
     return agent, None
-
-
-@dataclass
-class OutboundCall:
-    agent: AgentRecord
-    campaign_id: str
-    contact: Doc
-    variables: Dict[str, str]
-
-
-async def resolve_outbound(body: Dict[str, Any]) -> Optional[OutboundCall]:
-    """A campaign call placed by the dialer: the stream parameters carry the
-    contact id, attempt and a signed token. Anything that doesn't verify is
-    refused, so /ws can't be used to impersonate a campaign call."""
-    try:
-        found = await campaigns.contact_for_call(str(body.get("contact_id")), body.get("attempt"), body.get("token"))
-        if found is None:
-            return None
-        campaign, contact = found
-        agent = await AgentRepo.get(campaign.agent_id)
-    except Exception:
-        logger.exception("agent.outbound_lookup_failed")
-        return None
-    if agent is None or agent.archived:
-        return None
-    variables = _request_variables(contact.variables or {})
-    return OutboundCall(agent=agent, campaign_id=campaign.id, contact=contact, variables=variables)
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -396,8 +367,6 @@ async def run_bot(
     async def on_client_connected(_transport, _client) -> None:
         logger.info("call.connected", session_id=state.session_id, channel=state.channel, agent_id=agent.id)
         record.mark_stage("connected")
-        if state.contact is not None:
-            await campaigns.call_started(state.contact, state.session_id, config.call.max_duration_secs)
         asyncio.create_task(warm_pool())
         if config.first_message_mode != "assistant_first":
             return  # user_first: wait for the caller
@@ -464,12 +433,7 @@ async def bot(runner_args: RunnerArguments) -> None:
     if not body and call_data is not None and isinstance(call_data.get("body"), dict):
         body = call_data.get("body")  # phone: custom parameters from the media stream
 
-    outbound: Optional[OutboundCall] = None
-    if channel == "phone" and body.get("contact_id"):
-        outbound = await resolve_outbound(body)
-        agent, refusal = (outbound.agent, None) if outbound else (None, "invalid_campaign_call")
-    else:
-        agent, refusal = await resolve_agent(channel, body, call_data.to_number if call_data else None)
+    agent, refusal = await resolve_agent(channel, body, call_data.to_number if call_data else None)
     if agent is None:
         logger.warning("call.refused", channel=channel, reason=refusal, agent_id=body.get("agent_id"))
         await refuse_call(transport, runner_args, refusal or "unavailable")
@@ -480,14 +444,11 @@ async def bot(runner_args: RunnerArguments) -> None:
     state = CallState(
         session_id=session_id or uuid.uuid4().hex,
         channel=channel,
-        caller_number=outbound.contact.phone if outbound else (call_data.from_number if call_data else None),
+        caller_number=call_data.from_number if call_data else None,
         agent_id=agent.id,
         agent_version=agent.version,
-        campaign_id=outbound.campaign_id if outbound else None,
-        contact=outbound.contact if outbound else None,
     )
-    variables = outbound.variables if outbound else _request_variables(body.get("variables"))
-    await run_bot(transport, state, runner_args, agent, variables)
+    await run_bot(transport, state, runner_args, agent, _request_variables(body.get("variables")))
 
 
 if __name__ == "__main__":

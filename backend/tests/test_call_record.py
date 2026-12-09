@@ -93,7 +93,7 @@ async def test_summary_and_webhook_payload():
     assert payload["event"] == "call.ended" and payload["call"] == summary
     assert payload["transcript"][0]["text"] == "Hi" and payload["variables"] == {"name": "Ronit"}
     assert set(payload) == {"event", "call", "transcript", "stages", "metrics", "usage", "variables", "analysis"}
-    assert payload["analysis"] is None and summary["analysis_outcome"] is None and summary["campaign_id"] is None
+    assert payload["analysis"] is None and summary["analysis_outcome"] is None
 
 
 def test_turn_breakdowns_are_kept_in_order():

@@ -20,7 +20,7 @@ const STEPS: { icon: LucideIcon; title: string; body: string; href: string; cta:
   {
     icon: Activity,
     title: "See every call",
-    body: "Transcript, tool calls, extracted outcome and per-turn latency for each call, from the browser or from a phone campaign over Twilio.",
+    body: "Transcript, tool calls, extracted outcome and per-turn latency for each call, from the browser or a phone number.",
     href: "/studio/calls",
     cta: "Call logs",
   },

@@ -60,9 +60,6 @@ class CallRecord:
         self.agent_version = agent_version
         # Display name, for the post-call webhook only (the row keys on agent_id).
         self.agent_name = agent_name
-        # Set for outbound campaign calls.
-        self.campaign_id: Optional[str] = None
-        self.contact_id: Optional[str] = None
         # Post-call analysis (app/analysis), filled in after hang-up.
         self.analysis: Optional[Dict[str, Any]] = None
         self.stack: Dict[str, Any] = stack or {}
@@ -187,8 +184,6 @@ class CallRecord:
             "metrics": self.metrics(),
             "usage": {k: round(v, 6) for k, v in self.usage.items()},
             "stack": self.stack,
-            "campaign_id": self.campaign_id,
-            "contact_id": self.contact_id,
             "analysis": self.analysis,
         }
 
@@ -214,7 +209,6 @@ class CallRecord:
             "latency_p95_ms": metrics.get("p95_ms"),
             "estimated_cost_usd": round(cost, 6) if cost else None,
             "stack": self.stack,
-            "campaign_id": self.campaign_id,
             "analysis_outcome": (self.analysis or {}).get("outcome"),
         }
 

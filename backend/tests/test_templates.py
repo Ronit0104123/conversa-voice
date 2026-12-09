@@ -46,5 +46,5 @@ def test_lead_qualification_template():
 
 
 def test_demo_agent_is_the_cod_agent():
-    # The landing page demos the agent a campaign runs, nothing else.
+    # The landing page demos the COD agent itself, nothing else.
     assert demo_agent_config() == get_template("cod_confirmation")["config"]

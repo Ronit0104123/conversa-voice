@@ -1,9 +1,9 @@
 """Cash-on-delivery order confirmation: an outbound call in Hinglish that
 confirms, cancels or reschedules an order before it ships.
 
-Built to run as a campaign. Each contact row carries the order details as
-variables (customer_name, order_id, items, amount, delivery_date, address),
-and the post-call analysis turns every call into a disposition.
+Each call starts with the order details as variables (customer_name,
+order_id, items, amount, delivery_date, address), passed when the call
+starts, and the post-call analysis turns every call into a disposition.
 """
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ TEMPLATE = {
     "name": "COD order confirmation",
     "description": (
         "Outbound Hinglish calls that confirm, cancel or reschedule cash-on-delivery orders before they ship. "
-        "Built for campaigns: upload a sheet of orders and it calls each customer."
+        "Each call gets the order details as variables."
     ),
     "category": "outbound",
     "config": config(),

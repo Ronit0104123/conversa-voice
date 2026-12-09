@@ -202,7 +202,7 @@ class AnalysisConfig(_Base):
     summary: bool = True
     fields: List[AnalysisField] = Field(default_factory=list)
     # Optional: the choice field that is the call's headline result (shown in
-    # call lists and campaign results), e.g. "disposition".
+    # call lists), e.g. "disposition".
     outcome_field: str = ""
 
     @model_validator(mode="after")

@@ -9,9 +9,7 @@ call it from the browser or a phone number, and review every call with its
 transcript and per-stage latency. A built-in **Copilot** can build or edit an
 agent from a plain-English description.
 
-Agents can also call out. A **campaign** takes a CSV or Excel sheet of contacts
-and has an agent call through it inside your calling hours, with retries.
-**Post-call analysis** then turns each call into structured fields like
+**Post-call analysis** turns each call into structured fields like
 `disposition` or `next_step`.
 
 The flagship demo is a **Hinglish COD confirmation agent**: it calls an
@@ -48,15 +46,9 @@ docs/       Architecture and design decisions
   JSON or markdown, because models don't reliably follow "be brief" prompts.
 - **Webhook tools.** An agent calls your HTTP endpoints mid-conversation with
   JSON-Schema arguments. Built-in demo endpoints let templates work with no API.
-- **Outbound campaigns.** Upload contacts, set a call window, retries and pacing,
-  and a background dialer places calls through Twilio. Contacts are claimed
-  atomically, attempts are settled idempotently (from the bot or from Twilio's
-  status callback, whichever comes first), and leases recover calls whose
-  callbacks never arrived. See [backend/app/campaigns/](backend/app/campaigns/).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.
-  Campaigns use the headline field as each contact's result.
 - **Evals with a simulated caller.** An LLM plays the customer from a persona
   in YAML, the agent runs with its real prompt and real webhook tools, and
   checks assert which tools were called, the analysis result, turn count and
@@ -99,9 +91,6 @@ Keys:
   - **Webhooks & deploy:** post-call webhook, phone numbers, version history, rendered prompt.
 - **Test call panel:** talk to the agent and watch the transcript, tool calls and
   per-turn latency live.
-- **Campaigns:** pick an agent, upload a CSV/XLSX, set calling days and hours,
-  retries and pacing, then start, pause or cancel. Progress, results by
-  outcome and every contact's status update live; results export as CSV.
 - **Calls:** every call with its transcript, analysis, stage codes, latency per
   stage, usage and estimated cost.
 
@@ -132,11 +121,8 @@ Set these in `.env` at the repo root.
 | `PUBLIC_STUDIO` | `1` to let anyone browse the Studio read-only. |
 | `PROVIDER_MODE` | `auto` (default: live when a key is set, else mock), `mock`, or `live`. |
 | `SARVAM_API_KEY`, `OPENAI_API_KEY` | Provider keys. They live in the environment only, never in agent configs. |
-| `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates and, for campaigns, Twilio's callbacks, so it must be https there. |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Phone calls. Needed for campaigns and for `end_call` to hang up phone calls. |
-| `TWILIO_FROM_NUMBER` | Default caller ID for campaigns (each campaign can override it). |
-| `CAMPAIGN_SIGNING_SECRET` | Signs the token that ties an outbound call to its contact. Defaults to `ADMIN_TOKEN`. |
-| `DIALER` | `0` to not run the campaign dialer in this process. |
+| `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
 | `RECORD_CALLS` | Dev only: save each call's caller audio to `backend/data/recordings/`. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |
 
@@ -154,14 +140,11 @@ backend/app/
   agents/              schema, prompt rendering, turn-taking mapping, repo,
                        stack + voice list, templates/ (one file per template)
   agent/               runtime tools (end_call + webhook tools), reply sanitizer,
-                       post-call work (analysis, webhook, campaign result)
-  campaigns/           contact import, call windows, retry policy, repo,
-                       lifecycle service, dialer, CSV export
-  telephony/           Twilio outbound calls and status callbacks
+                       post-call work (analysis, webhook)
   analysis/            post-call extraction of structured fields
   evals/               simulated-caller harness: scenarios, simulator, checks
   llm/                 small OpenAI client for non-call LLM work
-  api/                 routes (agents, calls, stats, campaigns, telephony),
+  api/                 routes (agents, calls, stats),
                        auth, demo tools, public landing data, Copilot
 backend/evals/         eval suites (YAML)
   core/                MongoDB store, per-call record, cost estimates
@@ -169,9 +152,9 @@ backend/evals/         eval suites (YAML)
   mock/                keyless mock STT / LLM / TTS
 frontend/src/
   app/                 / (landing), /studio, /studio/agents/[id],
-                       /studio/campaigns[/id], /studio/calls
+                       /studio/calls
   components/landing/  landing page: hero with the live demo, how it works
-  components/studio/   Studio UI, editor sections, campaigns, Copilot
+  components/studio/   Studio UI, editor sections, Copilot
   components/voice/    LiveCall / LiveDemo (WebRTC call widget)
   lib/                 API client, shared types, browser audio helpers
 ```

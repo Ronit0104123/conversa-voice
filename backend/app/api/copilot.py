@@ -51,7 +51,7 @@ How an agent is configured (AgentConfig):
 - tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead, reserve_table and update_order (cash-on-delivery orders) — use add_demo_tools to attach them when the user has no API yet.
 - webhooks.post_call_url: receives the call report after each call.
 - analysis: {enabled, summary, outcome_field, fields: [{name, type: text|choice|boolean|number, description, choices}]}. After each call an LLM fills these fields from the transcript (e.g. a "disposition" choice for outbound calls); outcome_field names the headline choice field.
-- Outbound calling: agents are called through campaigns (Studio → Campaigns), which upload a contact sheet whose columns become {{variables}}. For an outbound agent, write the prompt and first message around those variables.
+- Per-call data (customer name, order details…) arrives as {{variables}} when the call starts; agent defaults fill any that are missing. Write the prompt and first message around those variables.
 
 How to work:
 1. If the request is vague, ask at most one or two short questions (business, what callers want). Otherwise just build.

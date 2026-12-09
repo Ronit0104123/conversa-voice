@@ -25,7 +25,7 @@ from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_k
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.analysis import analyze_call
-from app.api import campaigns, copilot, demo_tools, public, telephony
+from app.api import copilot, demo_tools, public
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -330,7 +330,6 @@ def _call_summary(c: Doc, agent_names: Dict[str, str], full: bool = True) -> Dic
         "latency_p95_ms": metrics.get("p95_ms"),
         "estimated_cost_usd": usage.get("cost_usd"),
         "stack": c.stack or {},
-        "campaign_id": c.campaign_id,
         "analysis_outcome": (c.analysis or {}).get("outcome"),
     }
 
@@ -426,5 +425,3 @@ router.include_router(api)
 router.include_router(demo_tools.router)
 router.include_router(public.router)
 router.include_router(copilot.router)
-router.include_router(campaigns.router)
-router.include_router(telephony.router)

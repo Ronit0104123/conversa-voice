@@ -14,6 +14,6 @@ DESCRIPTION = (
 
 
 def config() -> AgentConfig:
-    # The same agent a campaign runs, so the demo shows exactly what ships. The
-    # browser has no campaign row, so the sample order comes from its variables.
+    # The COD agent itself, so the demo shows exactly what ships; the sample
+    # order comes from its default variables.
     return cod_confirmation.config()

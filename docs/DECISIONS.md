@@ -104,26 +104,6 @@ Keys live in the environment, never in agent configs, so configs can be
 exported, versioned and shown in the Studio without leaking secrets. Per-agent
 or per-organization keys can come later through a secrets store.
 
-## 14. Campaigns queue in MongoDB, dialed from the server process
-The dialer is an asyncio loop in the same process, and the queue is the
-`campaign_contacts` collection. A contact is claimed with one atomic
-`find_one_and_update`, results are settled with a write conditional on the
-attempt number, and a lease on every in-flight attempt lets the loop recover
-calls whose callbacks never arrived. That gives the guarantees a job queue
-would: no double dials, idempotent results, recovery after a crash. It needs
-no Redis or Celery to run. Running two server processes is safe, because the
-claim is atomic. If dialing ever needs to scale apart from the web server, set
-`DIALER=0` on the web instances and run one more with the dialer on.
-
-## 15. Outbound calls reuse the inbound runtime
-An outbound call is Twilio connecting the answered call to the same `/ws`
-media stream an inbound call uses. Stream parameters carry the contact, and
-`bot()` loads it. The pipeline, turn-taking, tools and call record are the
-ones inbound calls use, so there is one code path to test and tune. Those
-stream parameters arrive on a public endpoint, so they carry an HMAC token
-over the contact and attempt, and the bot refuses a campaign call without a
-valid one.
-
 ## 16. Post-call analysis is a separate LLM call, with typed fields
 We could ask the agent to call a "record outcome" tool during the call, but
 that costs an LLM round trip in the conversation, and agents forget to call
@@ -131,8 +111,8 @@ it. Instead, one JSON-mode call after hang-up reads the whole transcript,
 including tool calls and their arguments. The fields are declared on the
 agent, like the prompt, so a COD agent and a sales agent each get the columns
 they need. Values are coerced to the declared types and anything off-list
-becomes `null`, so a campaign report never shows an outcome the agent
-didn't define.
+becomes `null`, so a call list never shows an outcome the agent didn't
+define.
 
 ## 17. Evals simulate the caller in text
 A voice agent's failures are mostly conversation failures: it confirmed
@@ -175,3 +155,12 @@ Sarvam key covers both speech stages, and every option the Studio shows (the
 Bulbul voices) is checked against the live API. Sarvam doesn't detect end of
 turn, so Smart Turn v3 does, with its wait when unsure capped at 1 s. Older
 agent documents are moved onto the stack when they load.
+
+## 20. No campaigns
+Outbound campaigns (contact sheets, call windows, retries, a Twilio dialer)
+were removed. The project's focus is measuring and improving agents, and the
+dialer, carrier callbacks and calling-hours rules were a large surface with
+nothing to do with that. Per-call data still reaches an agent as
+`{{variables}}` in the call's start request, which is how the evals and the
+landing demo pass their sample orders. The code is in git history
+(`f6bcac7`) if outbound calling comes back.

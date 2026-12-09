@@ -14,7 +14,6 @@ const COLS = [
     links: [
       ["Open Studio", "/studio"],
       ["Call logs", "/studio/calls"],
-      ["Campaigns", "/studio/campaigns"],
     ],
   },
   {

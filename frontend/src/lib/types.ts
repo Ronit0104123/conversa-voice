@@ -313,7 +313,6 @@ export type CallSummary = {
   latency_p95_ms: number | null;
   estimated_cost_usd: number | null;
   stack: RawStack | null;
-  campaign_id?: string | null;
   analysis_outcome?: string | null;
 };
 
@@ -355,71 +354,4 @@ export type Stats = {
   total_cost_usd: number | null;
   agents: number;
   leads: number;
-};
-
-// ── Campaigns (backend/app/campaigns) ─────────────────────────────────────────
-export type CampaignStatus = "draft" | "running" | "paused" | "completed" | "cancelled";
-export type ContactStatus = "queued" | "dialing" | "in_call" | "completed" | "failed" | "cancelled";
-export type RetryOn = "no_answer" | "busy" | "failed" | "no_conversation";
-
-export type CampaignSettings = {
-  window: { timezone: string; days: number[]; start: string; end: string };
-  retry: { max_attempts: number; retry_after_minutes: number; retry_on: RetryOn[] };
-  max_concurrent_calls: number;
-  calls_per_minute: number;
-  from_number: string;
-};
-
-export type CampaignStats = {
-  total: number;
-  statuses: Partial<Record<ContactStatus, number>>;
-  outcomes: Record<string, number>;
-};
-
-export type Campaign = {
-  id: string;
-  name: string;
-  agent_id: string;
-  agent_name: string | null;
-  status: CampaignStatus;
-  settings: CampaignSettings;
-  created_at: string;
-  updated_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  stats: CampaignStats;
-};
-
-export type Contact = {
-  id: string;
-  row: number;
-  phone: string;
-  variables: Record<string, string>;
-  status: ContactStatus;
-  attempts: number;
-  next_attempt_at: string | null;
-  last_result: string | null;
-  last_error: string | null;
-  outcome: string | null;
-  analysis: Record<string, string | number | boolean | null>;
-  summary: string | null;
-  last_call_id: string | null;
-  call_ids: string[];
-  updated_at: string | null;
-};
-
-export type ImportReport = {
-  added: number;
-  rejected: number;
-  errors: { row: number; reason: string; value: string }[];
-  columns: string[];
-  phone_column: string;
-  variables: string[];
-};
-
-export type TelephonyStatus = {
-  provider: string;
-  configured: boolean;
-  missing: string[];
-  default_from_number: string | null;
 };

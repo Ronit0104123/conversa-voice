@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from app.core.call_record import CallRecord
-from app.core.store import Doc
 
 
 @dataclass
@@ -24,9 +23,6 @@ class CallState:
     ending: bool = False
     # The call report (stages, transcript, metrics); saved in the background.
     record: Optional[CallRecord] = None
-    # Outbound campaign calls: the contact being called.
-    campaign_id: Optional[str] = None
-    contact: Optional[Doc] = None
 
     def __post_init__(self) -> None:
         if self.record is None:
@@ -37,5 +33,3 @@ class CallState:
                 agent_id=self.agent_id,
                 agent_version=self.agent_version,
             )
-        self.record.campaign_id = self.campaign_id
-        self.record.contact_id = self.contact.id if self.contact else None

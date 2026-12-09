@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from contextlib import asynccontextmanager
 
 import structlog
 from pipecat.runner.run import app as runner_app
@@ -20,38 +19,9 @@ from pipecat.runner.run import main as runner_main
 
 from app.api.routes import router
 from app.bot import bot  # noqa: F401  — the runner discovers `bot` on __main__
-from app.campaigns.dialer import Dialer
 from app.config import get_app_config
 
 runner_app.include_router(router)
-
-
-@asynccontextmanager
-async def dialer_lifespan(_app):
-    """Run the campaign dialer alongside the server (DIALER=0 turns it off,
-    e.g. on extra instances that only take calls)."""
-    if os.getenv("DIALER", "1") == "0":
-        yield
-        return
-    dialer = Dialer()
-    dialer.start()
-    try:
-        yield
-    finally:
-        await dialer.stop()
-
-
-_existing_lifespan = runner_app.router.lifespan_context
-
-
-@asynccontextmanager
-async def _lifespan(app):
-    async with _existing_lifespan(app):
-        async with dialer_lifespan(app):
-            yield
-
-
-runner_app.router.lifespan_context = _lifespan
 
 
 def main() -> None:
