@@ -9,6 +9,7 @@ import { FLAG_LABEL } from "../flags";
 import { formatMs, timeAgo } from "../format";
 import { GuardedLink, useStudio } from "../StudioShell";
 import { Badge, buttonClass, ErrorNote, SelectInput, Skeleton } from "../ui";
+import { AsrCard } from "./AsrCard";
 import { Card } from "./Card";
 import { TurnTuning } from "./TurnTuning";
 
@@ -170,6 +171,7 @@ export function QualityView({ initialAgentId }: { initialAgentId: string | null 
             <ByVersion versions={report.by_version} />
           </Card>
           {agentId ? <TurnTuning key={agentId} agentId={agentId} /> : null}
+          {agentId ? <AsrCard key={`asr-${agentId}`} agentId={agentId} /> : null}
           <Card
             title="Recent flags"
             aside={

@@ -4,6 +4,7 @@ import { KeyRound } from "lucide-react";
 import { useId } from "react";
 import type { StackEntry } from "@/lib/types";
 import { Badge, ChipsInput, Field, NumberInput, SelectInput, Slider } from "../ui";
+import { KeytermSuggestions } from "./KeytermSuggestions";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
 const DEFAULT_VOICE = "ritu";
@@ -29,7 +30,7 @@ function StackRow({ stage, entry }: { stage: string; entry: StackEntry | undefin
 }
 
 /** Section 2: the fixed Hinglish stack, plus the voice and the settings an agent picks. */
-export function ModelsSection({ config, update, catalog }: SectionProps) {
+export function ModelsSection({ config, update, catalog, agentId }: SectionProps & { agentId: string }) {
   const uid = useId();
   const { stt, llm, tts } = config;
   const voices = catalog?.tts.voices ?? [];
@@ -89,6 +90,11 @@ export function ModelsSection({ config, update, catalog }: SectionProps) {
             value={stt.keyterms}
             onChange={(keyterms) => patchBlock(update, "stt", { keyterms })}
             placeholder="e.g. Zivo, Andheri"
+          />
+          <KeytermSuggestions
+            agentId={agentId}
+            keyterms={stt.keyterms}
+            onAdd={(term) => patchBlock(update, "stt", { keyterms: [...stt.keyterms, term] })}
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">

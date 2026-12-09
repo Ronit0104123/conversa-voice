@@ -231,6 +231,13 @@ class CallRepo:
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
     @staticmethod
+    async def labelled_rows(agent_id: str, limit: int = 500) -> List[Dict[str, Any]]:
+        """Newest first: an agent's calls with review answers (labels only)."""
+        query = {"agent_id": agent_id, "labels.0": {"$exists": True}}
+        cursor = db().calls.find(query, {"labels": 1}).sort("started_at", DESCENDING).limit(limit)
+        return [{"id": d["_id"], "labels": d.get("labels") or []} async for d in cursor]
+
+    @staticmethod
     async def counts_by_agent() -> Dict[str, int]:
         """{agent_id: number of calls} for the agent list."""
         pipeline = [{"$match": {"agent_id": {"$ne": None}}}, {"$group": {"_id": "$agent_id", "n": {"$sum": 1}}}]

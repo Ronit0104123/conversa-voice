@@ -480,7 +480,7 @@ export function AgentEditor({ agentId }: { agentId: string }) {
           </div>
 
           <AgentSection {...props} />
-          <ModelsSection {...props} />
+          <ModelsSection {...props} agentId={agent.id} />
           <TurnTakingSection {...props} />
           <CallSection {...props} />
           <ToolsSection {...props} />

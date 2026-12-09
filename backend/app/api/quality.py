@@ -1,14 +1,18 @@
 """
 Quality endpoints for the Studio: an agent's flag rates and turn-taking
-waits across its recent calls, and re-running the flags on a stored call
-(after the rules change, or for calls made before flags existed).
+waits across its recent calls, how well speech recognition did on the
+turns reviewers corrected (with keyterm suggestions), and re-running the
+flags on a stored call (after the rules change, or for calls made before
+flags existed).
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.api.auth import require_admin, require_viewer
+from app.agents.repo import AgentRepo
+from app.api.auth import is_admin, require_admin, require_viewer
 from app.core.store import CallRepo, init_db
+from app.quality import asr_metrics, keyterms
 from app.quality.flags import flag_call, summarize
 from app.quality.report import quality_report
 
@@ -23,6 +27,25 @@ async def _db_ready() -> None:
 async def agent_quality(agent_id: str, limit: int = 200):
     """Flag rates per caller turn and turn-taking waits, overall and per version."""
     return quality_report(await CallRepo.quality_rows(agent_id, max(1, min(limit, 1000))))
+
+
+@router.get("/agents/{agent_id}/asr", dependencies=[Depends(require_viewer), Depends(_db_ready)])
+async def agent_asr(agent_id: str, request: Request):
+    """The live transcripts scored against reviewers' corrections (WER and
+    entity accuracy), and keyterms those corrections suggest. Examples quote
+    callers, so only admins get them."""
+    agent = await AgentRepo.get(agent_id)
+    if agent is None:
+        raise HTTPException(status_code=404, detail="Agent not found")
+    calls = await CallRepo.labelled_rows(agent_id)
+    suggestions = keyterms.suggest(calls, agent.config)
+    if not is_admin(request):
+        suggestions = [{k: v for k, v in s.items() if k != "examples"} for s in suggestions]
+    return {
+        "keyterms": agent.config.stt.keyterms,
+        "live": asr_metrics.live_score(calls, agent.config.stt.keyterms),
+        "suggestions": suggestions,
+    }
 
 
 @router.post("/calls/{call_id}/flags", dependencies=[Depends(require_admin), Depends(_db_ready)])

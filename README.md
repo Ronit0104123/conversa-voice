@@ -81,6 +81,11 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
   wait settings, and shows how often callers would have been cut off and
   how long they would have waited. One click saves the best as a new
   version. See [backend/app/quality/turn_tuning.py](backend/app/quality/turn_tuning.py).
+- **Speech recognition measured where it matters.** Corrected transcripts
+  give a word error rate and an entity accuracy: of the numbers and names
+  the caller said, how many the transcript got right. The words it kept
+  missing are offered as keyterms in the editor. See
+  [backend/app/quality/asr_metrics.py](backend/app/quality/asr_metrics.py).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.

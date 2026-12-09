@@ -509,3 +509,25 @@ export type TurnTuningStatus =
   | { status: "running"; progress: { done: number; total: number }; started_at: string }
   | { status: "done"; result: TurnTuningResult; updated_at?: string }
   | { status: "failed"; error: string; updated_at?: string };
+
+// Speech recognition on reviewed turns (backend app/quality/asr_metrics.py, keyterms.py).
+export type AsrScore = {
+  cases: number;
+  words: number;
+  wer: number | null;
+  entities: number;
+  entity_accuracy: number | null;
+};
+
+export type KeytermSuggestion = {
+  term: string;
+  count: number;
+  in_prompt: boolean;
+  examples?: { call_id: string; turn: number; said: string; heard: string }[];
+};
+
+export type AgentAsr = {
+  keyterms: string[];
+  live: AsrScore;
+  suggestions: KeytermSuggestion[];
+};

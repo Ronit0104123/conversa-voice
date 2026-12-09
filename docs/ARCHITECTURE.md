@@ -196,6 +196,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
 | 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
 | 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
+| 👁 `GET /agents/{id}/asr` | the live transcripts scored against reviewers' corrections (WER, entity accuracy) and suggested keyterms (with quoted examples for admins) |
 | 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
@@ -413,6 +414,22 @@ almost exactly; borderline ones (p 0.4–0.8) move by up to 0.2, because 20 ms
 more or less trailing silence moves them that much. So small differences
 between settings are noise, and the replay assumes callers would have
 spoken as they did.
+
+### Speech recognition
+
+There are no weights to tune for Saaras, so the speech side improves
+through `stt.keyterms` (sent to Saaras as a prompt) and through measuring.
+The measure is the turns reviewers corrected
+([asr_metrics.py](../backend/app/quality/asr_metrics.py)): word error rate,
+and entity accuracy, the share of the numbers and keyterms the caller said
+that the transcript got right. Text is normalised first: case, punctuation,
+Devanagari digits, digits said in groups.
+
+[keyterms.py](../backend/app/quality/keyterms.py) suggests keyterms from
+the same corrections: words the reviewer typed that the speech service
+missed, minus common Hinglish words, numbers and existing keyterms. Words
+that also appear in the agent's own prompt come first. The editor offers
+them under Keyterms; the Quality page shows the scores.
 
 ### Datasets
 
