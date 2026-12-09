@@ -423,6 +423,23 @@ export type ReviewItem = {
   answers: LabelAnswer[];
 };
 
+// ── Quality report (backend/app/quality/report.py) ───────────────────────────
+export type QualityAggregate = {
+  calls: number;
+  turns: number;
+  flags: Partial<Record<FlagType, number>>;
+  /** Flags per caller turn. */
+  rates: Partial<Record<FlagType, number>>;
+  end_wait_ms: { p50: number | null; p90: number | null };
+  reply_ms: { p50: number | null; p90: number | null };
+};
+
+export type QualityReport = {
+  overall: QualityAggregate;
+  by_version: Record<string, QualityAggregate>;
+  recent_flags: (CallFlag & { call_id: string; started_at: string | null; agent_version: number | null })[];
+};
+
 export type DatasetSummary = {
   smart_turn: { review: number; complete: number; incomplete: number };
   asr: { cases: number; corrected: number };

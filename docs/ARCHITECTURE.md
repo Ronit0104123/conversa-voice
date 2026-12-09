@@ -323,7 +323,9 @@ are training labels for Smart Turn.
 `calls.quality` keeps per-call numbers (turns, flag counts, end-of-turn waits,
 reply times). `GET /agents/{id}/quality` adds them up across recent calls:
 flag rate per caller turn and p50/p90 waits, overall and per agent version,
-so a change to the prompt or turn settings shows up as before/after.
+so a change to the prompt or turn settings shows up as before/after. The
+Studio's Quality page shows it: headline rates, a table by version, and the
+latest flags linked to their calls.
 
 Calls with flags keep their recordings past the 30-day retention.
 

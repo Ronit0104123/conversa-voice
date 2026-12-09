@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Check, Copy, History, LoaderCircle, PhoneCall, Trash2, Undo2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, Gauge, History, LoaderCircle, PhoneCall, Trash2, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, validationIssues, type ValidationIssue } from "@/lib/api";
 import {
@@ -336,6 +336,9 @@ export function AgentEditor({ agentId }: { agentId: string }) {
               <GuardedLink href={`/studio/calls?agent=${encodeURIComponent(agent.id)}`} className={buttonClass.ghost}>
                 <PhoneCall size={14} /> <span className="hidden md:inline">Calls</span>
                 <span className="font-mono text-[12px] text-faint">{agent.calls}</span>
+              </GuardedLink>
+              <GuardedLink href={`/studio/quality?agent=${encodeURIComponent(agent.id)}`} className={buttonClass.ghost}>
+                <Gauge size={14} /> <span className="hidden md:inline">Quality</span>
               </GuardedLink>
               <button
                 type="button"
