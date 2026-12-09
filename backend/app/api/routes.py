@@ -25,7 +25,7 @@ from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_k
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.analysis import analyze_call
-from app.api import copilot, demo_tools, public, quality, recordings, review
+from app.api import copilot, datasets, demo_tools, public, quality, recordings, review
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -436,3 +436,4 @@ router.include_router(copilot.router)
 router.include_router(recordings.router)
 router.include_router(quality.router)
 router.include_router(review.router)
+router.include_router(datasets.router)

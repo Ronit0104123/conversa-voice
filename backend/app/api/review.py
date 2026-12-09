@@ -38,7 +38,7 @@ class LabelIn(BaseModel):
 @router.get("/review", dependencies=_admin)
 async def review_queue(agent_id: Optional[str] = None, limit: int = Query(30, ge=1, le=200)):
     """Unanswered flags, newest call first, plus how many answers there are so far."""
-    calls = await CallRepo.flagged_rows(sorted(REVIEWABLE), agent_id=agent_id, limit=SCAN_CALLS)
+    calls = await CallRepo.recorded_rows(agent_id, limit=SCAN_CALLS, flag_types=sorted(REVIEWABLE))
     items = [item for call in calls for item in pending(call)]
     return {"items": items[:limit], "pending": len(items), "answers": tally(calls)}
 

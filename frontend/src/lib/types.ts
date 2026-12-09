@@ -423,6 +423,11 @@ export type ReviewItem = {
   answers: LabelAnswer[];
 };
 
+export type DatasetSummary = {
+  smart_turn: { review: number; complete: number; incomplete: number };
+  asr: { cases: number; corrected: number };
+};
+
 export type ReviewQueue = { items: ReviewItem[]; pending: number; answers: Partial<Record<LabelAnswer, number>> };
 
 /** The call's audio file (admins only): stereo FLAC, caller left, agent right. */

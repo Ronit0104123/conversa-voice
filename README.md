@@ -67,6 +67,8 @@ docs/       Architecture and design decisions
   (and to exactly what Smart Turn heard before it decided), then answer:
   had the caller finished, or what did they really say. Answers are the
   training data for turn detection and the test set for speech recognition.
+  Both download as Hugging Face audiofolders, cut from the recordings
+  (see [backend/app/quality/dataset.py](backend/app/quality/dataset.py)).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.

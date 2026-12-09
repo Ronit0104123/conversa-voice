@@ -213,12 +213,15 @@ class CallRepo:
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
     @staticmethod
-    async def flagged_rows(
-        flag_types: List[str], agent_id: Optional[str] = None, limit: int = 200, labelled_only: bool = False
+    async def recorded_rows(
+        agent_id: Optional[str] = None, limit: int = 200, flag_types: Optional[List[str]] = None, labelled_only: bool = False
     ) -> List[Dict[str, Any]]:
-        """Newest first: recorded calls with any of these flags, with what the
-        review queue and the dataset export need (no transcript)."""
-        query: Dict[str, Any] = {"flags.type": {"$in": flag_types}, "recording": {"$type": "object"}}
+        """Newest first: recorded calls (optionally only those with one of
+        these flags, or with labels), with what the review queue and the
+        dataset export need (no transcript)."""
+        query: Dict[str, Any] = {"recording": {"$type": "object"}, "turn_log": {"$exists": True}}
+        if flag_types:
+            query["flags.type"] = {"$in": flag_types}
         if agent_id:
             query["agent_id"] = agent_id
         if labelled_only:

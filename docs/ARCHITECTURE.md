@@ -194,6 +194,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `POST /calls/{id}/flags` | re-run the automatic flags on a saved call |
 | 🔒 `GET /review?agent_id=&limit=` | the review queue: unanswered flags on recorded calls, newest first, and the answers so far |
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
+| 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
@@ -346,6 +347,25 @@ replaces the old one; it can be undone). A `complete`/`incomplete` label
 keeps `decision_at`, so it is a Smart Turn training example; a correction
 keeps what the speech service heard and what was said, so it is an ASR test
 case. Slow replies and slow tools are measurements and aren't reviewed.
+
+### Datasets
+
+[backend/app/quality/dataset.py](../backend/app/quality/dataset.py) cuts
+datasets from the recordings, as Hugging Face audiofolders (`audio/*.flac`
+plus `metadata.jsonl`):
+
+- **Smart Turn**: one example per turn-end decision: 16 kHz caller audio
+  ending at `decision_at` (the model's own window) and `endpoint_bool`.
+  `review` examples are people's answers to cut-off and late-end flags, the
+  model's mistakes. Optional `auto` examples are verdicts the call itself
+  confirmed (a "not done" after which the caller went on; a "done" the agent
+  answered with no resumption), so a fine-tune doesn't forget what already
+  works.
+- **ASR**: one test case per reviewed transcript flag: the turn's caller
+  audio, what the speech service heard, and what was said.
+
+The Review page downloads either as a zip (`GET /datasets/{smart-turn|asr}.zip`);
+`python -m scripts.export_dataset` writes a folder with no size limit.
 
 ## 10. Post-call analysis
 

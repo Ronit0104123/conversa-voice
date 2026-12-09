@@ -1,9 +1,9 @@
 "use client";
 
-import { RefreshCw, Undo2 } from "lucide-react";
+import { Download, RefreshCw, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, errorMessage } from "@/lib/api";
-import type { AgentSummary, CallLabel, LabelAnswer, ReviewItem, ReviewQueue as Queue } from "@/lib/types";
+import { api, downloadFile, errorMessage } from "@/lib/api";
+import type { AgentSummary, CallLabel, DatasetSummary, LabelAnswer, ReviewItem, ReviewQueue as Queue } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { ClipButton } from "../calls/ClipButton";
 import { ANSWER_LABEL, ENDPOINT_FLAGS, FLAG_LABEL, TRANSCRIPT_FLAGS } from "../flags";
@@ -167,6 +167,65 @@ function ReviewCard({
   );
 }
 
+/** Download what the answers add up to: Smart Turn examples and ASR test cases. */
+function Datasets({ agentId, version }: { agentId: string | null; version: number }) {
+  const [summary, setSummary] = useState<DatasetSummary | null>(null);
+  const [auto, setAuto] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const q = agentId ? `?agent_id=${encodeURIComponent(agentId)}` : "";
+    api<DatasetSummary>(`/api/datasets${q}`)
+      .then(setSummary)
+      .catch(() => setSummary(null));
+  }, [agentId, version]);
+
+  const download = (kind: "smart-turn" | "asr") => {
+    const q = new URLSearchParams();
+    if (agentId) q.set("agent_id", agentId);
+    if (kind === "smart-turn" && auto) q.set("include_auto", "true");
+    setBusy(kind);
+    setError(null);
+    downloadFile(`/api/datasets/${kind}.zip?${q}`, `conversa-${kind}.zip`)
+      .catch((e) => setError(errorMessage(e)))
+      .finally(() => setBusy(null));
+  };
+
+  const st = summary?.smart_turn;
+  return (
+    <section className="mt-5 rounded-xl border border-line bg-white p-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <h2 className="text-[13px] font-semibold text-ink">Smart Turn training set</h2>
+          <p className="mt-1 text-[12.5px] text-muted">
+            {st ? `${st.review} reviewed turn ends (${st.incomplete} not finished, ${st.complete} finished).` : "Reviewed turn ends."} Caller
+            audio up to each decision, in the smart-turn training format.
+          </p>
+          <label className="mt-2 flex items-center gap-2 text-[12.5px] text-ink-2">
+            <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-brand-600" />
+            Also add turns the model got right
+          </label>
+          <button type="button" onClick={() => download("smart-turn")} disabled={busy !== null} className={cn(buttonClass.secondary, "mt-2 h-8 px-3 text-[13px]")}>
+            <Download size={13} /> {busy === "smart-turn" ? "Preparing…" : "Download .zip"}
+          </button>
+        </div>
+        <div>
+          <h2 className="text-[13px] font-semibold text-ink">Speech recognition test set</h2>
+          <p className="mt-1 text-[12.5px] text-muted">
+            {summary ? `${summary.asr.cases} turns, ${summary.asr.corrected} with corrected transcripts.` : "Reviewed transcripts."} Each
+            has the caller&apos;s audio, what was heard and what was said.
+          </p>
+          <button type="button" onClick={() => download("asr")} disabled={busy !== null} className={cn(buttonClass.secondary, "mt-2 h-8 px-3 text-[13px]")}>
+            <Download size={13} /> {busy === "asr" ? "Preparing…" : "Download .zip"}
+          </button>
+        </div>
+      </div>
+      {error ? <ErrorNote className="mt-3">{error}</ErrorNote> : null}
+    </section>
+  );
+}
+
 export function ReviewQueue() {
   const { handleError } = useStudio();
   const [agentId, setAgentId] = useState<string | null>(null);
@@ -275,6 +334,8 @@ export function ReviewQueue() {
       </div>
 
       {error ? <ErrorNote className="mt-4">{error}</ErrorNote> : null}
+
+      <Datasets agentId={agentId} version={answeredCount} />
 
       {!queue ? (
         <div className="mt-5 space-y-3">
