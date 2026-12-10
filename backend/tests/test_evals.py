@@ -94,6 +94,11 @@ async def test_happy_path_confirms_the_order(transport):
     checks = evaluate(expect, convo, analysis)
     assert all(c.passed for c in checks), [c for c in checks if not c.passed]
 
+    # "आपका order" opens two replies here; a limit of one catches it.
+    limited = {c.name: c for c in evaluate(Expectation(max_says={"आपका order": 1, "zv1001": 1}), convo, analysis)}
+    assert not limited["says /आपका order/ in ≤ 1 replies"].passed and limited["says /आपका order/ in ≤ 1 replies"].detail == "2 replies"
+    assert limited["says /zv1001/ in ≤ 1 replies"].passed
+
 
 async def test_tools_wait_for_min_agent_turns(transport):
     script = ScriptedLLM(

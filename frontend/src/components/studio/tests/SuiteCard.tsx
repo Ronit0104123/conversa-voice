@@ -34,6 +34,7 @@ function expectations(e: EvalExpectation): string[] {
     ...e.no_tools.map((t) => `never calls ${t}`),
     ...Object.entries(e.analysis).map(([k, v]) => `${humanize(k)}: ${String(v)}`),
     ...(e.never_says.length ? [`never says ${e.never_says.length} pattern${e.never_says.length > 1 ? "s" : ""}`] : []),
+    ...Object.entries(e.max_says ?? {}).map(([p, n]) => `/${p}/ at most ${n}×`),
     ...(e.max_agent_turns ? [`≤ ${e.max_agent_turns} turns`] : []),
   ];
 }

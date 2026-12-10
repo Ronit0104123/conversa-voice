@@ -551,6 +551,7 @@ export type EvalExpectation = {
   analysis: Record<string, unknown>;
   max_agent_turns: number | null;
   never_says: string[];
+  max_says?: Record<string, number>;
   ends_call: boolean;
 };
 

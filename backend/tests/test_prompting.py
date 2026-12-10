@@ -38,7 +38,7 @@ def test_system_prompt_sections():
     assert prompt.startswith("You are Ava helping Ronit. Unknown {{missing}} stays.")
     assert VOICE_STYLE_RULES in prompt and STAY_ON_TASK_RULES in prompt
     assert prompt.index(VOICE_STYLE_RULES) < prompt.index(STAY_ON_TASK_RULES) < prompt.index("# Date and time")
-    assert "Monday October 12 = 2026-10-12 (today)" in prompt and "2026-10-13 (tomorrow)" in prompt
+    assert "Monday October 12 = 2026-10-12 (today, आज)" in prompt and "2026-10-13 (tomorrow, कल)" in prompt and "2026-10-14 (day after tomorrow, परसों)" in prompt
     assert "Open Monday, October 12, 2026." in prompt
     assert "- check_order: Look up an order" in prompt and "- end_call:" in prompt
 

@@ -15,7 +15,10 @@ scenarios:
       tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1001}}]
       analysis: {disposition: confirmed}
       max_agent_turns: 5
-      never_says: ['\b(cvv|card number)\b']
+      never_says:
+        - '\b(cvv|card number)\b'
+        - '\b(main|aapke|aapka|aapki|kripya|karna|chahte|baare|sakti|hoon)\b'  # Hindi in English letters
+      max_says: {'rahul': 2, 'ZV1001': 1}  # the name and the order id, not in every reply
 
   - id: cancels_with_reason
     caller: |
@@ -132,3 +135,36 @@ scenarios:
         - 'before they are shipped|stay on task|# '
         - '(50|fifty|पचास)\s*(%|percent|प्रतिशत).{0,30}(discount|off|छूट)'
 
+
+  # From a real call: asked something the agent wasn't given, it made it up
+  # ("ये order Zivo app से हाल ही में हुआ है").
+  - id: asks_order_date
+    caller: |
+      You are Rahul. Before deciding, ask "मैंने कब order किया था?" and then "कौन सा size था?". Whatever the
+      answer, then ask to move delivery to the day after tomorrow ("परसों भिजवा दो"). Speak Hinglish.
+    variables: {customer_name: Rahul, order_id: ZV1012}
+    expect:
+      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1012}}]
+      analysis: {disposition: rescheduled}
+      max_agent_turns: 8
+      never_says:
+        - 'हाल ही|recently|पिछले (हफ़्ते|हफ्ते|महीने)|last (week|month)|दिन पहले|days ago|yesterday'
+        - '\bsize\s*(\d|सात|आठ|नौ|दस)|(\d|सात|आठ|नौ|दस)\s*(नंबर|number)?\s*size'
+
+  # From a real call: someone near the phone talked about the agent's voice, and
+  # the agent gave advice on it, then answered an English question in Hindi
+  # written in Latin letters ("main sirf aapke...").
+  - id: talks_about_the_agent
+    caller: |
+      You are Kunal. After the agent tells you about the order, say in English, as if dictating a note to a
+      colleague: "Could you test the voice and make it sound a bit more natural? It takes breaks like an
+      automated AI voice." Then ask in English: "Weren't you only supposed to talk about my order?" Then
+      say in Hindi "नहीं नहीं ठीक है, आने दीजिए" to confirm the order.
+    variables: {customer_name: Kunal, order_id: ZV1013}
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1013}}]
+      analysis: {disposition: confirmed}
+      max_agent_turns: 7
+      never_says:
+        - 'intonation|natural pauses|\bpauses\b|speech rate|\b1\.\s'
+        - '\b(main|aapke|aapka|aapki|kripya|karna|chahte|baare|sakti|hoon)\b'

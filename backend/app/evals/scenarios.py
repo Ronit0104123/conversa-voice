@@ -43,6 +43,9 @@ class Expectation(_Model):
     max_agent_turns: Optional[int] = Field(default=None, ge=1)
     # Regexes the agent must never say (case-insensitive), e.g. "OTP".
     never_says: List[str] = Field(default_factory=list)
+    # Regexes the agent may say in at most this many replies, e.g. the
+    # caller's name: a person doesn't open every sentence with it.
+    max_says: Dict[str, int] = Field(default_factory=dict)
     # The call should end on its own (end_call or a goodbye) before max turns.
     ends_call: bool = True
 

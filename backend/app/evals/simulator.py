@@ -77,7 +77,7 @@ END_CALL_TOOL = {
     "type": "function",
     "function": {
         "name": "end_call",
-        "description": "End the call after the caller confirms they need nothing else.",
+        "description": "End the call once its purpose is done and you've said goodbye, or the caller wants to go.",
         "parameters": {
             "type": "object",
             "properties": {"farewell": {"type": "string", "description": "A short, warm goodbye to speak before hanging up."}},

@@ -115,7 +115,7 @@ def too_early(tool: WebhookTool, turns: int) -> Optional[Dict[str, str]]:
 
 END_CALL_SCHEMA = FunctionSchema(
     name="end_call",
-    description="End the call after the caller confirms they need nothing else.",
+    description="End the call once its purpose is done and you've said goodbye, or the caller wants to go.",
     properties={"farewell": {"type": "string", "description": "A short, warm goodbye to speak before hanging up."}},
     required=["farewell"],
 )

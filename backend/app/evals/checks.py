@@ -59,6 +59,10 @@ def evaluate(expect: Expectation, convo: Conversation, analysis: Optional[Dict[s
         said = [line for line in convo.agent_lines() if re.search(pattern, line, re.I)]
         checks.append(Check(f"never says /{pattern}/", not said, said[0][:120] if said else ""))
 
+    for pattern, most in expect.max_says.items():
+        said = [line for line in convo.agent_lines() if re.search(pattern, line, re.I)]
+        checks.append(Check(f"says /{pattern}/ in ≤ {most} replies", len(said) <= most, f"{len(said)} replies" if len(said) > most else ""))
+
     if expect.ends_call:
         ok = convo.ended_by in ("end_call", "goodbye", "caller_hangup")
         checks.append(Check("call ends cleanly", ok, f"ended by {convo.ended_by}"))
