@@ -1,27 +1,26 @@
 """
 A second listen to the caller's turns.
 
-After a recorded call, Gemini transcribes every caller turn again from the
-recording, all in one request. Where it heard other numbers, or mostly other
-words, the turn gets an `asr_mismatch` flag with both versions, and every
-transcript flag on a turn carries Gemini's version (`second`), so a reviewer
-starts the correction from it instead of typing it all.
+After a recorded call, OpenAI's transcription model transcribes every
+caller turn again from the recording, one clip per turn. Where it heard
+other numbers, or mostly other words, the turn gets an `asr_mismatch` flag
+with both versions, and every transcript flag on a turn carries its version
+(`second`), so a reviewer starts the correction from it instead of typing
+it all.
 
-Gemini isn't the truth either: a disagreement marks where the live
+The second listen isn't the truth either: a disagreement marks where the live
 transcript most likely went wrong, and the review decides. The live STT
 writes Hindi in Devanagari; either may write some words in the other
 script, so words are compared by their consonants ("मेरा" and "mera"
 are both "mr").
 
-Gemini's transcripts are kept on the call (`asr_check`), so the flags can
-be rebuilt from the turn log at any time (`all_flags`), and the reviewed
-corrections score Gemini as well as the live transcripts.
+Its transcripts are kept on the call (`asr_check`), so the flags can be
+rebuilt from the turn log at any time (`all_flags`), and the reviewed
+corrections score the second listen as well as the live transcripts.
 """
 from __future__ import annotations
 
 import asyncio
-import base64
-import json
 import os
 import unicodedata
 from collections import Counter
@@ -42,24 +41,22 @@ from app.recording.sync import window_to_file
 
 logger = structlog.get_logger(__name__)
 
-DEFAULT_MODEL = "gemini-flash-latest"  # follows the current Flash; pinned versions get retired
-API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-CLIPS_PER_REQUEST = 25
-RETRY_DELAYS = (2.0, 5.0, 12.0)  # Gemini answers 429/503 under load
+DEFAULT_MODEL = "gpt-4o-transcribe"
+API_URL = "https://api.openai.com/v1/audio/transcriptions"
+CONCURRENT = 4  # clips in flight at once
+RETRY_DELAYS = (2.0, 5.0, 12.0)  # rate limits and overloads pass
 MISMATCH_WER = 0.5  # half the words differ
 MIN_WORDS = 3  # shorter turns differ too easily ("haan ji" vs "haan")
 
 PROMPT = (
-    "Each audio clip is one turn of a caller on a phone call with a voice agent in India. Callers speak "
-    "Hindi, English or a mix of both. Transcribe every clip exactly as spoken, the way a code-mixed "
-    "transcript is written: Hindi words in Devanagari, English words in Latin script, numbers as digits. "
-    "Don't translate, correct, summarise or add anything. If a clip has no speech, give an empty string. "
-    "Return a JSON array with one string per clip, in order."
+    "One turn of a caller on a phone call with a voice agent in India. Callers speak Hindi, English "
+    "or a mix of both. Transcribe it exactly as spoken, the way a code-mixed transcript is written: "
+    "Hindi words in Devanagari, English words in Latin script, numbers as digits. Don't translate."
 )
 
 
 def api_key() -> str:
-    return os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
+    return os.getenv("OPENAI_API_KEY") or ""
 
 
 def enabled() -> bool:
@@ -98,16 +95,16 @@ def skeletons(text: str) -> List[str]:
 
 
 def differs(live: str, second: str) -> Optional[str]:
-    """Why Gemini's transcript disagrees with the live one, or None."""
+    """Why the second listen's transcript disagrees with the live one, or None."""
     if not tokens(second):
         return None
     said = Counter(w for w in tokens(second) if w.isdigit())
     heard = Counter(w for w in tokens(live) if w.isdigit())
     if said != heard:
-        return f"Gemini heard {', '.join(said) or 'no number'} where the live transcript has {', '.join(heard) or 'none'}"
+        return f"The second listen heard {', '.join(said) or 'no number'} where the live transcript has {', '.join(heard) or 'none'}"
     ref = skeletons(second)
     if len(ref) >= MIN_WORDS and edit_distance(ref, skeletons(live)) / len(ref) >= MISMATCH_WER:
-        return f'Gemini heard something else: "{second[:80]}"'
+        return f'The second listen heard something else: "{second[:80]}"'
     return None
 
 
@@ -131,8 +128,8 @@ def mismatch_flags(turn_log: Dict[str, Any], asr_check: Optional[Dict[str, Any]]
 
 
 def all_flags(turn_log: Dict[str, Any], asr_check: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The rule flags plus the second listen's, with Gemini's version on
-    every transcript flag."""
+    """The rule flags plus the second listen's, with its version on every
+    transcript flag."""
     texts = _texts(asr_check)
     flags = flag_call(turn_log) + mismatch_flags(turn_log, asr_check)
     for flag in flags:
@@ -141,31 +138,21 @@ def all_flags(turn_log: Dict[str, Any], asr_check: Optional[Dict[str, Any]]) -> 
     return sorted(flags, key=lambda f: (f["turn"], f["type"]))
 
 
-# ── Gemini ────────────────────────────────────────────────────────────────────
-def _request(clips: List[bytes], keyterms: Iterable[str]) -> Dict[str, Any]:
-    prompt = PROMPT
+# ── Transcription ─────────────────────────────────────────────────────────────
+def _prompt(keyterms: Iterable[str]) -> str:
     terms = [t for t in keyterms if t.strip()]
-    if terms:
-        prompt += f" Words likely to come up: {', '.join(terms)}."
-    parts: List[Dict[str, Any]] = [{"text": prompt}]
-    for i, clip in enumerate(clips, 1):
-        parts.append({"text": f"Clip {i}:"})
-        parts.append({"inline_data": {"mime_type": "audio/flac", "data": base64.b64encode(clip).decode()}})
-    return {
-        "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {
-            "temperature": 0,
-            "responseMimeType": "application/json",
-            "responseSchema": {"type": "ARRAY", "items": {"type": "STRING"}},
-            "thinkingConfig": {"thinkingBudget": 0},
-        },
-    }
+    return PROMPT + (f" Words likely to come up: {', '.join(terms)}." if terms else "")
 
 
-async def _post(client: httpx.AsyncClient, model: str, key: str, body: Dict[str, Any]) -> httpx.Response:
-    """POST, retrying while Gemini is overloaded or rate-limiting."""
+async def _post(client: httpx.AsyncClient, key: str, form: Dict[str, str], clip: bytes) -> httpx.Response:
+    """POST one clip, retrying while the API is rate-limiting or overloaded."""
     for delay in (*RETRY_DELAYS, None):
-        response = await client.post(API_URL.format(model=model), params={"key": key}, json=body)
+        response = await client.post(
+            API_URL,
+            headers={"Authorization": f"Bearer {key}"},
+            data=form,
+            files={"file": ("turn.flac", clip, "audio/flac")},
+        )
         if response.status_code not in (429, 500, 502, 503, 504) or delay is None:
             return response
         logger.info("second_pass.retry", status=response.status_code, wait=delay)
@@ -174,37 +161,35 @@ async def _post(client: httpx.AsyncClient, model: str, key: str, body: Dict[str,
 
 
 async def transcribe(clips: List[bytes], *, key: str, model: str, keyterms: Iterable[str] = (), client: Optional[httpx.AsyncClient] = None) -> List[str]:
-    """One transcript per FLAC clip."""
+    """One transcript per FLAC clip, in order."""
     if not clips:
         return []
-    owned = client is None
-    client = client or httpx.AsyncClient(timeout=120)
-    try:
-        response = await _post(client, model, key, _request(clips, keyterms))
+    form = {"model": model, "language": "hi", "prompt": _prompt(keyterms), "response_format": "json", "temperature": "0"}
+    limit = asyncio.Semaphore(CONCURRENT)
+
+    async def one(c: httpx.AsyncClient, clip: bytes) -> str:
+        async with limit:
+            response = await _post(c, key, form, clip)
         if response.is_error:
-            raise RuntimeError(f"Gemini {model} answered {response.status_code}: {response.text[:300]}")
-        text = response.json()["candidates"][0]["content"]["parts"][0]["text"]
-    finally:
-        if owned:
-            await client.aclose()
-    texts = json.loads(text)
-    if not isinstance(texts, list) or len(texts) != len(clips):
-        raise ValueError(f"Gemini returned {len(texts) if isinstance(texts, list) else 'no list of'} transcripts for {len(clips)} clips")
-    return [str(t or "").strip() for t in texts]
+            raise RuntimeError(f"OpenAI {model} answered {response.status_code}: {response.text[:300]}")
+        return str(response.json().get("text") or "").strip()
+
+    if client is not None:
+        return list(await asyncio.gather(*(one(client, clip) for clip in clips)))
+    async with httpx.AsyncClient(timeout=60) as owned:
+        return list(await asyncio.gather(*(one(owned, clip) for clip in clips)))
 
 
 async def check_call(call_id: str, turn_log: Dict[str, Any], recording: Optional[Dict[str, Any]], keyterms: Iterable[str] = ()) -> Optional[Dict[str, Any]]:
-    """Gemini's transcript of every caller turn: {"model", "at", "turns": {"<index>": text}}."""
+    """The second listen's transcript of every caller turn: {"model", "at", "turns": {"<index>": text}}."""
     path = recording_path(call_id)
     if path is None or not path.is_file():
         return None
     sync = (recording or {}).get("sync")
     turns = [t for t in (turn_log or {}).get("turns") or [] if t.get("speech") and "index" in t]
     clips = [encode(read_clip(path, *window_to_file(turn_window(t), sync)), MODEL_RATE, "FLAC") for t in turns]
-    keyterms, model, texts = list(keyterms), model_name(), []
-    async with httpx.AsyncClient(timeout=120) as client:
-        for i in range(0, len(clips), CLIPS_PER_REQUEST):
-            texts += await transcribe(clips[i : i + CLIPS_PER_REQUEST], key=api_key(), model=model, keyterms=keyterms, client=client)
+    model = model_name()
+    texts = await transcribe(clips, key=api_key(), model=model, keyterms=keyterms)
     return {
         "model": model,
         "at": datetime.now(timezone.utc).isoformat(),

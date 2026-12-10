@@ -2,7 +2,7 @@
 Spoken numbers to digits, for comparing transcripts.
 
 Deepgram writes Hindi numbers as words (बारह, नौ आठ सात) while a reviewer
-or Gemini may write digits (12, 987). Comparing them as-is would count
+or the second listen may write digits (12, 987). Comparing them as-is would count
 every number as misheard, so both sides go through here first.
 
 Covered: Hindi 0–99 in Devanagari (each is its own word), Hindi 0–10 in

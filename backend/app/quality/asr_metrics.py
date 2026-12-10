@@ -113,7 +113,7 @@ def live_score(calls: Iterable[Dict[str, Any]], keyterms: Iterable[str] = ()) ->
 
 
 def second_pass_score(calls: Iterable[Dict[str, Any]], keyterms: Iterable[str] = ()) -> Dict[str, Any]:
-    """Gemini's second listen (app/quality/second_pass.py) against the same
+    """The second listen (app/quality/second_pass.py) against the same
     corrections, on the turns it transcribed."""
     calls = list(calls)
     texts = {c.get("id"): ((c.get("asr_check") or {}).get("turns") or {}) for c in calls}

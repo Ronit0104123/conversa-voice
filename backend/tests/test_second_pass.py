@@ -1,4 +1,3 @@
-import base64
 import io
 import json
 import uuid
@@ -32,21 +31,21 @@ def test_skeletons_keep_numbers_and_drop_empty_words():
 
 def test_same_words_in_another_script_are_not_a_mismatch():
     assert differs("मेरा ऑर्डर कब आएगा", "mera order kab aayega") is None
-    assert differs("haan ji", "") is None  # Gemini heard nothing: not its call
-    # Deepgram writes numbers as Hindi words, Gemini as digits.
+    assert differs("haan ji", "") is None  # the second listen heard nothing: not its call
+    # Deepgram writes numbers as Hindi words, the second listen as digits.
     assert differs("मकान नंबर बारह, MG road", "makaan number 12, MG road") is None
 
 
 def test_other_numbers_or_other_words_are():
-    assert differs("pin code 400017", "pin code 400070") == "Gemini heard 400070 where the live transcript has 400017"
-    assert differs("pin code", "pin code 400070") == "Gemini heard 400070 where the live transcript has none"
+    assert differs("pin code 400017", "pin code 400070") == "The second listen heard 400070 where the live transcript has 400017"
+    assert differs("pin code", "pin code 400070") == "The second listen heard 400070 where the live transcript has none"
     why = differs("bandar mein chhod do", "Bandra West mein delivery karna")
-    assert why and why.startswith("Gemini heard something else")
+    assert why and why.startswith("The second listen heard something else")
     assert differs("haan", "nahi ji") is None  # too short to call
 
 
 def with_check(texts):
-    return {"model": "gemini-2.5-flash", "turns": {str(k): v for k, v in texts.items()}}
+    return {"model": "gpt-4o-transcribe", "turns": {str(k): v for k, v in texts.items()}}
 
 
 def test_flags_from_the_second_listen():
@@ -59,7 +58,7 @@ def test_flags_from_the_second_listen():
     assert all_flags(REAL, None) == sorted(all_flags(REAL, {}), key=lambda f: (f["turn"], f["type"]))
 
 
-def test_transcript_flags_carry_geminis_version():
+def test_transcript_flags_carry_the_second_listens_version():
     log = {"turns": [{"index": 0, "speech": [[1.0, 3.0]], "text": "", "end": 3.5, "ended_by": "model"}]}
     (flag,) = all_flags(log, with_check({0: "haan ji bilkul"}))
     assert flag["type"] == "missed_speech" and flag["second"] == "haan ji bilkul"
@@ -71,34 +70,38 @@ def test_an_asr_mismatch_is_reviewed_like_a_transcript():
     assert label["heard"] == REAL["turns"][1]["text"] and label["transcript"] == "Can you tell me about order 4521?"
 
 
-# ── Gemini ────────────────────────────────────────────────────────────────────
+# ── Transcription ─────────────────────────────────────────────────────────────
 
-async def test_one_request_for_all_clips():
-    seen = {}
+def text_reply(text):
+    return httpx.Response(200, json={"text": text})
+
+
+async def test_one_request_per_clip_in_order():
+    seen = []
 
     def reply(request: httpx.Request) -> httpx.Response:
-        seen["url"], seen["key"], seen["body"] = request.url.path, request.url.params["key"], json.loads(request.content)
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(["haan ji", " 400070 "])}]}}]})
+        body = request.content.decode("latin-1")
+        seen.append((request.url.path, request.headers["authorization"], body))
+        return text_reply(" 400070 " if "two" in body else "haan ji")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        texts = await transcribe([b"one", b"two"], key="k", model="gemini-2.5-flash", keyterms=["Zivo"], client=client)
+        texts = await transcribe([b"one", b"two"], key="k", model="gpt-4o-transcribe", keyterms=["Zivo", " "], client=client)
     assert texts == ["haan ji", "400070"]
-    assert seen["url"].endswith("/models/gemini-2.5-flash:generateContent") and seen["key"] == "k"
-    parts = seen["body"]["contents"][0]["parts"]
-    assert "Zivo" in parts[0]["text"] and [p["text"] for p in parts[1::2]] == ["Clip 1:", "Clip 2:"]
-    assert parts[2]["inline_data"] == {"mime_type": "audio/flac", "data": base64.b64encode(b"one").decode()}
-    assert seen["body"]["generationConfig"]["responseSchema"]["type"] == "ARRAY"
+    path, auth, body = seen[0]
+    assert path == "/v1/audio/transcriptions" and auth == "Bearer k" and len(seen) == 2
+    assert 'name="model"\r\n\r\ngpt-4o-transcribe' in body and 'name="language"\r\n\r\nhi' in body
+    assert "Words likely to come up: Zivo." in body and 'filename="turn.flac"' in body
 
 
-async def test_retries_while_gemini_is_overloaded(monkeypatch):
+async def test_retries_while_rate_limited_or_overloaded(monkeypatch):
     monkeypatch.setattr(second_pass, "RETRY_DELAYS", (0.0, 0.0))
     calls = []
 
     def reply(request):
         calls.append(1)
         if len(calls) < 3:
-            return httpx.Response(503, json={"error": {"message": "high demand"}})
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '["ok"]'}]}}]})
+            return httpx.Response(429 if len(calls) == 1 else 503, json={"error": {"message": "slow down"}})
+        return text_reply("ok")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
         assert await transcribe([b"a"], key="k", model="m", client=client) == ["ok"]
@@ -109,13 +112,8 @@ async def test_retries_while_gemini_is_overloaded(monkeypatch):
             await transcribe([b"a"], key="k", model="m", client=client)
 
 
-async def test_a_wrong_count_of_transcripts_is_an_error():
-    def reply(request):
-        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '["only one"]'}]}}]})
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
-        with pytest.raises(ValueError, match="1 transcripts for 2 clips"):
-            await transcribe([b"a", b"b"], key="k", model="m", client=client)
+async def test_no_clips_no_requests():
+    assert await transcribe([], key="k", model="m") == []
 
 
 @pytest.fixture
@@ -149,10 +147,9 @@ async def test_each_turn_is_cut_from_the_recording(rec_dir, monkeypatch):
 
 
 def test_runs_only_with_a_key(monkeypatch):
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert not second_pass.enabled()
-    monkeypatch.setenv("GOOGLE_API_KEY", "k")
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
     assert second_pass.enabled()
 
 

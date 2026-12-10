@@ -409,7 +409,7 @@ export type CallFlag = {
   model_label?: "complete" | "incomplete";
   decision_at?: number;
   heard?: string;
-  second?: string; // what the second listen (Gemini) heard
+  second?: string; // what the second listen heard
 };
 
 // ── Review (backend/app/quality/labels.py) ──────────────────────────────────

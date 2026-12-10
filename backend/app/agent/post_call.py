@@ -4,7 +4,7 @@ Work done after a call hangs up, in order:
 1. Flags: turns that probably went wrong, from the turn log (no API call).
 2. Post-call analysis: structured fields from the transcript.
 3. The post-call webhook, which carries the analysis and the flags.
-4. The second listen (recorded calls, with a Gemini key): each caller turn
+4. The second listen (recorded calls, with an OpenAI key): each caller turn
    transcribed again, and turns where it heard something else flagged.
    Last, so it never delays the webhook.
 

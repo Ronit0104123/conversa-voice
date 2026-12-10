@@ -222,7 +222,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
 | 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
 | 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
-| 👁 `GET /agents/{id}/asr` | the live transcripts (and Gemini's second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
+| 👁 `GET /agents/{id}/asr` | the live transcripts (and the second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
 | 👁 `GET /agents/{id}/evals` · 🔒 `PUT /agents/{id}/evals/suite` · 🔒 `POST /agents/{id}/evals/suite/import` · 🔒 `POST /agents/{id}/evals/runs` · 👁 `GET /evals/runs/{run_id}` | the agent's test suite, recent runs and whether voice tests can run; save the suite (YAML); start from a template's suite; run it in the background (`{runs, only, mode: text \| voice}`); one run with every simulated call |
 | 🔒 `POST /evals/runs/{run_id}/improve` · 🔒 `POST /evals/runs/{run_id}/apply` | draft a revised prompt from a run's failures and test it (a candidate run); save a better draft as a new version |
 | 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
@@ -466,19 +466,21 @@ them under Keyterms; the Quality page shows the scores.
 ### Second listen
 
 [second_pass.py](../backend/app/quality/second_pass.py): after a recorded
-call (with `GOOGLE_API_KEY` set; `second_pass` in app.yaml), Gemini
-transcribes every caller turn again from the recording, in one request. A
+call (with `OPENAI_API_KEY` set; `second_pass` in app.yaml), OpenAI's
+`gpt-4o-transcribe` transcribes every caller turn again from the recording,
+one clip per turn, four at a time. A
 turn where it heard other numbers, or mostly other words, gets an
 `asr_mismatch` flag carrying both versions; every transcript flag on a turn
-carries Gemini's text (`second`), and the review form starts from it.
+carries its text (`second`), and the review form starts from it.
 Words are compared by their consonants in Latin letters ("मेरा" and "mera"
 are both "mr"), so the same words in another script don't count as a
-mismatch. Gemini's transcripts are kept on the call (`asr_check`): the flags
+mismatch. Its transcripts are kept on the call (`asr_check`): the flags
 are rebuilt from them on `POST /calls/{id}/flags`, and the corrected turns
-score Gemini next to the live transcripts. It runs last after a call, so it
+score it next to the live transcripts. It runs last after a call, so it
 never delays the webhook; `python -m scripts.second_listen` backfills older
-calls. It uses the `gemini-flash-latest` alias with retries: pinned Gemini
-versions get retired, and the service answers 503 under load.
+calls. Rate limits and overloads (429, 5xx) are retried. It used Gemini
+at first; one key for the LLM and the second listen is simpler, and Gemini
+kept answering 503 under load.
 
 ### Datasets
 

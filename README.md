@@ -65,9 +65,9 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
   with no transcript, callers correcting the agent. These are rules on the
   turn log, with no model, so they cost nothing per call.
   See [backend/app/quality/flags.py](backend/app/quality/flags.py).
-- **A second listen.** After each recorded call, Gemini listens to every
-  caller turn again. Where it heard other numbers or other words, the turn
-  is flagged, and the review starts from its version.
+- **A second listen.** After each recorded call, OpenAI's transcription
+  model listens to every caller turn again. Where it heard other numbers or
+  other words, the turn is flagged, and the review starts from its version.
   See [second_pass.py](backend/app/quality/second_pass.py).
 
 **Label**
@@ -220,7 +220,6 @@ Set these in `.env` at the repo root.
 | `PROVIDER_MODE` | `auto` (default: live when a key is set, else mock), `mock`, or `live`. |
 | `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `AZURE_SPEECH_KEY` | Provider keys. They live in the environment only, never in agent configs. |
 | `AZURE_SPEECH_REGION` | Region of the Azure Speech resource (default `centralindia`). |
-| `GOOGLE_API_KEY` | Optional: Gemini listens to each recorded call again to catch mishearings. |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |

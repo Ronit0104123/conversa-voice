@@ -129,7 +129,7 @@ function ReviewCard({
         </p>
         {flag.second !== undefined ? (
           <p>
-            <span className="mr-1.5 text-[12px] text-faint">Gemini</span>
+            <span className="mr-1.5 text-[12px] text-faint">Second listen</span>
             {flag.second || <span className="text-faint">(heard nothing)</span>}
           </p>
         ) : null}

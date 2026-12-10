@@ -14,7 +14,7 @@ on every call and can be re-run on old ones.
 | missed_speech     | asr          | the caller spoke for a while and no transcript came back            |
 | caller_correction | asr          | the caller corrected the agent ("maine kaha…", "I said…")           |
 | agent_asked_again | asr          | the agent asked the caller to repeat themselves                     |
-| asr_mismatch      | asr          | a second listen (Gemini, app/quality/second_pass.py) heard other    |
+| asr_mismatch      | asr          | a second listen (OpenAI, app/quality/second_pass.py) heard other    |
 |                   |              | numbers or mostly other words than the live transcript              |
 
 Turn-taking flags carry `model_label`: what Smart Turn should have said at

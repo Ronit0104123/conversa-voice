@@ -44,13 +44,13 @@ smart_turn:
   models_dir: data/models/smart-turn
 
 # ── Second listen (app/quality/second_pass.py) ────────────────────────────────
-# After a recorded call, Gemini transcribes each caller turn again from the
+# After a recorded call, OpenAI transcribes each caller turn again from the
 # recording; turns where it heard other numbers or mostly other words are
-# flagged for review. Runs only with GOOGLE_API_KEY set. Sends the caller's
-# side of the recording to Google.
+# flagged for review. Runs with OPENAI_API_KEY set. Sends the caller's side
+# of the recording to OpenAI.
 second_pass:
   enabled: true
-  model: gemini-flash-latest   # an alias for the current Flash
+  model: gpt-4o-transcribe   # or gpt-4o-mini-transcribe: half the price, a little less accurate
 
 # ── Prompt loop (app/evals/improve.py) ─────────────────────────────────────────
 # From a test run's failures, this model drafts a revised prompt; the suite
