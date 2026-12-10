@@ -29,7 +29,7 @@ async def main() -> None:
         raise SystemExit("Set GOOGLE_API_KEY first.")
 
     await init_db()
-    keyterms = {}
+    keyterms, failed = {}, 0
     try:
         for call in await CallRepo.recorded_rows(args.agent, limit=args.limit):
             if call.get("asr_check") and not args.redo:
@@ -38,7 +38,12 @@ async def main() -> None:
             if agent_id not in keyterms:
                 agent = await AgentRepo.get(agent_id) if agent_id else None
                 keyterms[agent_id] = agent.config.stt.keyterms if agent else []
-            check = await second_pass.check_call(call["id"], call.get("turn_log") or {}, call.get("recording"), keyterms[agent_id])
+            try:
+                check = await second_pass.check_call(call["id"], call.get("turn_log") or {}, call.get("recording"), keyterms[agent_id])
+            except Exception as e:  # Gemini overloaded, a bad answer: the next run picks it up
+                print(f"{call['id']}: skipped ({e})")
+                failed += 1
+                continue
             if check is None:
                 print(f"{call['id']}: no recording file")
                 continue
@@ -48,6 +53,8 @@ async def main() -> None:
             print(f"{call['id']}: {len(check['turns'])} turns, {mismatches} mismatched")
     finally:
         await close_db()
+    if failed:
+        raise SystemExit(f"{failed} call(s) skipped; run again later.")
 
 
 if __name__ == "__main__":
