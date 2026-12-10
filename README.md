@@ -265,4 +265,4 @@ frontend/src/
   lib/                 API client, shared types, browser audio helpers
 ```
 
-More: [architecture](docs/ARCHITECTURE.md) · [design decisions](docs/DECISIONS.md).
+More: [architecture](docs/ARCHITECTURE.md) · [design decisions](docs/DECISIONS.md) · [case study: the loop on a new agent](docs/CASE_STUDY.md).
