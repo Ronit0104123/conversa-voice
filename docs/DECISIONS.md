@@ -8,7 +8,7 @@ without owning that code. We build the product layer on top: agent configs,
 the Studio, call records and tools.
 
 ## 2. Cascaded pipeline, not speech-to-speech
-STT → LLM → TTS, streaming at every stage. Each stage is swappable per agent,
+STT → LLM → TTS, streaming at every stage. Each stage is a separate service,
 transcripts are exact, tool calls are ordinary LLM function calls, and latency
 and cost can be attributed per stage. Realtime speech-to-speech models can be
 added later as another "LLM" kind.
@@ -221,3 +221,15 @@ the reply is ready, so it costs nothing on fast tools. The decision is made
 in the pipeline, right before TTS, where the reply text and the tool-call
 frames arrive in order. The handler runs as a separate task, so it can't
 tell whether the model already spoke.
+
+## 25. Self-improvement first, the builder second
+There are plenty of voice agent builders, and prompt-level "self-improving
+agents" are crowded too (Vapi, Retell, Cekura and others). What's missing for
+Hinglish phone calls is the audio side: turns cut off while a caller reads
+out an order number, misheard amounts and pincodes, slow replies. So the
+project is about measuring those on every call and proving each fix on past
+calls: the turn log, flags, review, turn tuning by replay, ASR metrics and a
+Smart Turn fine-tune with a benchmark. The prompt loop is there too, judged
+by the same kind of evidence. The Studio stays a thin editor for the agents
+under test. Features that only serve building agents, such as a knowledge base
+or MCP, are left out.

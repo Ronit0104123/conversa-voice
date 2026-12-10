@@ -44,12 +44,12 @@ export function Hero() {
     <section className="border-b border-line-2">
       <div className="container-x grid grid-cols-1 items-center gap-12 pt-12 pb-16 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16 lg:pt-20 lg:pb-24">
         <div className="min-w-0">
-          <p className="eyebrow">Hinglish voice agents</p>
-          <h1 className="h-display mt-4">Build a voice agent, then test it before it takes a call.</h1>
+          <p className="eyebrow">Self-improving Hinglish voice agents</p>
+          <h1 className="h-display mt-4">Voice agents that get better from their own calls.</h1>
           <p className="lead mt-5 max-w-[540px]">
-            Agents that talk the way Indian callers do, switching between Hindi and English mid-sentence. Build one in
-            the Studio, test it in the browser and against simulated callers, then read every call&apos;s transcript
-            and latency.
+            Agents for e-commerce calls that switch between Hindi and English the way callers do. Every call is
+            recorded and timed turn by turn. Cut-offs, slow replies and misheard numbers are flagged on their own, and
+            every fix is tested on past calls before it ships.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">

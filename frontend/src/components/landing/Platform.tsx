@@ -1,28 +1,28 @@
-import { Activity, FlaskConical, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Activity, Flag, ShieldCheck, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { Reveal } from "@/components/ui/Reveal";
 
 const STEPS: { icon: LucideIcon; title: string; body: string; href: string; cta: string }[] = [
   {
-    icon: SlidersHorizontal,
-    title: "Build in the Studio",
-    body: "Prompt, first message, voice, webhook tools, turn-taking and post-call fields, all versioned. Or describe the agent and let the Copilot set it up.",
-    href: "/studio",
-    cta: "Open Studio",
-  },
-  {
-    icon: FlaskConical,
-    title: "Test before callers do",
-    body: "Talk to the agent in the browser. Then run an eval suite from the command line: simulated callers with goals, real tool calls, and pass or fail checks on what the agent did.",
-    href: "/studio",
-    cta: "Test an agent",
-  },
-  {
     icon: Activity,
-    title: "See every call",
-    body: "Transcript, tool calls, extracted outcome and per-turn latency for each call, from the browser or a phone number.",
+    title: "Every turn measured",
+    body: "Each call is recorded on two tracks with a timed log of every turn: when the caller paused, what the turn model decided, and when the agent answered.",
     href: "/studio/calls",
     cta: "Call logs",
+  },
+  {
+    icon: Flag,
+    title: "Mistakes flagged on their own",
+    body: "Cut-offs, late or slow replies, talking over the caller and misheard numbers are flagged after every call. A quick listen turns each flag into a label.",
+    href: "/studio/review",
+    cta: "Review queue",
+  },
+  {
+    icon: ShieldCheck,
+    title: "Fixes proven before they ship",
+    body: "Prompt fixes must pass the agent's test calls. Turn settings are replayed on recorded calls. A turn model retrained on your calls is benchmarked against the current one. Only a better version goes live.",
+    href: "/studio/quality",
+    cta: "Quality",
   },
 ];
 
@@ -31,8 +31,8 @@ export function Platform() {
     <section id="platform" className="py-20 sm:py-28">
       <div className="container-x">
         <Reveal>
-          <p className="eyebrow">How it works</p>
-          <h2 className="h-section mt-3">Build, test, then watch it work.</h2>
+          <p className="eyebrow">How it improves</p>
+          <h2 className="h-section mt-3">Measure, catch, prove the fix.</h2>
         </Reveal>
         <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-3">
           {STEPS.map((s, i) => (

@@ -1,15 +1,25 @@
 # Architecture
 
-_Last reviewed 2026-12-08. How the pieces fit._
+_Last reviewed 2026-12-10. How the pieces fit._
 
 ## 1. Overview
 
-Conversa has one idea at its centre: **an agent is a document, not code.**
-`AgentConfig` ([backend/app/agents/schema.py](../backend/app/agents/schema.py))
-describes everything about a voice agent: persona and prompt, the STT / LLM / TTS
-choice, turn-taking, call rules, webhook tools and the post-call webhook. The
-Studio edits it, the API validates and versions it, and a single generic
-runtime turns it into a Pipecat pipeline at the start of every call.
+Conversa runs Hinglish voice agents and improves them from their own calls.
+Two ideas carry it:
+
+1. **An agent is a document, not code.** `AgentConfig`
+   ([backend/app/agents/schema.py](../backend/app/agents/schema.py)) describes
+   everything about a voice agent: persona and prompt, voice, turn-taking,
+   call rules, webhook tools and the post-call webhook. The Studio edits it,
+   the API validates and versions it, and a single generic runtime turns it
+   into a Pipecat pipeline at the start of every call.
+2. **Every call is evidence for the next version.** Calls are recorded with
+   a timed log of every turn (§8, §9). Rules flag the turns that went wrong,
+   and a review turns flags into labels (§9). Fixes come from a fast loop
+   (prompt drafts judged by the test suite in §11, turn settings replayed on
+   recorded calls, keyterms from mishearings) and a slow loop (Smart Turn
+   fine-tuned on reviewed turns and benchmarked against the current model).
+   Each fix is a new version, and quality numbers are kept per version.
 
 ```mermaid
 flowchart LR

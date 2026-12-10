@@ -7,7 +7,7 @@ import { Logo } from "@/components/ui/Logo";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
-  { href: "#platform", label: "How it works" },
+  { href: "#platform", label: "How it improves" },
 ];
 
 export function Nav() {

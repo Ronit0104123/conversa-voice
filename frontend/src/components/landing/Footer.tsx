@@ -6,14 +6,15 @@ const COLS = [
     title: "Explore",
     links: [
       ["Live demo", "#try"],
-      ["How it works", "#platform"],
+      ["How it improves", "#platform"],
     ],
   },
   {
-    title: "Build",
+    title: "Studio",
     links: [
       ["Open Studio", "/studio"],
       ["Call logs", "/studio/calls"],
+      ["Quality", "/studio/quality"],
     ],
   },
   {
@@ -31,7 +32,7 @@ export function Footer() {
         <div className="col-span-2 md:col-span-1">
           <Logo />
           <p className="mt-4 max-w-[300px] text-[14px] leading-relaxed text-muted">
-            Build and test Hinglish voice agents, then connect them to your phone line and systems.
+            Hinglish voice agents that learn from their own calls: every turn measured, mistakes flagged, fixes proven before they ship.
           </p>
         </div>
         {COLS.map((c) => (
