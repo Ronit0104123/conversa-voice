@@ -137,6 +137,12 @@ class CallConfig(_Base):
     max_reply_words: int = Field(default=40, ge=0, le=400)
     # Also end a reply at its first question mark (one question per turn).
     one_question_per_turn: bool = True
+    # While a tool runs (app/agent/fillers.py). Said when the agent calls a
+    # tool without a word first; a tool's own speak_on_start wins. Empty = off.
+    tool_filler: str = "जी, एक second।"
+    # Said once if the caller is still waiting on a tool after tool_wait_secs.
+    tool_wait_message: str = "बस थोड़ा सा और, अभी check हो रहा है।"
+    tool_wait_secs: float = Field(default=3, ge=1, le=20)
     # Record the call (caller and agent audio) to find and fix turn-taking and
     # speech-recognition mistakes. Callers are told the call is recorded.
     record_audio: bool = True

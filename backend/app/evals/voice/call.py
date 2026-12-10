@@ -44,10 +44,14 @@ POLL_SECS = 0.05
 
 
 def conversation(record_transcript: List[Dict[str, Any]], ended_by: str, error: Optional[str]) -> Conversation:
-    """The saved call as the checks see it: lines, tool calls, how it ended."""
+    """The saved call as the checks see it: lines, tool calls, how it ended.
+    Fillers said while a tool ran are left out: they're fixed lines, not the
+    agent's replies, and text runs have none."""
     convo = Conversation(ended_by=ended_by, error=error)
     for line in record_transcript:
         data = line.get("data") or {}
+        if data.get("filler"):
+            continue
         if line["role"] in ("assistant", "user"):
             convo.transcript.append({"role": line["role"], "text": line["text"]})
         elif line["role"] == "tool" and data.get("kind") == "end":
@@ -75,9 +79,16 @@ class VoiceCall:
     def call_id(self) -> str:
         return self.state.record.call_id
 
-    def _new_agent_lines(self) -> List[str]:
-        said = [line["text"] for line in self.state.record.transcript if line["role"] == "assistant"]
+    def _new_agent_lines(self) -> List[Dict[str, Any]]:
+        said = [line for line in self.state.record.transcript if line["role"] == "assistant"]
         return said[self.agent_lines_heard :]
+
+    def _agent_done(self) -> bool:
+        """The agent said something new, and not just "one second" while a
+        tool runs (a caller waits through that), and has gone quiet."""
+        lines = self._new_agent_lines()
+        holding = bool(lines) and (lines[-1].get("data") or {}).get("filler")
+        return bool(lines) and not holding and self.transport.output().quiet_for() >= QUIET_SECS
 
     async def _agent_turn(self, bot: asyncio.Task) -> bool:
         """Wait until the agent has said something new and gone quiet; False
@@ -86,10 +97,10 @@ class VoiceCall:
         while time.monotonic() < deadline:
             if bot.done():
                 return False
-            if self._new_agent_lines() and self.transport.output().quiet_for() >= QUIET_SECS:
-                for text in self._new_agent_lines():
-                    self.dialogue.append({"role": "assistant", "text": text})
-                self.agent_lines_heard += len(self._new_agent_lines())
+            if self._agent_done():
+                lines = self._new_agent_lines()
+                self.dialogue.extend({"role": "assistant", "text": line["text"]} for line in lines)
+                self.agent_lines_heard += len(lines)
                 return True
             await asyncio.sleep(POLL_SECS)
         raise TimeoutError(f"the agent didn't reply within {REPLY_TIMEOUT_SECS:.0f} s")

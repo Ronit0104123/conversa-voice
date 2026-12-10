@@ -63,6 +63,8 @@ transport.input
   → LLM (+ tools)               OpenAI gpt-4.1-mini / mock
   → SpeechSanitizer             never speaks leaked tool JSON; enforces max_reply_words
                                 and one_question_per_turn
+  → ToolFiller                  no dead air while a tool runs: a short filler, then a
+                                wait line if the tool is slow
   → TTS                         Azure neural voice (hi-IN) / mock
   → transport.output
   → [recorder]                  only with RECORD_CALLS
@@ -99,9 +101,22 @@ sends the arguments as query parameters):
 
 with the tool's headers and timeout. A JSON response body is handed to the LLM
 as the result; a non-JSON body is wrapped as `{"result": "<text>"}`; failures
-return an error object so the model can apologise or retry. `speak_on_start` is
-spoken while the request runs. The caller is muted during tool calls when
-`mute_during_tool_calls` is on.
+return an error object so the model can apologise or retry. The caller is
+muted during tool calls when `mute_during_tool_calls` is on.
+
+While a tool runs, `ToolFiller` (`app/agent/fillers.py`) keeps the line from
+going dead:
+- A tool's own `speak_on_start` is said as the request starts.
+- Otherwise, if the model called the tool without saying anything first, the
+  agent's `call.tool_filler` is said ("जी, एक second।").
+- If the caller is still waiting after `call.tool_wait_secs` (3 s), the agent
+  says `call.tool_wait_message` once.
+
+The filler and the wait line are said at most once per wait, so a chain of
+tool calls doesn't repeat them. end_call, and a tool about to be refused as
+too early, get no line. None of these lines enters the LLM context. They do
+go on the transcript, marked `filler`, and voice tests wait through them as a
+caller would.
 
 A tool with `min_agent_turns: n` is refused, without calling the webhook, until
 the agent has spoken n times (the greeting counts). The model gets a
@@ -223,8 +238,10 @@ time goes.
 Lessons from test calls, now defaults:
 - A fixed first message via `TTSSpeakFrame` skips an LLM round trip.
 - "Holding phrases" during fast tools made turns slower: the tool result
-  queues behind the phrase's audio. `speak_on_start` is therefore empty by
-  default; use it only for slow APIs.
+  queues behind the phrase's audio. So the default filler is about a second
+  long, which is no longer than the tool and the second LLM round take anyway,
+  and it plays only when the model said nothing first. Longer lines
+  (`speak_on_start`) are for slow APIs.
 - Short replies (`max_reply_words`, one question per turn) cut both speaking
   time and barge-in confusion.
 

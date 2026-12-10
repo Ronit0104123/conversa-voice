@@ -209,3 +209,15 @@ a passing voice test says less than a real call, and the Studio says so. For
 the same reason, test calls never feed Quality, Review or the training
 datasets.
 
+## 24. Fillers while tools run, kept short
+A tool call means a second LLM round after the API answers, so the caller
+waits through the API and that round, about 1–2 s. Without a word from the
+agent, that silence reads as a dropped line. The agent now fills it: a
+filler of about one second when the model called the tool without speaking
+first, then one wait line if the API is still running after 3 s. Long
+holding phrases were tried before and made fast tools slower, because the
+reply queues behind the phrase's audio. A one-second filler ends about when
+the reply is ready, so it costs nothing on fast tools. The decision is made
+in the pipeline, right before TTS, where the reply text and the tool-call
+frames arrive in order. The handler runs as a separate task, so it can't
+tell whether the model already spoke.

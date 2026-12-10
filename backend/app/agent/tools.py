@@ -10,7 +10,8 @@ A non-JSON body is wrapped as {"result": text}. Timeouts, HTTP errors and
 network errors become an {"error": ...} result so the agent can tell the
 caller; a tool never raises into the pipeline.
 
-What the browser sees is a short action card per call (tool name + a one-line
+What the agent says while a tool runs (speak_on_start, the filler) is
+app/agent/fillers.py. What the browser sees is a short action card per call (tool name + a one-line
 detail such as "200 · 180 ms"), never raw arguments or results.
 """
 from __future__ import annotations
@@ -255,10 +256,6 @@ def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBa
                 logger.info("tool.too_early", tool=tool.name)
                 await params.result_callback(refusal)
                 return
-        if tool.speak_on_start and params.llm is not None:
-            # Not added to the context: an assistant message between the tool
-            # call and its result breaks some providers' message ordering.
-            await params.llm.push_frame(TTSSpeakFrame(tool.speak_on_start, append_to_context=False))
         call = {"id": state.session_id, "agent_id": state.agent_id, "variables": dict(state.variables)}
         result, meta = await call_webhook(tool, params.arguments, call, transport=transport)
         log = {

@@ -47,7 +47,7 @@ How an agent is configured (AgentConfig):
 - llm: {temperature, max_tokens}.
 - tts: {voice, speed}. voice is an Azure voice id from list_voices, e.g. hi-IN-SwaraNeural, hi-IN-AartiNeural (female) or hi-IN-MadhurNeural, hi-IN-ArjunNeural (male); the agent's persona follows the voice's gender. speed 0.5–2.0.
 - turn_taking: interruptions_enabled; interruption_min_words (2 ignores "mm-hmm"); mute_during_first_message; mute_during_tool_calls; end_of_turn ("auto", "smart_turn", "silence"); silence_timeout_secs; smart_turn_max_wait_secs; vad_stop_secs.
-- call: idle_timeout_secs, max_idle_checks, max_duration_secs, end_call_enabled, max_reply_words (spoken reply cap), one_question_per_turn.
+- call: idle_timeout_secs, max_idle_checks, max_duration_secs, end_call_enabled, max_reply_words (spoken reply cap), one_question_per_turn, tool_filler (said when the agent calls a tool silently; a tool's speak_on_start replaces it), tool_wait_message and tool_wait_secs (said once if a tool is slow). Write these in Hinglish, gender-neutral.
 - tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead, reserve_table and update_order (cash-on-delivery orders) — use add_demo_tools to attach them when the user has no API yet.
 - webhooks.post_call_url: receives the call report after each call.
 - analysis: {enabled, summary, outcome_field, fields: [{name, type: text|choice|boolean|number, description, choices}]}. After each call an LLM fills these fields from the transcript (e.g. a "disposition" choice for outbound calls); outcome_field names the headline choice field.

@@ -216,6 +216,7 @@ function Transcript({ lines }: { lines: TranscriptLine[] }) {
               {t.text}
             </div>
             {t.interrupted ? <span className="mt-1 pl-1 text-[11px] text-faint">cut off by the caller</span> : null}
+            {t.data?.filler ? <span className="mt-1 pl-1 text-[11px] text-faint">while a tool ran</span> : null}
           </div>
         ) : (
           <p key={t.id} className="text-center text-[12px] text-faint">

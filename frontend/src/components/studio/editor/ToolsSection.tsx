@@ -299,7 +299,7 @@ function ToolCard({
           <Field label="Headers" hint="Sent with every request, e.g. Authorization.">
             <KeyValueEditor label="Headers" value={tool.headers} onChange={(headers) => set({ headers })} keyPlaceholder="Authorization" valuePlaceholder="Bearer …" addLabel="Add header" />
           </Field>
-          <Field label="Say while it runs" htmlFor={`${uid}-speak`} hint="Optional, spoken as written while the request is in flight (e.g. “One moment.”). Leave empty for silence.">
+          <Field label="Say while it runs" htmlFor={`${uid}-speak`} hint="Optional, spoken as written as the request starts. Empty: the agent's filler from Call behaviour, unless it already said something.">
             <TextInput id={`${uid}-speak`} value={tool.speak_on_start} onChange={(e) => set({ speak_on_start: e.target.value })} />
           </Field>
           <Field

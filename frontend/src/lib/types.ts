@@ -55,6 +55,9 @@ export type CallConfig = {
   end_call_enabled: boolean;
   max_reply_words: number;
   one_question_per_turn: boolean;
+  tool_filler: string;
+  tool_wait_message: string;
+  tool_wait_secs: number;
   record_audio: boolean;
 };
 
@@ -167,6 +170,9 @@ export function defaultAgentConfig(): AgentConfig {
       end_call_enabled: true,
       max_reply_words: 40,
       one_question_per_turn: true,
+      tool_filler: "जी, एक second।",
+      tool_wait_message: "बस थोड़ा सा और, अभी check हो रहा है।",
+      tool_wait_secs: 3,
       record_audio: true,
     },
     tools: [],

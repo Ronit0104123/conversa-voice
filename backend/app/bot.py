@@ -54,6 +54,7 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
 from app.agent.post_call import after_call
+from app.agent.fillers import ToolFiller
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, register_tools
@@ -228,6 +229,7 @@ async def run_bot(
             svc.llm,
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.
             SpeechSanitizer(max_words=config.call.max_reply_words, one_question=config.call.one_question_per_turn),
+            ToolFiller(config, record, context),  # no dead air while a tool runs
             svc.tts,
             transport.output(),
             *([recorder] if recorder else []),

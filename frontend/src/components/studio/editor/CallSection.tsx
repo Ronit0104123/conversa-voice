@@ -2,10 +2,10 @@
 
 import { useId } from "react";
 import type { CallConfig } from "@/lib/types";
-import { Field, NumberInput, TextArea, Toggle } from "../ui";
+import { Field, NumberInput, TextArea, TextInput, Toggle } from "../ui";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
-/** Section 4: silence handling, time limits, hang-up and reply length. */
+/** Section 4: silence handling, time limits, hang-up, reply length and tool waits. */
 export function CallSection({ config, update }: SectionProps) {
   const uid = useId();
   const c = config.call;
@@ -60,6 +60,24 @@ export function CallSection({ config, update }: SectionProps) {
           label="Agent can hang up"
           description="Adds the built-in end_call tool and hangs up automatically after a mutual goodbye."
         />
+      </Panel>
+
+      <Panel title="While a tool runs">
+        <Field
+          label="Filler"
+          htmlFor={`${uid}-filler`}
+          hint="Spoken as written when the agent calls a tool without saying anything first. A tool's own “Say while it runs” line replaces it. Leave empty for silence."
+        >
+          <TextInput id={`${uid}-filler`} value={c.tool_filler} onChange={(e) => set({ tool_filler: e.target.value })} />
+        </Field>
+        <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+          <Field label="If it takes longer" htmlFor={`${uid}-wait-msg`} hint="Said once while the caller is still waiting. Leave empty to stay quiet.">
+            <TextInput id={`${uid}-wait-msg`} value={c.tool_wait_message} onChange={(e) => set({ tool_wait_message: e.target.value })} />
+          </Field>
+          <Field label="After" htmlFor={`${uid}-wait`} hint="1–20 seconds.">
+            <NumberInput id={`${uid}-wait`} value={c.tool_wait_secs} min={1} max={20} step={0.5} suffix="sec" onChange={(v) => set({ tool_wait_secs: v })} disabled={!c.tool_wait_message.trim()} />
+          </Field>
+        </div>
       </Panel>
 
       <Panel title="Recording">

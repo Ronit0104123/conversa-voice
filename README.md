@@ -47,6 +47,8 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
   JSON or markdown, because models don't reliably follow "be brief" prompts.
 - **Webhook tools.** An agent calls your HTTP endpoints mid-conversation with
   JSON-Schema arguments. Built-in demo endpoints let templates work with no API.
+  The caller never sits in silence while one runs: the agent says a short
+  filler, and a "still checking" line if the API is slow.
 - **Every call recorded as two tracks.** The caller and the agent go into one
   stereo FLAC per call (caller left, agent right), written in chunks while
   the call runs. The turn log's timestamps are positions in that file, so any

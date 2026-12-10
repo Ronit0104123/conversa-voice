@@ -102,8 +102,7 @@ async def test_webhook_post_success(state):
         "arguments": {"date": "2030-01-02"},
         "call": {"id": "call-1", "agent_id": "agent-1", "variables": {"name": "Ronit"}},
     }
-    # speak_on_start plays while the request runs, without touching the context.
-    assert llm.frames[0].text == "One moment." and llm.frames[0].append_to_context is False
+    assert llm.frames == []  # speak_on_start is said by the pipeline (app/agent/fillers.py)
     rec = state.record
     assert rec.outcome == "tool_used"
     assert rec.stages[-1]["code"] == "tool_called" and rec.stages[-1]["name"] == "lookup"
