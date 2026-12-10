@@ -35,6 +35,7 @@ Rules:
 - Keep every {{variable}} placeholder exactly as written. Keep the prompt's language, structure and tone.
 - The platform appends its own rules after the prompt (speech style, staying on task, the tool list, the date): don't repeat them.
 - If a failure comes from the test itself or from a tool rather than the prompt, say so in the diagnosis and leave the prompt alone for it.
+- A transcript line marked as a tool's own reply was spoken without the model: nothing in the prompt can change its wording. Name it in the diagnosis as a tool problem and add no rule about it.
 
 Reply with JSON only: {"diagnosis": "what went wrong and why, in 1-3 sentences", "changes": ["each change, one short line"], "system_prompt": "the full revised prompt"}"""
 
