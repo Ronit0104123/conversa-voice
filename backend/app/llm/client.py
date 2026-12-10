@@ -69,9 +69,9 @@ async def chat(
     timeout: float = 60,
     retries: int = 2,
 ) -> ChatResult:
-    """One chat completion. Rate limits (429) are retried up to `retries`
-    times, waiting as long as the provider asks; latency is that of the
-    request that succeeded."""
+    """One chat completion. Rate limits (429) and overloads (5xx) are retried
+    up to `retries` times, waiting as long as the provider asks; latency is
+    that of the request that succeeded."""
     base_url, headers = endpoint(provider)
     payload: Dict[str, Any] = {
         "model": model or default_model(provider),
@@ -94,7 +94,8 @@ async def chat(
                 raise LLMUnavailable(f"{provider} request failed: {type(e).__name__}") from e
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
             wait = _retry_wait(response, attempt)
-            if response.status_code != 429 or attempt == retries or wait > _MAX_RETRY_WAIT_SECS:
+            retryable = response.status_code == 429 or response.status_code >= 500
+            if not retryable or attempt == retries or wait > _MAX_RETRY_WAIT_SECS:
                 return response, latency_ms
             await _sleep(wait)
         raise AssertionError("unreachable")

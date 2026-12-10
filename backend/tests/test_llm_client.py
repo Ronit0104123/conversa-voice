@@ -50,14 +50,20 @@ async def test_gives_up_after_the_last_retry(no_sleep):
     assert len(seen) == 2
 
 
-async def test_long_waits_and_other_errors_are_not_retried(no_sleep):
+async def test_overloads_are_retried(no_sleep):
+    http, seen = scripted(httpx.Response(503, text="overloaded"), httpx.Response(200, json=OK))
+    result = await llm.chat([{"role": "user", "content": "x"}], client=http)
+    assert result.content == "hi" and len(seen) == 2 and no_sleep == [2.0]
+
+
+async def test_long_waits_and_bad_requests_are_not_retried(no_sleep):
     http, seen = scripted(httpx.Response(429, headers={"retry-after": "600"}))
     with pytest.raises(llm.LLMUnavailable):
         await llm.chat([], client=http)
-    http, seen_500 = scripted(httpx.Response(500, text="boom"))
-    with pytest.raises(llm.LLMUnavailable, match="HTTP 500"):
+    http, seen_400 = scripted(httpx.Response(400, text="bad request"))
+    with pytest.raises(llm.LLMUnavailable, match="HTTP 400"):
         await llm.chat([], client=http)
-    assert len(seen) == len(seen_500) == 1 and no_sleep == []
+    assert len(seen) == len(seen_400) == 1 and no_sleep == []
 
 
 async def test_request_payload(no_sleep):
