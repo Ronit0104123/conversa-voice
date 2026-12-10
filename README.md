@@ -218,6 +218,7 @@ Set these in `.env` at the repo root.
 | `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `AZURE_SPEECH_KEY` | Provider keys. They live in the environment only, never in agent configs. |
 | `AZURE_SPEECH_REGION` | Region of the Azure Speech resource (default `centralindia`). |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
+| `VOICE_TEST_CONCURRENCY` | Voice test calls run at once (default 2). Set `1` on a small machine. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |
 

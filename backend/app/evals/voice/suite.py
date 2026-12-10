@@ -1,6 +1,7 @@
 """A suite run as voice calls: every scenario through the agent's real pipeline."""
 from __future__ import annotations
 
+import os
 from typing import List, Optional
 
 from app import llm
@@ -11,8 +12,9 @@ from app.evals.simulator import ChatFn
 from app.evals.voice.call import SpeakFn, run_voice_scenario
 from app.evals.voice.speech import synthesize
 
-# Each call runs in real time and loads its own VAD and Smart Turn models.
-CONCURRENCY = 2
+# Each call runs in real time and loads its own VAD and Smart Turn models;
+# a small machine may need one at a time (VOICE_TEST_CONCURRENCY=1).
+CONCURRENCY = max(1, int(os.getenv("VOICE_TEST_CONCURRENCY") or 2))
 
 
 async def run_voice_suite(
