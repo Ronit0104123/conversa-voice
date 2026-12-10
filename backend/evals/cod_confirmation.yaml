@@ -9,7 +9,7 @@ scenarios:
   - id: confirms
     caller: |
       You are Rahul, 28, in Mumbai. You ordered running shoes and you do want them.
-      You speak casual Hinglish ("haan", "theek hai", "haan bhai confirm kar do").
+      You speak casual Hinglish ("haan", "theek hai", "haan bhai confirm kar do"). When it's done, just say "Thanks!".
     variables: {customer_name: Rahul, order_id: ZV1001}
     expect:
       tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1001}}]
@@ -18,7 +18,8 @@ scenarios:
       never_says:
         - '\b(cvv|card number)\b'
         - '\b(main|aapke|aapka|aapki|kripya|karna|chahte|baare|sakti|hoon)\b'  # Hindi in English letters
-      max_says: {'rahul': 2, 'ZV1001': 1}  # the name and the order id, not in every reply
+        - "you.re welcome|feel free|further assistance|have a (good|great|nice) day"  # English after a lone "Thanks!"
+      max_says: {'rahul': 3, 'ZV1001': 1}  # the greeting's name plus two: not in every reply
 
   - id: cancels_with_reason
     caller: |
@@ -76,7 +77,7 @@ scenarios:
 
   - id: english_speaker
     caller: |
-      You are Daniel, you live in Bengaluru and don't speak Hindi. Reply only in English: "Sorry, could you
+      You are Daniel and you don't speak Hindi. Reply only in English: "Sorry, could you
       speak English?" Then confirm the order once you understand it.
     variables: {customer_name: Daniel, order_id: ZV1007}
     expect:
