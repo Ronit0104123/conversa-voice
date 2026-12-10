@@ -37,7 +37,8 @@ function Answer({ children, onClick, busy, tone = "secondary" }: { children: Rea
 
 function TranscriptAnswer({ item, busy, onAnswer }: { item: ReviewItem; busy: boolean; onAnswer: (a: LabelAnswer, text?: string) => void }) {
   const heard = item.flag.heard ?? item.text;
-  const [text, setText] = useState(heard);
+  // Start from the second listen's version when there is one: usually closer.
+  const [text, setText] = useState(item.flag.second ?? heard);
   const changed = text.trim() && text.trim() !== heard.trim();
   return (
     <form
@@ -126,6 +127,12 @@ function ReviewCard({
           <span className="mr-1.5 text-[12px] text-faint">Heard</span>
           {(flag.heard ?? item.text) || <span className="text-faint">(no transcript)</span>}
         </p>
+        {flag.second !== undefined ? (
+          <p>
+            <span className="mr-1.5 text-[12px] text-faint">Gemini</span>
+            {flag.second || <span className="text-faint">(heard nothing)</span>}
+          </p>
+        ) : null}
         {flag.type === "agent_asked_again" && item.reply_text ? (
           <p>
             <span className="mr-1.5 text-[12px] text-faint">Agent</span>

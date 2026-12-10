@@ -14,7 +14,7 @@ import { Card } from "./Card";
 import { TurnTuning } from "./TurnTuning";
 
 // Columns of the per-version table, most telling first.
-const COLUMNS: FlagType[] = ["cut_off", "late_end", "talked_over", "slow_reply", "missed_speech", "caller_correction", "agent_asked_again", "slow_tool"];
+const COLUMNS: FlagType[] = ["cut_off", "late_end", "talked_over", "slow_reply", "missed_speech", "caller_correction", "agent_asked_again", "asr_mismatch", "slow_tool"];
 
 const pct = (rate: number | undefined) => (rate ? `${(rate * 100).toFixed(rate < 0.1 ? 1 : 0)}%` : "–");
 

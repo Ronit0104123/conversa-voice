@@ -64,6 +64,7 @@ export function AsrCard({ agentId }: { agentId: string }) {
       ) : (
         <div className="space-y-3">
           <Scores label="Live transcripts" s={asr.live} />
+          {asr.second_pass.cases ? <Scores label="Gemini, second listen" s={asr.second_pass} /> : null}
           {asr.suggestions.length ? (
             <div className="text-[13px] text-ink-2">
               <span className="text-muted">Missed words worth a keyterm: </span>

@@ -10,6 +10,7 @@ export const FLAG_LABEL: Record<FlagType, string> = {
   missed_speech: "missed speech",
   caller_correction: "caller corrected",
   agent_asked_again: "asked again",
+  asr_mismatch: "second listen differs",
 };
 
 /** Reviewers' answers (backend/app/quality/labels.py). */
@@ -23,4 +24,4 @@ export const ANSWER_LABEL: Record<LabelAnswer, string> = {
 };
 
 export const ENDPOINT_FLAGS: FlagType[] = ["cut_off", "late_end"];
-export const TRANSCRIPT_FLAGS: FlagType[] = ["missed_speech", "caller_correction", "agent_asked_again"];
+export const TRANSCRIPT_FLAGS: FlagType[] = ["missed_speech", "caller_correction", "agent_asked_again", "asr_mismatch"];

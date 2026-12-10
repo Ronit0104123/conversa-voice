@@ -387,7 +387,8 @@ export type FlagType =
   | "slow_tool"
   | "missed_speech"
   | "caller_correction"
-  | "agent_asked_again";
+  | "agent_asked_again"
+  | "asr_mismatch";
 
 /** A turn that probably went wrong, found from the turn log after the call. */
 export type CallFlag = {
@@ -399,6 +400,7 @@ export type CallFlag = {
   model_label?: "complete" | "incomplete";
   decision_at?: number;
   heard?: string;
+  second?: string; // what the second listen (Gemini) heard
 };
 
 // ── Review (backend/app/quality/labels.py) ──────────────────────────────────
@@ -529,5 +531,6 @@ export type KeytermSuggestion = {
 export type AgentAsr = {
   keyterms: string[];
   live: AsrScore;
+  second_pass: AsrScore;
   suggestions: KeytermSuggestion[];
 };

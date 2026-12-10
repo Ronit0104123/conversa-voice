@@ -7,7 +7,7 @@ and labels are what the datasets are built from.
 | flags                                            | question                         | answers                          |
 |--------------------------------------------------|----------------------------------|----------------------------------|
 | cut_off, late_end                                | had the caller finished?         | complete, incomplete, unsure     |
-| missed_speech, caller_correction, agent_asked_again | what did the caller say?      | corrected (+ transcript), dismissed |
+| missed_speech, caller_correction, agent_asked_again, asr_mismatch | what did the caller say? | corrected (+ transcript), dismissed |
 | talked_over                                      | was it a real problem?           | confirmed, dismissed             |
 
 `complete` / `incomplete` become Smart Turn training examples: the caller's
@@ -22,7 +22,7 @@ from typing import Any, Dict, List, Optional
 from app.quality.turn_log import heard_until
 
 ENDPOINT_FLAGS = frozenset({"cut_off", "late_end"})
-TRANSCRIPT_FLAGS = frozenset({"missed_speech", "caller_correction", "agent_asked_again"})
+TRANSCRIPT_FLAGS = frozenset({"missed_speech", "caller_correction", "agent_asked_again", "asr_mismatch"})
 REVIEWABLE = ENDPOINT_FLAGS | TRANSCRIPT_FLAGS | {"talked_over"}
 
 ANSWERS: Dict[str, frozenset] = {

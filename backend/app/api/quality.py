@@ -13,7 +13,8 @@ from app.agents.repo import AgentRepo
 from app.api.auth import is_admin, require_admin, require_viewer
 from app.core.store import CallRepo, init_db
 from app.quality import asr_metrics, keyterms
-from app.quality.flags import flag_call, summarize
+from app.quality.flags import summarize
+from app.quality.second_pass import all_flags
 from app.quality.report import quality_report
 
 router = APIRouter(prefix="/api", tags=["quality"])
@@ -44,6 +45,7 @@ async def agent_asr(agent_id: str, request: Request):
     return {
         "keyterms": agent.config.stt.keyterms,
         "live": asr_metrics.live_score(calls, agent.config.stt.keyterms),
+        "second_pass": asr_metrics.second_pass_score(calls, agent.config.stt.keyterms),
         "suggestions": suggestions,
     }
 
@@ -53,7 +55,7 @@ async def reflag_call(call_id: str):
     call = await CallRepo.get(call_id)
     if call is None:
         raise HTTPException(status_code=404, detail="Call not found")
-    flags = flag_call(call.turn_log or {})
+    flags = all_flags(call.turn_log or {}, call.get("asr_check"))
     quality = summarize(call.turn_log or {}, flags)
     await CallRepo.save(call_id, flags=flags, quality=quality)
     return {"flags": flags, "quality": quality}

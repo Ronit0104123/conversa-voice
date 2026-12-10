@@ -4,6 +4,9 @@ Work done after a call hangs up, in order:
 1. Flags: turns that probably went wrong, from the turn log (no API call).
 2. Post-call analysis: structured fields from the transcript.
 3. The post-call webhook, which carries the analysis and the flags.
+4. The second listen (recorded calls, with a Gemini key): each caller turn
+   transcribed again, and turns where it heard something else flagged.
+   Last, so it never delays the webhook.
 
 Each step logs its own failure and never stops the next one.
 """
@@ -16,6 +19,7 @@ from app.agent.state import CallState
 from app.agents.schema import AgentConfig
 from app.analysis import analyze_call
 from app.core.store import CallRepo
+from app.quality import second_pass
 from app.quality.flags import flag_call, summarize
 
 logger = structlog.get_logger(__name__)
@@ -58,7 +62,24 @@ async def send_post_call_webhook(config: AgentConfig, state: CallState) -> None:
         logger.warning("call.webhook_failed", session_id=state.session_id, error=type(e).__name__)
 
 
+async def run_second_pass(config: AgentConfig, state: CallState) -> None:
+    record = state.record
+    if not record.recording or not second_pass.enabled():
+        return
+    try:
+        check = await second_pass.check_call(record.call_id, record.turn_log, record.recording, config.stt.keyterms)
+        if check is None:
+            return
+        record.flags = second_pass.all_flags(record.turn_log, check)
+        record.quality = summarize(record.turn_log, record.flags)
+        await CallRepo.save(record.call_id, asr_check=check, flags=record.flags, quality=record.quality)
+        logger.info("call.second_pass", session_id=state.session_id, turns=len(check["turns"]), flags=record.quality["flags"])
+    except Exception:
+        logger.exception("call.second_pass_failed", session_id=state.session_id)
+
+
 async def after_call(config: AgentConfig, state: CallState) -> None:
     await run_flags(state)
     await run_analysis(config, state)
     await send_post_call_webhook(config, state)
+    await run_second_pass(config, state)

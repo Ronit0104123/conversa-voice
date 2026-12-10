@@ -14,6 +14,8 @@ on every call and can be re-run on old ones.
 | missed_speech     | asr          | the caller spoke for a while and no transcript came back            |
 | caller_correction | asr          | the caller corrected the agent ("maine kaha…", "I said…")           |
 | agent_asked_again | asr          | the agent asked the caller to repeat themselves                     |
+| asr_mismatch      | asr          | a second listen (Gemini, app/quality/second_pass.py) heard other    |
+|                   |              | numbers or mostly other words than the live transcript              |
 
 Turn-taking flags carry `model_label`: what Smart Turn should have said at
 `decision_at`. A cut-off ended by the model means "incomplete" there; a late
@@ -49,7 +51,7 @@ _ASK_AGAIN = re.compile(
 )
 
 
-def _flag(kind: str, stage: str, turn: Dict[str, Any], span: List[float], detail: str, **extra: Any) -> Dict[str, Any]:
+def make_flag(kind: str, stage: str, turn: Dict[str, Any], span: List[float], detail: str, **extra: Any) -> Dict[str, Any]:
     return {"type": kind, "stage": stage, "turn": turn["index"], "span": [round(span[0], 2), round(span[1], 2)], "detail": detail, **extra}
 
 
@@ -87,7 +89,7 @@ def _turn_taking(
             else f"The {turn.get('ended_by', 'turn').replace('_', ' ')} ended the turn and the caller went on {resumed - end:.1f} s later"
         )
         out.append(
-            _flag(
+            make_flag(
                 "cut_off", "turn_taking", turn, [start, min(next_turn["speech"][-1][1], start + 60)], detail,
                 ended_by=turn.get("ended_by"),
                 model_label="incomplete" if by_model else None,
@@ -97,7 +99,7 @@ def _turn_taking(
     elif turn.get("ended_by") == "wait_cap" and preds:
         first_pause = next((p for p in preds if p["at"] >= spoke), preds[-1])
         out.append(
-            _flag(
+            make_flag(
                 "late_end", "turn_taking", turn, [start, end + 0.5],
                 f"Smart Turn said not done (p {first_pause['p']:.2f}); the turn ended only when the wait cap ran out, {end - spoke:.1f} s after the caller stopped",
                 model_label="complete",
@@ -109,7 +111,7 @@ def _turn_taking(
     # overlap is the cut-off's doing, already flagged once.
     talk = sum(_overlap(run, seg) for run in turn["speech"] for seg in agent_speech)
     if talk >= OVERLAP_SECS and not turn.get("barge_in") and not after_cut_off:
-        out.append(_flag("talked_over", "turn_taking", turn, [start, spoke], f"The agent talked over the caller for {talk:.1f} s"))
+        out.append(make_flag("talked_over", "turn_taking", turn, [start, spoke], f"The agent talked over the caller for {talk:.1f} s"))
     return out
 
 
@@ -120,11 +122,11 @@ def _latency(turn: Dict[str, Any]) -> List[Dict[str, Any]]:
     if spoke is not None and reply:
         wait = reply[0] - spoke
         if wait > SLOW_REPLY_SECS:
-            out.append(_flag("slow_reply", "latency", turn, [spoke - 1.0, reply[0] + 1.0], f"{wait:.1f} s of silence before the agent answered"))
+            out.append(make_flag("slow_reply", "latency", turn, [spoke - 1.0, reply[0] + 1.0], f"{wait:.1f} s of silence before the agent answered"))
     for tool in turn.get("tools") or []:
         if tool.get("end") is not None and tool["end"] - tool["start"] > SLOW_TOOL_SECS:
             out.append(
-                _flag("slow_tool", "latency", turn, [tool["start"], tool["end"]], f"{tool['name']} took {tool['end'] - tool['start']:.1f} s", tool=tool["name"])
+                make_flag("slow_tool", "latency", turn, [tool["start"], tool["end"]], f"{tool['name']} took {tool['end'] - tool['start']:.1f} s", tool=tool["name"])
             )
     return out
 
@@ -135,10 +137,10 @@ def _asr(turn: Dict[str, Any], prev_turn: Optional[Dict[str, Any]]) -> List[Dict
     spoken = sum(b - a for a, b in speech)
     text = (turn.get("text") or "").strip()
     if spoken >= MISSED_SPEECH_SECS and not text and turn.get("ended_by") != "hangup":
-        out.append(_flag("missed_speech", "asr", turn, [speech[0][0], speech[-1][1]], f"{spoken:.1f} s of speech and no transcript"))
+        out.append(make_flag("missed_speech", "asr", turn, [speech[0][0], speech[-1][1]], f"{spoken:.1f} s of speech and no transcript"))
     if text and _CORRECTION.search(text) and prev_turn is not None:
         out.append(
-            _flag(
+            make_flag(
                 "caller_correction", "asr", prev_turn, _span(prev_turn, turn),
                 f'The caller corrected the agent next turn: "{text[:80]}"', heard=prev_turn.get("text", ""),
             )
@@ -146,7 +148,7 @@ def _asr(turn: Dict[str, Any], prev_turn: Optional[Dict[str, Any]]) -> List[Dict
     reply_text = turn.get("reply_text") or ""
     if reply_text and _ASK_AGAIN.search(reply_text) and speech:
         out.append(
-            _flag("agent_asked_again", "asr", turn, [speech[0][0], speech[-1][1]], f'The agent asked to hear it again: "{reply_text[:80]}"', heard=text)
+            make_flag("agent_asked_again", "asr", turn, [speech[0][0], speech[-1][1]], f'The agent asked to hear it again: "{reply_text[:80]}"', heard=text)
         )
     return out
 

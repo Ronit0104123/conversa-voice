@@ -54,6 +54,13 @@ def model_window(turn: Dict[str, Any], decision_at: float) -> List[float]:
     return [round(max(0.0, start, end - MODEL_WINDOW_SECS), 3), round(end, 3)]
 
 
+def turn_window(turn: Dict[str, Any]) -> List[float]:
+    """The caller's whole turn, padded a little (at most a minute): what its
+    transcript was made from."""
+    start, end = turn["speech"][0][0] - TURN_PAD_SECS, turn["speech"][-1][1] + TURN_PAD_SECS
+    return [round(max(0.0, start), 3), round(min(end, start + 60), 3)]
+
+
 def _sync(call: Dict[str, Any]) -> Optional[List[List[float]]]:
     return (call.get("recording") or {}).get("sync")
 
@@ -133,8 +140,7 @@ def transcript_examples(call: Dict[str, Any]) -> List[Dict[str, Any]]:
             text, source = heard, "confirmed"  # the speech service had it right
         else:
             continue
-        start, end = turn["speech"][0][0] - TURN_PAD_SECS, turn["speech"][-1][1] + TURN_PAD_SECS
-        window = [round(max(0.0, start), 3), round(min(end, start + 60), 3)]
+        window = turn_window(turn)
         out.append(
             {
                 "call_id": call["id"],

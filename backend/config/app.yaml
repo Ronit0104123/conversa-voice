@@ -42,6 +42,15 @@ recording:
 smart_turn:
   models_dir: data/models/smart-turn
 
+# ── Second listen (app/quality/second_pass.py) ────────────────────────────────
+# After a recorded call, Gemini transcribes each caller turn again from the
+# recording; turns where it heard other numbers or mostly other words are
+# flagged for review. Runs only with GOOGLE_API_KEY set. Sends the caller's
+# side of the recording to Google.
+second_pass:
+  enabled: true
+  model: gemini-flash-latest   # an alias for the current Flash
+
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
 

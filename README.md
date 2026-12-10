@@ -84,8 +84,11 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
 - **Speech recognition measured where it matters.** Corrected transcripts
   give a word error rate and an entity accuracy: of the numbers and names
   the caller said, how many the transcript got right. The words it kept
-  missing are offered as keyterms in the editor. See
-  [backend/app/quality/asr_metrics.py](backend/app/quality/asr_metrics.py).
+  missing are offered as keyterms in the editor. After each recorded call,
+  Gemini listens to every caller turn again; where it heard other numbers
+  or other words, the turn is flagged and the review starts from its
+  version. See [backend/app/quality/asr_metrics.py](backend/app/quality/asr_metrics.py)
+  and [second_pass.py](backend/app/quality/second_pass.py).
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are coerced against the declared types.

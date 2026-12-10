@@ -111,6 +111,15 @@ def live_score(calls: Iterable[Dict[str, Any]], keyterms: Iterable[str] = ()) ->
     return score(((c["said"], c["heard"]) for c in corrections(calls)), keyterms)
 
 
+def second_pass_score(calls: Iterable[Dict[str, Any]], keyterms: Iterable[str] = ()) -> Dict[str, Any]:
+    """Gemini's second listen (app/quality/second_pass.py) against the same
+    corrections, on the turns it transcribed."""
+    calls = list(calls)
+    texts = {c.get("id"): ((c.get("asr_check") or {}).get("turns") or {}) for c in calls}
+    pairs = [(c["said"], texts[c["call_id"]][str(c["turn"])]) for c in corrections(calls) if str(c["turn"]) in texts.get(c["call_id"], {})]
+    return score(pairs, keyterms)
+
+
 def wer_between(a: str, b: str) -> Optional[float]:
     """Word error rate of `b` against `a` (None if `a` is empty)."""
     ref = tokens(a)

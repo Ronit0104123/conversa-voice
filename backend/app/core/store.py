@@ -143,7 +143,7 @@ _CALL_FIELDS = frozenset(
     {
         "agent_id", "agent_version", "started_at", "ended_at", "duration_secs", "channel", "caller_number",
         "outcome", "stages", "transcript", "turn_count", "metrics", "usage", "stack",
-        "analysis", "recording", "turn_log", "flags", "quality", "labels",
+        "analysis", "recording", "turn_log", "flags", "quality", "labels", "asr_check",
     }
 )
 
@@ -226,7 +226,7 @@ class CallRepo:
             query["agent_id"] = agent_id
         if labelled_only:
             query["labels.0"] = {"$exists": True}
-        projection = {"agent_id": 1, "agent_version": 1, "started_at": 1, "flags": 1, "labels": 1, "turn_log": 1, "recording": 1}
+        projection = {"agent_id": 1, "agent_version": 1, "started_at": 1, "flags": 1, "labels": 1, "turn_log": 1, "recording": 1, "asr_check": 1}
         cursor = db().calls.find(query, projection).sort("started_at", DESCENDING).limit(limit)
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
@@ -234,8 +234,8 @@ class CallRepo:
     async def labelled_rows(agent_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         """Newest first: an agent's calls with review answers (labels only)."""
         query = {"agent_id": agent_id, "labels.0": {"$exists": True}}
-        cursor = db().calls.find(query, {"labels": 1}).sort("started_at", DESCENDING).limit(limit)
-        return [{"id": d["_id"], "labels": d.get("labels") or []} async for d in cursor]
+        cursor = db().calls.find(query, {"labels": 1, "asr_check": 1}).sort("started_at", DESCENDING).limit(limit)
+        return [{"id": d["_id"], "labels": d.get("labels") or [], "asr_check": d.get("asr_check")} async for d in cursor]
 
     @staticmethod
     async def counts_by_agent() -> Dict[str, int]:
