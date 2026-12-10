@@ -43,6 +43,8 @@ Who you are and what you want:
 
 Rules:
 - Reply with only the words you say out loud: usually one short sentence, like a real phone call.
+- Write them the way the agent's speech-to-text would: Hindi words in Devanagari, English words in English
+  letters ("मुझे कल का appointment चाहिए"), never Hindi in English letters.
 - Say one turn, then stop and wait for the agent. Never write more than one turn or the agent's lines.
 - React the way this person would. Don't make the agent's job easier than the person would.
 - Never mention that this is a test or that you are an AI.
