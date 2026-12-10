@@ -179,14 +179,17 @@ def azure_region(cfg: Dict[str, Any]) -> str:
 def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     from pipecat.services.azure.tts import AzureTTSService
 
+    from app.agent.azure_tts import WarmAzureTTSService
+
     settings: Dict[str, Any] = dict(
         voice=cfg.get("voice") or "hi-IN-SwaraNeural",
         language=cfg.get("language") or "hi-IN",
+        effect=None,  # Pipecat logs an error for every settings field left unset
     )
     speed = float(cfg.get("speed") or 1.0)
     if abs(speed - 1.0) > 1e-6:  # SSML prosody rate as a multiplier; only when changed
         settings["rate"] = f"{_clamp(speed, 0.5, 2.0):.2f}"
-    return AzureTTSService(api_key=_key(provider), region=azure_region(cfg), settings=AzureTTSService.Settings(**settings))
+    return WarmAzureTTSService(api_key=_key(provider), region=azure_region(cfg), settings=AzureTTSService.Settings(**settings))
 
 
 # ── Assembly ──────────────────────────────────────────────────────────────────

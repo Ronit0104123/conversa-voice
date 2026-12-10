@@ -1,0 +1,104 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from pipecat.frames.frames import InterruptionFrame
+from pipecat.processors.frame_processor import FrameDirection
+from pipecat.services.azure.tts import AzureTTSService
+from pipecat.services.tts_service import TTSService
+
+from app.agent.azure_tts import WarmAzureTTSService
+
+
+class FakeSynthesizer:
+    """Azure's SpeechSynthesizer: a request fires its audio event, then completes."""
+
+    def __init__(self, service=None):
+        self.service, self.requests, self.stops = service, [], 0
+
+    def speak_ssml_async(self, ssml):
+        self.requests.append(ssml)
+        event = SimpleNamespace(result=SimpleNamespace(audio_data=b"\0\0" * 480))
+        self.service._handle_synthesizing(event)  # what Azure's thread does mid-request
+        return SimpleNamespace(get=lambda: None)
+
+    def stop_speaking_async(self):
+        self.stops += 1
+        return SimpleNamespace(get=lambda: None)
+
+
+@pytest.fixture
+def tts(monkeypatch):
+    service = WarmAzureTTSService(
+        api_key="k", region="centralindia", settings=AzureTTSService.Settings(voice="hi-IN-SwaraNeural", language="hi-IN")
+    )
+    service._speech_synthesizer = FakeSynthesizer(service)
+    service.create_task = lambda coro, name=None: asyncio.get_running_loop().create_task(coro)
+    service.stop_all_metrics = AsyncMock()
+    played = []
+    monkeypatch.setattr(AzureTTSService, "_handle_synthesizing", lambda self, evt: played.append(evt.result.audio_data))
+    service.played = played
+    return service
+
+
+async def test_the_warm_up_is_silent_and_uses_the_agents_voice(tts):
+    tts._warm_up()
+    await tts._wait_for_warm_up()
+    (ssml,) = tts._speech_synthesizer.requests
+    assert "<break time='50ms'/>" in ssml and "hi-IN-SwaraNeural" in ssml and "xml:lang='hi-IN'" in ssml
+    assert tts.played == []  # its audio never reaches the call
+    assert tts._warming is None and not tts._muted
+    tts._handle_synthesizing(SimpleNamespace(result=SimpleNamespace(audio_data=b"x")))
+    assert tts.played == [b"x"]  # a real reply's audio does
+
+
+async def test_a_reply_waits_for_the_warm_up(tts, monkeypatch):
+    order = []
+
+    async def slow_warm():
+        await asyncio.sleep(0.05)
+        order.append("warmed")
+
+    async def azure_run_tts(self, text, context_id):
+        order.append(("synthesizing", self._synthesizing))
+        yield "audio"
+
+    monkeypatch.setattr(AzureTTSService, "run_tts", azure_run_tts)
+    tts._warming = asyncio.get_running_loop().create_task(slow_warm())
+    frames = [f async for f in tts.run_tts("नमस्ते", "ctx")]
+    assert frames == ["audio"] and order == ["warmed", ("synthesizing", True)]
+    assert not tts._synthesizing
+
+
+async def test_the_caller_starting_to_talk_keeps_the_connection(tts, monkeypatch):
+    base = AsyncMock()
+    monkeypatch.setattr(TTSService, "_handle_interruption", base)
+    azure_stop = AsyncMock()
+    monkeypatch.setattr(AzureTTSService, "_handle_interruption", azure_stop)
+    tts._audio_queue.put_nowait(b"stale")
+
+    await tts._handle_interruption(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+    assert base.await_count == 1 and azure_stop.await_count == 0  # Azure's stop_speaking isn't called
+    assert tts._audio_queue.empty() and tts._warming is None
+
+
+async def test_a_barge_in_stops_azure_and_warms_a_new_connection(tts, monkeypatch):
+    azure_stop = AsyncMock()
+    monkeypatch.setattr(AzureTTSService, "_handle_interruption", azure_stop)
+    tts._synthesizing = True
+
+    await tts._handle_interruption(InterruptionFrame(), FrameDirection.DOWNSTREAM)
+    assert azure_stop.await_count == 1
+    await tts._wait_for_warm_up()
+    assert ["<break" in r for r in tts._speech_synthesizer.requests] == [True]
+
+
+async def test_a_failed_warm_up_doesnt_break_the_call(tts):
+    def broken(ssml):
+        raise RuntimeError("no network")
+
+    tts._speech_synthesizer.speak_ssml_async = broken
+    tts._warm_up()
+    await tts._wait_for_warm_up()
+    assert tts._warming is None and not tts._muted
