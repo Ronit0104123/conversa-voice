@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleAlert, Eye, Lock, LogOut, RefreshCw, Sparkles } from "lucide-react";
+import { CircleAlert, Eye, Lock, LogOut, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -18,7 +18,6 @@ import {
 import { Logo } from "@/components/ui/Logo";
 import { api, clearToken, errorMessage, getToken, NetworkError, setToken, Unauthorized } from "@/lib/api";
 import { API_URL, cn } from "@/lib/utils";
-import { Copilot } from "./Copilot";
 import { buttonClass, Modal, TextInput } from "./ui";
 
 type Status = "checking" | "locked" | "offline" | "ready";
@@ -137,8 +136,6 @@ export function StudioShell({ children }: { children: ReactNode }) {
   const [offlineMessage, setOfflineMessage] = useState("");
   const guard = useRef<(() => boolean) | null>(null);
   const [pendingHref, setPendingHref] = useState<string | null>(null);
-  const [copilotOpen, setCopilotOpen] = useState(false);
-  const openAgentId = pathname.match(/^\/studio\/agents\/([^/]+)/)?.[1] ?? null;
 
   const probe = useCallback(() => {
     const current = getToken();
@@ -248,14 +245,6 @@ export function StudioShell({ children }: { children: ReactNode }) {
               })}
             </nav>
             <div className="ml-auto flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setCopilotOpen((o) => !o)}
-                aria-pressed={copilotOpen}
-                className={cn(buttonClass.secondary, "h-8 px-2.5", copilotOpen && "border-ink")}
-              >
-                <Sparkles size={14} /> Copilot
-              </button>
               <Link href="/" className={cn(buttonClass.ghost, "hidden h-8 sm:inline-flex")}>
                 Website
               </Link>
@@ -320,14 +309,6 @@ export function StudioShell({ children }: { children: ReactNode }) {
           children
         )}
       </div>
-
-      {copilotOpen && status === "ready" ? (
-        <Copilot
-          key={openAgentId ?? ""} // each agent has its own conversation
-          agentId={openAgentId ? decodeURIComponent(openAgentId) : null}
-          onClose={() => setCopilotOpen(false)}
-        />
-      ) : null}
 
       <Modal
         open={pendingHref !== null}
