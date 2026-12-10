@@ -39,7 +39,7 @@ def test_the_stack(keys, monkeypatch):
     assert type(svc.stt).__name__ == "DeepgramSTTService"
     assert svc.stt._settings.model == "nova-3" and str(svc.stt._settings.language) == "hi"
     assert type(svc.llm).__name__ == "OpenAILLMService"
-    assert type(svc.tts).__name__ == "AzureTTSService" and svc.tts._settings.language == "hi-IN"
+    assert type(svc.tts).__name__ == "WarmAzureTTSService" and svc.tts._settings.language == "hi-IN"
     assert svc.tts._settings.voice == "hi-IN-SwaraNeural" and svc.tts._region == "centralindia"
     stack = svc.record_stack()
     assert stack["mode"] == "live" and stack["tts_voice"] == "hi-IN-SwaraNeural" and "llm_requested" not in stack
