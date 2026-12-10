@@ -7,8 +7,6 @@ Collections, each document shaped like the thing it stores:
   agent_versions  — an immutable copy of every saved config (history / rollback)
   calls           — ONE document per call: which agent (and version) served it,
                     stage codes, outcome, full transcript, latency summary, usage
-  copilot_chats   — one document per agent (`_id` is the agent id): the Studio
-                    Copilot's conversation about that agent
   eval_suites     — one per agent (`_id` is the agent id): its test suite as YAML
   eval_runs       — one per suite run: progress, then every simulated call and check
 
@@ -253,36 +251,6 @@ class CallRepo:
         pipeline = [{"$match": {"agent_id": {"$ne": None}}}, {"$group": {"_id": "$agent_id", "n": {"$sum": 1}}}]
         cursor = await db().calls.aggregate(pipeline)
         return {d["_id"]: d["n"] async for d in cursor}
-
-
-# ── Copilot chats ─────────────────────────────────────────────────────────────
-
-COPILOT_CHAT_LIMIT = 200  # messages kept per agent; older ones are dropped
-
-
-class CopilotChatRepo:
-    """The Studio Copilot's saved conversation about one agent."""
-
-    @staticmethod
-    async def get(agent_id: str) -> List[Dict[str, Any]]:
-        doc = await db().copilot_chats.find_one({"_id": agent_id})
-        return list((doc or {}).get("messages") or [])
-
-    @staticmethod
-    async def append(agent_id: str, messages: List[Dict[str, Any]]) -> None:
-        now = _utcnow()
-        await db().copilot_chats.update_one(
-            {"_id": agent_id},
-            {
-                "$push": {"messages": {"$each": [{**m, "at": now} for m in messages], "$slice": -COPILOT_CHAT_LIMIT}},
-                "$set": {"updated_at": now},
-            },
-            upsert=True,
-        )
-
-    @staticmethod
-    async def clear(agent_id: str) -> None:
-        await db().copilot_chats.delete_one({"_id": agent_id})
 
 
 # ── Turn tuning ───────────────────────────────────────────────────────────────

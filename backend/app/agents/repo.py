@@ -197,8 +197,7 @@ class AgentRepo:
 
     @staticmethod
     async def delete(agent_id: str) -> bool:
-        """Hard-delete the agent, its version history and its Copilot chat (its calls are kept)."""
+        """Hard-delete the agent and its version history (its calls are kept)."""
         result = await db().agents.delete_one({"_id": agent_id})
         await db().agent_versions.delete_many({"agent_id": agent_id})
-        await db().copilot_chats.delete_one({"_id": agent_id})
         return result.deleted_count > 0

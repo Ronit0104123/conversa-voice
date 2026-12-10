@@ -1,6 +1,5 @@
 """
-Text LLM calls outside a live call: post-call analysis, the eval harness,
-and the Copilot.
+Text LLM calls outside a live call: post-call analysis and the eval harness.
 
 All of them go to OpenAI's chat completions API. Live calls don't use this;
 Pipecat's own service streams there.
