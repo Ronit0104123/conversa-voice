@@ -88,3 +88,13 @@ def test_written_dataset_loads_in_the_benchmark(tmp_path):
 def test_voices_take_turns():
     got = st.assign_voices(4, ["a", "b", "c"], seed=1)
     assert [v for v, _ in got] == ["a", "b", "c", "a"] and all(st.RATES[0] <= r <= st.RATES[1] for _, r in got)
+
+
+def test_breaks_that_end_a_sentence_give_no_not_done_clip():
+    assert st.prefixes("मेरा address है | मतलब | 12, MG Road") == ["मेरा address है", "मेरा address है मतलब"]
+    assert st.prefixes("हाँ जी") == []
+    prompt = st.check_prompt(["Product बदलना है", "मेरा नाम है"])
+    assert "1. Product बदलना है\n2. मेरा नाम है" in prompt
+    spoken = st.Spoken(7, "मेरा address है | मतलब, 12 MG Road", "hi-IN-MadhurNeural", 5, as_pcm(SPOKEN))
+    assert [r["endpoint_bool"] for r in st.examples(spoken, seed=3, unfinished=[False])] == [True]
+    assert [r["endpoint_bool"] for r in st.examples(spoken, seed=3, unfinished=[True])] == [False, True]

@@ -7,7 +7,10 @@ a caller pauses mid-thought ("मेरा address है | मतलब | 12, M
 Azure speaks each line in one of its hi-IN voices with a long break at
 every mark, so the words before a break keep the tone of a sentence that
 isn't over. Each break gives a "not done" example (the audio up to it) and
-the whole line a "done" one.
+the whole line a "done" one. The LLM marks some breaks after a complete
+sentence ("Product बदलना है | क्योंकि…") despite being told not to, and the
+model is right to call those done, so a second pass (CHECK_PROMPT) keeps
+only the breaks where a listener would clearly wait for more.
 
 Clips are cut the way the model hears a call (app/quality/dataset.py):
 0.5 s before the speech, at most the last 8 s, ending at the VAD stop
@@ -65,6 +68,14 @@ In about two thirds of them, mark with " | " each place (one or two per line) wh
 
 Return JSON: {{"lines": ["...", "..."]}}"""
 
+CHECK_PROMPT = """Each item is the start of what a caller said on a phone call to an online store, cut where they paused. For each one, decide whether a listener would clearly wait for more because the sentence isn't finished: it stops after a filler, a conjunction, "मेरा नाम है", or half a number or address. Answer false if it could be a complete thing to say, even a short one ("Product बदलना है", "हाँ जी", "Address confirm करना है").
+
+Return JSON: {{"unfinished": [true, false, ...]}}, one answer per item, in order.
+
+Items:
+{items}"""
+CHECK_BATCH = 40
+
 
 # ── Text ──────────────────────────────────────────────────────────────────────
 def parts(line: str) -> List[str]:
@@ -82,6 +93,16 @@ def clean_lines(lines: Iterable[Any]) -> List[str]:
             continue
         out.append(" | ".join(parts(line)))
     return out
+
+
+def prefixes(line: str) -> List[str]:
+    """What the caller has said at each break."""
+    p = parts(line)
+    return [" ".join(p[: k + 1]) for k in range(len(p) - 1)]
+
+
+def check_prompt(items: Sequence[str]) -> str:
+    return CHECK_PROMPT.format(items="\n".join(f"{i}. {text}" for i, text in enumerate(items, 1)))
 
 
 def ssml(line: str, voice: str, rate: int) -> str:
@@ -165,9 +186,11 @@ class Spoken:
     pcm: bytes
 
 
-def examples(spoken: Spoken, seed: int = 0) -> List[Dict[str, Any]]:
-    """A line's turn ends, as audiofolder rows with their audio. None when
-    the audio doesn't have the breaks the line asked for."""
+def examples(spoken: Spoken, seed: int = 0, unfinished: Optional[Sequence[bool]] = None) -> List[Dict[str, Any]]:
+    """A line's turn ends, as audiofolder rows with their audio; none when
+    the audio doesn't have the breaks the line asked for. `unfinished`, one
+    per break: a break that isn't clearly mid-sentence gives no "not done"
+    clip (the line's "done" clip still has the pause in it)."""
     rng = random.Random(f"{seed}:{spoken.index}")
     pieces = split_speech(pcm_to_float(spoken.pcm))
     if len(pieces) != len(parts(spoken.line)):
@@ -176,6 +199,8 @@ def examples(spoken: Spoken, seed: int = 0) -> List[Dict[str, Any]]:
     call_id = f"synth-{seed}-{spoken.index:05d}"  # one line, one "call": the split keeps its clips together
     rows = []
     for n, (clip, done) in enumerate(turn_ends(pieces, rng)):
+        if not done and unfinished is not None and not unfinished[n]:
+            continue
         rows.append(
             {
                 "file_name": f"audio/{call_id}-{n}.flac",

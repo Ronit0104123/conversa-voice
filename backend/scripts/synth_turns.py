@@ -40,6 +40,29 @@ async def write_lines(count: int) -> List[str]:
     return lines
 
 
+async def check_breaks(lines: List[str], cache: Path) -> dict:
+    """{line index: [unfinished?] per break}, from the LLM, cached."""
+    path = cache / "checks.json"
+    checks = {int(k): v for k, v in json.loads(path.read_text()).items()} if path.is_file() else {}
+    todo = [(i, n, text) for i, line in enumerate(lines) if i not in checks for n, text in enumerate(st.prefixes(line))]
+    print(f"Checking {len(todo)} breaks")
+    answers: dict = {}
+    for b in range(0, len(todo), st.CHECK_BATCH):
+        batch = todo[b : b + st.CHECK_BATCH]
+        result = await chat([{"role": "user", "content": st.check_prompt([t for _, _, t in batch])}], json_mode=True, temperature=0, max_tokens=2000)
+        got = json.loads(result.content).get("unfinished") or []
+        if len(got) != len(batch):
+            raise SystemExit(f"The check returned {len(got)} answers for {len(batch)} breaks; run again.")
+        for (i, n, _), ok in zip(batch, got):
+            answers.setdefault(i, {})[n] = bool(ok)
+    for i, by_break in answers.items():
+        checks[i] = [by_break[n] for n in sorted(by_break)]
+    for i in range(len(lines)):
+        checks.setdefault(i, [])  # no breaks
+    path.write_text(json.dumps(checks))
+    return checks
+
+
 async def speak_all(lines: List[str], cache: Path, seed: int) -> None:
     voices = st.assign_voices(len(lines), voice_ids(), seed)
     todo = [i for i in range(len(lines)) if not (cache / f"{i:05d}.pcm").is_file()]
@@ -53,11 +76,11 @@ async def speak_all(lines: List[str], cache: Path, seed: int) -> None:
             await asyncio.sleep(REQUEST_GAP_SECS)
 
 
-def rows(lines: List[str], cache: Path, seed: int, skipped: list) -> Iterator[dict]:
+def rows(lines: List[str], cache: Path, seed: int, checks: dict, skipped: list) -> Iterator[dict]:
     voices = st.assign_voices(len(lines), voice_ids(), seed)
     for i, line in enumerate(lines):
         voice, rate = voices[i]
-        got = st.examples(st.Spoken(i, line, voice, rate, (cache / f"{i:05d}.pcm").read_bytes()), seed)
+        got = st.examples(st.Spoken(i, line, voice, rate, (cache / f"{i:05d}.pcm").read_bytes()), seed, checks.get(i))
         if not got:
             skipped.append(line)
         yield from got
@@ -76,11 +99,14 @@ async def main() -> None:
     if lines is None:
         lines = await write_lines(args.lines)
         (cache / "lines.json").write_text(json.dumps(lines, ensure_ascii=False, indent=1))
+    checks = await check_breaks(lines, cache)
     await speak_all(lines, cache, args.seed)
 
     skipped: list = []
-    counts = st.write(rows(lines, cache, args.seed, skipped), args.out)
-    print(json.dumps({**counts, "lines": len(lines), "skipped_lines": len(skipped)}, indent=2))
+    counts = st.write(rows(lines, cache, args.seed, checks, skipped), args.out)
+    breaks = sum(len(c) for c in checks.values())
+    kept = sum(sum(c) for c in checks.values())
+    print(json.dumps({**counts, "lines": len(lines), "skipped_lines": len(skipped), "breaks_kept": f"{kept}/{breaks}"}, indent=2))
     for line in skipped[:5]:
         print(f"  skipped (breaks not found): {line}")
 
