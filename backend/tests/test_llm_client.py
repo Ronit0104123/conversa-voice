@@ -56,6 +56,27 @@ async def test_overloads_are_retried(no_sleep):
     assert result.content == "hi" and len(seen) == 2 and no_sleep == [2.0]
 
 
+async def test_timeouts_are_retried(no_sleep):
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(200, json=OK)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    result = await llm.chat([{"role": "user", "content": "x"}], client=http)
+    assert result.content == "hi" and calls == 2 and no_sleep == [2.0]
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    with pytest.raises(llm.LLMUnavailable, match="ConnectError"):
+        await llm.chat([], client=httpx.AsyncClient(transport=httpx.MockTransport(down)), retries=1)
+
+
 async def test_long_waits_and_bad_requests_are_not_retried(no_sleep):
     http, seen = scripted(httpx.Response(429, headers={"retry-after": "600"}))
     with pytest.raises(llm.LLMUnavailable):

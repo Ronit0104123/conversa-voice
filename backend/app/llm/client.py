@@ -69,9 +69,9 @@ async def chat(
     timeout: float = 60,
     retries: int = 2,
 ) -> ChatResult:
-    """One chat completion. Rate limits (429) and overloads (5xx) are retried
-    up to `retries` times, waiting as long as the provider asks; latency is
-    that of the request that succeeded."""
+    """One chat completion. Rate limits (429), overloads (5xx), timeouts and
+    dropped connections are retried up to `retries` times, waiting as long as
+    the provider asks; latency is that of the request that succeeded."""
     base_url, headers = endpoint(provider)
     payload: Dict[str, Any] = {
         "model": model or default_model(provider),
@@ -90,6 +90,11 @@ async def chat(
             started = time.perf_counter()
             try:
                 response = await http.post(f"{base_url}/chat/completions", json=payload, headers=headers)
+            except httpx.TransportError as e:  # a timeout or a dropped connection: try again
+                if attempt == retries:
+                    raise LLMUnavailable(f"{provider} request failed: {type(e).__name__}") from e
+                await _sleep(float(2 ** (attempt + 1)))
+                continue
             except httpx.HTTPError as e:
                 raise LLMUnavailable(f"{provider} request failed: {type(e).__name__}") from e
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
