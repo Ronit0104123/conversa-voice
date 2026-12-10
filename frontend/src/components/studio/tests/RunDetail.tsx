@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import type { EvalRun, EvalSimulatedCall } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { humanize } from "../format";
-import { useStudio } from "../StudioShell";
+import { GuardedLink, useStudio } from "../StudioShell";
 import { Badge, buttonClass, ErrorNote, Skeleton } from "../ui";
 import { DraftView } from "./DraftView";
 
@@ -35,7 +35,12 @@ function SimulatedCall({ call }: { call: EvalSimulatedCall }) {
         <span className="text-muted">
           {call.agent_turns} agent turns · {humanize(call.ended_by)} · {call.seconds}s
         </span>
-        <button type="button" onClick={() => setOpen((o) => !o)} className="ml-auto text-[12px] text-brand-700 hover:underline">
+        {call.call_id ? (
+          <GuardedLink href={`/studio/calls?call=${encodeURIComponent(call.call_id)}`} className="ml-auto text-[12px] text-brand-700 hover:underline">
+            Open call
+          </GuardedLink>
+        ) : null}
+        <button type="button" onClick={() => setOpen((o) => !o)} className={cn("text-[12px] text-brand-700 hover:underline", !call.call_id && "ml-auto")}>
           {open ? "Hide transcript" : "Transcript"}
         </button>
       </div>

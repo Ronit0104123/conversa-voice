@@ -51,6 +51,28 @@ Rules:
 - Once the call is over (goodbyes said, or you've said what you wanted and the agent has replied), reply with
   only {hangup}."""
 
+async def caller_reply(
+    chat: ChatFn, persona: str, transcript: List[Dict[str, Any]], *, provider: str = "openai", model: Optional[str] = None
+) -> str:
+    """The simulated caller's next line, given the call so far (the agent's
+    lines are what the caller heard). May contain HANGUP."""
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": CALLER_RULES.format(persona=persona.strip(), hangup=HANGUP)}]
+    for line in transcript:
+        if line["role"] == "assistant":
+            messages.append({"role": "user", "content": line["text"]})
+        elif line["role"] == "user":
+            messages.append({"role": "assistant", "content": line["text"]})
+    said_something = any(line["role"] == "user" for line in transcript)
+    for _ in range(CALLER_ATTEMPTS):
+        reply = await chat(messages, provider=provider, model=model, max_tokens=600, temperature=0.7)
+        text = reply.content.strip().strip('"')
+        # Hanging up before saying a word tests nothing; ask again.
+        if _words(text) or (HANGUP in text and said_something):
+            return text
+    # An empty line isn't a hang-up; don't let it pass as one.
+    raise llm.LLMUnavailable("the simulated caller gave no usable reply")
+
+
 END_CALL_TOOL = {
     "type": "function",
     "function": {
@@ -174,28 +196,9 @@ class Simulation:
 
     # ── the caller ────────────────────────────────────────────────────────────
     async def _caller_turn(self) -> str:
-        messages: List[Dict[str, Any]] = [
-            {"role": "system", "content": CALLER_RULES.format(persona=self.persona.strip(), hangup=HANGUP)}
-        ]
-        for line in self.conversation.transcript:
-            if line["role"] == "assistant":
-                messages.append({"role": "user", "content": line["text"]})
-            elif line["role"] == "user":
-                messages.append({"role": "assistant", "content": line["text"]})
-        for _ in range(CALLER_ATTEMPTS):
-            reply = await self.chat(
-                messages,
-                provider=self.config.llm.provider,
-                model=self.caller_model,
-                max_tokens=600,
-                temperature=0.7,
-            )
-            text = reply.content.strip().strip('"')
-            # Hanging up before saying a word tests nothing; ask again.
-            if _words(text) or (HANGUP in text and self._last_caller_text()):
-                return text
-        # An empty line isn't a hang-up; don't let it pass as one.
-        raise llm.LLMUnavailable("the simulated caller gave no usable reply")
+        return await caller_reply(
+            self.chat, self.persona, self.conversation.transcript, provider=self.config.llm.provider, model=self.caller_model
+        )
 
     # ── the agent ─────────────────────────────────────────────────────────────
     async def _run_tool(self, call: Dict[str, Any]) -> Optional[str]:

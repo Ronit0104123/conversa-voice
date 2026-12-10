@@ -141,7 +141,10 @@ Keys:
   stage, usage and estimated cost.
 - **Tests:** each agent's suite of simulated callers (agents made from a
   template start with its suite), runs in the background, and every simulated
-  call with the checks it failed. **Improve the prompt** drafts a fix from a
+  call with the checks it failed. Run them in text (fast, behaviour) or in
+  **voice**: the caller's lines are spoken into the agent's real pipeline, so
+  speech-to-text and turn-taking are tested too (real calls still test them
+  better). **Improve the prompt** drafts a fix from a
   run's failures, runs the same scenarios on the draft, and lets you apply it
   as a new version only if it passes more and no scenario got worse.
 - **Quality:** flag rates per caller turn for each version, and turn

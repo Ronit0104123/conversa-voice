@@ -100,7 +100,15 @@ export function TestsView({ initialAgentId }: { initialAgentId: string | null })
       ) : (
         <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
           <SuiteCard key={`suite-${agentId}`} agentId={agentId} suite={data.suite} templates={data.templates} onSaved={setSuite} />
-          <RunsCard key={`runs-${agentId}`} agentId={agentId} runs={data.runs} canRun={!blocker} blocker={blocker} onStarted={addRun} />
+          <RunsCard
+            key={`runs-${agentId}`}
+            agentId={agentId}
+            runs={data.runs}
+            canRun={!blocker}
+            blocker={blocker}
+            voice={data.voice}
+            onStarted={addRun}
+          />
         </div>
       )}
     </main>

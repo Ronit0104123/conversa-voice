@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, Globe, PhoneIncoming, RefreshCw } from "lucide-react";
+import { ArrowLeft, Bot, Globe, PhoneIncoming, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActionCard, actionFromData } from "@/components/voice/ActionCard";
 import { normalizeStack, SERVICE_LABEL, stackServices } from "@/components/voice/stack";
@@ -25,6 +25,11 @@ function setQuery(agent: string | null, call: string | null) {
   window.history.replaceState(null, "", qs ? `/studio/calls?${qs}` : "/studio/calls");
 }
 
+/** "Phone call", "Web call" or "Voice test" (a simulated caller, from Tests). */
+function channelLabel(channel: string): string {
+  return channel === "phone" ? "Phone call" : channel === "test" ? "Voice test" : "Web call";
+}
+
 // ── List ──────────────────────────────────────────────────────────────────────
 function CallRow({ call, selected, onSelect, showAgent }: { call: CallSummary; selected: boolean; onSelect: () => void; showAgent: boolean }) {
   const phone = call.channel === "phone";
@@ -40,12 +45,12 @@ function CallRow({ call, selected, onSelect, showAgent }: { call: CallSummary; s
         )}
       >
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-line-2 text-ink-2" aria-hidden>
-          {phone ? <PhoneIncoming size={14} /> : <Globe size={14} />}
+          {phone ? <PhoneIncoming size={14} /> : call.channel === "test" ? <Bot size={14} /> : <Globe size={14} />}
         </span>
         <span className="min-w-0 flex-1 leading-tight">
           <span className="flex items-center gap-2">
             <span className="truncate text-[13.5px] font-medium text-ink">
-              {showAgent ? (call.agent_name ?? call.agent_id ?? "Unknown agent") : phone ? (call.caller_number ?? "Phone call") : "Web call"}
+              {showAgent ? (call.agent_name ?? call.agent_id ?? "Unknown agent") : phone ? (call.caller_number ?? "Phone call") : channelLabel(call.channel)}
             </span>
             {call.agent_version ? <span className="shrink-0 font-mono text-[11px] text-faint">v{call.agent_version}</span> : null}
           </span>
@@ -281,7 +286,7 @@ function CallDetailView({ detail, onBack }: { detail: CallDetail; onBack: () => 
               {c.analysis_outcome ? <Badge tone="info">{humanize(c.analysis_outcome)}</Badge> : null}
             </div>
             <p className="mt-1 text-[12.5px] text-muted">
-              {c.channel === "phone" ? `Phone${c.caller_number ? ` · ${c.caller_number}` : ""}` : "Web call"} · {formatDateTime(c.started_at)} ·{" "}
+              {c.channel === "phone" ? `Phone${c.caller_number ? ` · ${c.caller_number}` : ""}` : channelLabel(c.channel)} · {formatDateTime(c.started_at)} ·{" "}
               <span className="font-mono">{c.id.slice(0, 12)}</span>
             </p>
           </div>

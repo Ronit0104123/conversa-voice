@@ -181,3 +181,31 @@ async def test_update_order_validation(client):
     for raw in (b"not json", b"[1]", b""):
         r = await client.post("/api/demo-tools/update_order", content=raw)
         assert r.status_code == 200 and r.json()["error"] == "missing_order_id"
+
+
+async def test_live_calls_reach_demo_tools_in_process():
+    import httpx
+
+    from app.agents.templates import public_api_url
+    from app.api.demo_tools.local import DemoToolsTransport, shared_transport
+
+    closed = []
+
+    async def note_close():
+        closed.append(True)
+
+    transport = shared_transport()
+    assert transport is shared_transport()
+    transport._network.aclose = note_close
+    url = f"{public_api_url()}/api/demo-tools/update_order"
+    body = {"tool": "update_order", "arguments": {"order_id": "ZV9", "action": "confirm"}, "call": {"id": "c", "variables": {}}}
+    for _ in range(2):  # each tool call's client closes its transport; the shared one stays open
+        async with httpx.AsyncClient(transport=transport) as client:
+            r = await client.post(url, json=body)
+            assert r.status_code == 200 and r.json()["status"] == "confirmed"
+    assert closed == []
+
+    own = DemoToolsTransport()
+    own._network.aclose = note_close
+    await own.aclose()
+    assert closed == [True]

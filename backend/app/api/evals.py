@@ -6,6 +6,11 @@ A run calls the LLM for both sides of every simulated call, a few seconds
 each, so it runs in the background: POST starts it, the run document
 records progress and then the full report, every transcript included.
 
+A run is in text (the agent's prompt and tools, no audio) or in voice: the
+simulated caller speaks through the agent's real pipeline
+(app/evals/voice/), in real time, and each call is saved under the "test"
+channel. Voice needs the live speech-to-text and a voice for the caller.
+
 From a run with failures, "improve" drafts a revised prompt and runs the
 same scenarios on it (a "candidate" run, app/evals/improve.py); "apply"
 saves the draft as a new version, only if it passed more and no scenario
@@ -14,7 +19,8 @@ got worse.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
+import dataclasses
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -24,12 +30,14 @@ from app import llm
 from app.agents.repo import AgentRepo
 from app.agents.schema import AgentConfig
 from app.api.auth import require_admin, require_viewer
-from app.config import get_secrets
+from app.config import get_secrets, provider_mode
 from app.core.store import init_db
 from app.evals import improve
 from app.evals.runner import RunResult, run_suite
 from app.evals.scenarios import Suite, parse_suite, template_suite_for, template_suites
 from app.evals.store import EvalRunRepo, EvalSuiteRepo
+from app.evals.voice import speech
+from app.evals.voice.suite import run_voice_suite
 
 log = structlog.get_logger()
 router = APIRouter(prefix="/api", tags=["evals"])
@@ -53,6 +61,15 @@ viewer = [Depends(require_viewer), Depends(_db_ready)]
 
 def llm_ready() -> bool:
     return bool(get_secrets().key_for("openai"))
+
+
+def voice_blocker() -> Optional[str]:
+    """Why voice tests can't run here, or None."""
+    if provider_mode("stt", "deepgram") != "live":
+        return "Voice tests need the live speech-to-text: set DEEPGRAM_API_KEY (and don't run in mock mode)."
+    if speech.provider() is None:
+        return "Voice tests need a voice for the caller: set AZURE_SPEECH_KEY or OPENAI_API_KEY."
+    return None
 
 
 async def _agent(agent_id: str):
@@ -108,6 +125,7 @@ async def agent_evals(agent_id: str):
         "templates": template_suites(),
         "runs": [_run_view(r) for r in await EvalRunRepo.recent(agent_id)],
         "llm_ready": llm_ready(),
+        "voice": {"blocker": voice_blocker(), "caller_voice": speech.provider()},
     }
 
 
@@ -144,13 +162,17 @@ async def import_suite(agent_id: str, body: ImportBody):
     return _suite_view(await EvalSuiteRepo.get(agent_id) or {})
 
 
+Mode = Literal["text", "voice"]
+
+
 class RunBody(BaseModel):
     runs: int = Field(default=1, ge=1, le=MAX_RUNS)
     only: Optional[List[str]] = None
+    mode: Mode = "text"
 
 
-async def _simulate(run_id: str, agent_id: str, version: int, suite: Suite, config: AgentConfig, runs: int, only: Optional[List[str]]) -> Dict[str, Any]:
-    """Run the suite on `config`, recording progress on the run."""
+async def _simulate(run_id: str, agent, suite: Suite, config: AgentConfig, runs: int, only: Optional[List[str]], mode: Mode) -> Dict[str, Any]:
+    """Run the suite on `config` (the agent's, or a draft), recording progress on the run."""
     done = passed = 0
 
     async def tick(result: RunResult) -> None:
@@ -158,9 +180,12 @@ async def _simulate(run_id: str, agent_id: str, version: int, suite: Suite, conf
         done, passed = done + 1, passed + result.passed
         await EvalRunRepo.progress(run_id, done, passed)
 
-    report = await run_suite(
-        suite, runs=runs, only=only, config=config, agent_label=f"agent:{agent_id} v{version}", chat_fn=chat_fn, on_result=tick
-    )
+    if mode == "voice":
+        record = dataclasses.replace(agent, config=config)
+        report = await run_voice_suite(record, suite, runs=runs, only=only, chat_fn=chat_fn, on_result=tick)
+    else:
+        label = f"agent:{agent.id} v{agent.version}"
+        report = await run_suite(suite, runs=runs, only=only, config=config, agent_label=label, chat_fn=chat_fn, on_result=tick)
     return report.to_dict()
 
 
@@ -189,10 +214,12 @@ def _total(suite: Suite, runs: int, only: Optional[List[str]]) -> int:
     return sum(1 for s in suite.scenarios if not only or s.id in only) * runs
 
 
-async def ready_to_run(agent_id: str) -> Suite:
+async def ready_to_run(agent_id: str, mode: Mode = "text") -> Suite:
     """The agent's suite, or a 409 saying why it can't run now."""
     if not llm_ready():
         raise HTTPException(status_code=409, detail="Tests call the LLM for both sides: set OPENAI_API_KEY first.")
+    if mode == "voice" and (blocker := voice_blocker()):
+        raise HTTPException(status_code=409, detail=blocker)
     if agent_id in _running:
         raise HTTPException(status_code=409, detail="A test run is already in progress for this agent.")
     stored = await EvalSuiteRepo.get(agent_id)
@@ -205,16 +232,16 @@ async def ready_to_run(agent_id: str) -> Suite:
 async def run_evals(agent_id: str, body: RunBody):
     """Run the agent's suite against its current version."""
     agent = await _agent(agent_id)
-    suite = await ready_to_run(agent_id)
+    suite = await ready_to_run(agent_id, body.mode)
     if body.only and not any(s.id in body.only for s in suite.scenarios):
         raise HTTPException(status_code=422, detail="None of those scenarios are in the suite.")
 
     async def work(run_id: str) -> Dict[str, Any]:
-        report = await _simulate(run_id, agent_id, agent.version, suite, agent.config, body.runs, body.only)
+        report = await _simulate(run_id, agent, suite, agent.config, body.runs, body.only, body.mode)
         return {"pass_rate": report["pass_rate"], "report": report}
 
     total = _total(suite, body.runs, body.only)
-    return await _launch(agent_id, agent.version, total, work, kind="suite", runs=body.runs, only=body.only)
+    return await _launch(agent_id, agent.version, total, work, kind="suite", mode=body.mode, runs=body.runs, only=body.only)
 
 
 @router.get("/evals/runs/{run_id}", dependencies=viewer)
@@ -251,7 +278,8 @@ async def improve_prompt(run_id: str):
         raise HTTPException(status_code=409, detail="Everything passed in this run: nothing to improve.")
     agent = await _same_version(base)
     agent_id, version = agent.id, agent.version
-    suite = await ready_to_run(agent_id)
+    mode: Mode = base.get("mode") or "text"  # judged the way the failures were found
+    suite = await ready_to_run(agent_id, mode)
     runs, only = base.get("runs") or 1, base.get("only")
 
     async def work(candidate_id: str) -> Dict[str, Any]:
@@ -259,11 +287,12 @@ async def improve_prompt(run_id: str):
         draft = {"system_prompt": proposal.system_prompt, "diagnosis": proposal.diagnosis, "changes": proposal.changes, "model": improve.model_name()}
         await EvalRunRepo.update(candidate_id, phase="testing", candidate=draft)
         config = agent.config.model_copy(update={"system_prompt": proposal.system_prompt}, deep=True)
-        report = await _simulate(candidate_id, agent_id, version, suite, config, runs, only)
+        report = await _simulate(candidate_id, agent, suite, config, runs, only, mode)
         return {"pass_rate": report["pass_rate"], "report": report, "comparison": improve.compare(base["report"], report)}
 
     return await _launch(
-        agent_id, version, _total(suite, runs, only), work, kind="candidate", phase="drafting", baseline_run_id=run_id, runs=runs, only=only
+        agent_id, version, _total(suite, runs, only), work,
+        kind="candidate", mode=mode, phase="drafting", baseline_run_id=run_id, runs=runs, only=only,
     )
 
 

@@ -18,7 +18,7 @@ import structlog
 from app.agent.state import CallState
 from app.agents.schema import AgentConfig
 from app.analysis import analyze_call
-from app.core.store import CallRepo
+from app.core.store import TEST_CHANNEL, CallRepo
 from app.quality import second_pass
 from app.quality.flags import flag_call, summarize
 
@@ -81,5 +81,7 @@ async def run_second_pass(config: AgentConfig, state: CallState) -> None:
 async def after_call(config: AgentConfig, state: CallState) -> None:
     await run_flags(state)
     await run_analysis(config, state)
+    if state.channel == TEST_CHANNEL:
+        return  # a voice test: nothing goes to the customer's webhook, and no second listen
     await send_post_call_webhook(config, state)
     await run_second_pass(config, state)

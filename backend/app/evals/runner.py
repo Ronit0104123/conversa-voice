@@ -6,39 +6,18 @@ import inspect
 import statistics
 import time
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 import httpx
-from fastapi import FastAPI
 
 from app import llm
 from app.agents.schema import AgentConfig
-from app.agents.templates import get_template, public_api_url
+from app.agents.templates import get_template
 from app.analysis import analyze_call
+from app.api.demo_tools.local import DemoToolsTransport
 from app.evals.checks import Check, evaluate
 from app.evals.scenarios import Scenario, Suite
 from app.evals.simulator import ChatFn, Simulation
-
-
-class DemoToolsTransport(httpx.AsyncBaseTransport):
-    """Sends calls to the built-in demo tools straight to an in-process app,
-    so evals don't need the server running. Other URLs go to the network."""
-
-    def __init__(self) -> None:
-        from app.api import demo_tools
-
-        app = FastAPI()
-        app.include_router(demo_tools.router)
-        self._local = httpx.ASGITransport(app=app)
-        self._network = httpx.AsyncHTTPTransport()
-        self._prefix = f"{public_api_url()}/api/demo-tools/"
-
-    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        transport = self._local if str(request.url).startswith(self._prefix) else self._network
-        return await transport.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self._network.aclose()
 
 
 @dataclass
@@ -55,6 +34,7 @@ class RunResult:
     agent_latencies_ms: List[float]
     seconds: float
     error: Optional[str] = None
+    call_id: Optional[str] = None  # voice tests: the saved call
 
 
 @dataclass
@@ -159,6 +139,31 @@ async def run_scenario(
     )
 
 
+Play = Callable[[Scenario, int], Awaitable[RunResult]]
+
+
+async def run_many(scenarios: List[Scenario], runs: int, play: Play, *, concurrency: int, on_result=None) -> List[RunResult]:
+    """Every scenario `runs` times, `concurrency` at once, in scenario order.
+    `on_result` (may be async) hears each result as it lands."""
+    gate = asyncio.Semaphore(concurrency)
+    results: List[RunResult] = []
+
+    async def one(scenario: Scenario, run: int) -> None:
+        async with gate:
+            result = await play(scenario, run)
+        results.append(result)
+        if on_result and inspect.isawaitable(done := on_result(result)):
+            await done
+
+    await asyncio.gather(*(one(s, r) for s in scenarios for r in range(1, runs + 1)))
+    order = [s.id for s in scenarios]
+    return sorted(results, key=lambda r: (order.index(r.scenario), r.run))
+
+
+def pick(suite: Suite, only: Optional[List[str]]) -> List[Scenario]:
+    return [s for s in suite.scenarios if not only or s.id in only]
+
+
 async def run_suite(
     suite: Suite,
     *,
@@ -171,37 +176,20 @@ async def run_suite(
     config: Optional[AgentConfig] = None,
     agent_label: Optional[str] = None,
 ) -> SuiteReport:
-    """Run every scenario `runs` times. `config` overrides the suite's agent,
-    e.g. to test an unsaved prompt; `on_result` may be async."""
+    """Run every scenario `runs` times in text. `config` overrides the
+    suite's agent, e.g. to test an unsaved prompt."""
     if config is None:
         config, agent_label = await resolve_config(suite)
-    report = SuiteReport(
-        suite=suite.suite,
-        agent=agent_label or "",
-        model=f"{config.llm.provider}:{config.llm.model}",
-    )
-    scenarios = [s for s in suite.scenarios if not only or s.id in only]
-    gate = asyncio.Semaphore(concurrency)
+    report = SuiteReport(suite=suite.suite, agent=agent_label or "", model=f"{config.llm.provider}:{config.llm.model}")
     transport = DemoToolsTransport()
 
-    async def one(scenario: Scenario, run: int) -> None:
-        async with gate:
-            result = await run_scenario(
-                config,
-                scenario,
-                run,
-                max_turns=suite.max_turns,
-                chat_fn=chat_fn,
-                caller_model=caller_model,
-                transport=transport,
-            )
-        report.runs.append(result)
-        if on_result and inspect.isawaitable(done := on_result(result)):
-            await done
+    async def play(scenario: Scenario, run: int) -> RunResult:
+        return await run_scenario(
+            config, scenario, run, max_turns=suite.max_turns, chat_fn=chat_fn, caller_model=caller_model, transport=transport
+        )
 
     try:
-        await asyncio.gather(*(one(s, r) for s in scenarios for r in range(1, (runs or suite.runs) + 1)))
+        report.runs = await run_many(pick(suite, only), runs or suite.runs, play, concurrency=concurrency, on_result=on_result)
     finally:
         await transport.aclose()
-    report.runs.sort(key=lambda r: ([s.id for s in scenarios].index(r.scenario), r.run))
     return report

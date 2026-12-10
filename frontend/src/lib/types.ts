@@ -579,6 +579,8 @@ export type EvalSimulatedCall = {
   transcript: { role: string; text?: string; data?: Record<string, unknown> }[];
   seconds: number;
   error: string | null;
+  /** Voice runs: the saved test call, with its recording and turn log. */
+  call_id?: string | null;
 };
 
 export type EvalReport = {
@@ -605,6 +607,7 @@ export type EvalRun = {
   agent_id: string;
   agent_version: number;
   kind: "suite" | "candidate";
+  mode?: "text" | "voice";
   status: "running" | "done" | "failed" | "interrupted";
   progress: { done: number; passed: number; total: number };
   runs: number;
@@ -627,4 +630,5 @@ export type AgentEvals = {
   templates: string[];
   runs: EvalRun[];
   llm_ready: boolean;
+  voice: { blocker: string | null; caller_voice: "azure" | "openai" | null };
 };

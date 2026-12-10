@@ -1,0 +1,35 @@
+"""A suite run as voice calls: every scenario through the agent's real pipeline."""
+from __future__ import annotations
+
+from typing import List, Optional
+
+from app import llm
+from app.agents.repo import AgentRecord
+from app.evals.runner import RunResult, SuiteReport, pick, run_many
+from app.evals.scenarios import Scenario, Suite
+from app.evals.simulator import ChatFn
+from app.evals.voice.call import SpeakFn, run_voice_scenario
+from app.evals.voice.speech import synthesize
+
+# Each call runs in real time and loads its own VAD and Smart Turn models.
+CONCURRENCY = 2
+
+
+async def run_voice_suite(
+    agent: AgentRecord,
+    suite: Suite,
+    *,
+    runs: int,
+    only: Optional[List[str]] = None,
+    chat_fn: ChatFn = llm.chat,
+    speak: SpeakFn = synthesize,
+    on_result=None,
+) -> SuiteReport:
+    config = agent.config
+    report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=f"{config.llm.provider}:{config.llm.model}")
+
+    async def play(scenario: Scenario, run: int) -> RunResult:
+        return await run_voice_scenario(agent, scenario, run, max_turns=suite.max_turns, chat_fn=chat_fn, speak=speak)
+
+    report.runs = await run_many(pick(suite, only), runs, play, concurrency=CONCURRENCY, on_result=on_result)
+    return report

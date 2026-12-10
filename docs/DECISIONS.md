@@ -197,3 +197,15 @@ stronger model than the agents run on (gpt-4.1), since it's one call per
 draft. Prompt changes are where most agent failures get fixed cheapest;
 this loop is the supporting piece to the audio-side work (turn settings,
 keyterms, Smart Turn), not the headline.
+
+## 23. Voice tests, with real calls as the better test
+Text tests can't see what breaks most voice agents: mishearing, and turns
+ending too early or too late. Voice tests run the scenarios through the real
+pipeline with a synthesized caller, and on the first live run they found
+just that: the caller's pause after a comma ended the turn, the agent asked
+again and called the tool twice. They're kept as a second tier, though.
+Synthetic speech has none of a phone line's noise, codec or hesitations, so
+a passing voice test says less than a real call, and the Studio says so. For
+the same reason, test calls never feed Quality, Review or the training
+datasets.
+

@@ -33,6 +33,13 @@ from pymongo.asynchronous.database import AsyncDatabase
 logger = structlog.get_logger(__name__)
 
 
+# Voice test calls (app/evals/voice/) are saved like calls, under this
+# channel, and kept out of quality numbers, reviews and datasets: synthetic
+# speech mustn't pass for callers.
+TEST_CHANNEL = "test"
+REAL_CALLS = {"channel": {"$ne": TEST_CHANNEL}}
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -211,7 +218,7 @@ class CallRepo:
     async def quality_rows(agent_id: str, limit: int = 200) -> List[Dict[str, Any]]:
         """Newest first: the per-call numbers behind an agent's quality page."""
         projection = {"agent_version": 1, "started_at": 1, "quality": 1, "flags": 1}
-        cursor = db().calls.find({"agent_id": agent_id, "quality": {"$exists": True}}, projection)
+        cursor = db().calls.find({"agent_id": agent_id, "quality": {"$exists": True}, **REAL_CALLS}, projection)
         cursor = cursor.sort("started_at", DESCENDING).limit(limit)
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 
@@ -222,7 +229,7 @@ class CallRepo:
         """Newest first: recorded calls (optionally only those with one of
         these flags, or with labels), with what the review queue and the
         dataset export need (no transcript)."""
-        query: Dict[str, Any] = {"recording": {"$type": "object"}, "turn_log": {"$exists": True}}
+        query: Dict[str, Any] = {"recording": {"$type": "object"}, "turn_log": {"$exists": True}, **REAL_CALLS}
         if flag_types:
             query["flags.type"] = {"$in": flag_types}
         if agent_id:
@@ -236,7 +243,7 @@ class CallRepo:
     @staticmethod
     async def labelled_rows(agent_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         """Newest first: an agent's calls with review answers (labels only)."""
-        query = {"agent_id": agent_id, "labels.0": {"$exists": True}}
+        query = {"agent_id": agent_id, "labels.0": {"$exists": True}, **REAL_CALLS}
         cursor = db().calls.find(query, {"labels": 1, "asr_check": 1}).sort("started_at", DESCENDING).limit(limit)
         return [{"id": d["_id"], "labels": d.get("labels") or [], "asr_check": d.get("asr_check")} async for d in cursor]
 

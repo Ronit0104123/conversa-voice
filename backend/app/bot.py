@@ -57,6 +57,7 @@ from app.agent.post_call import after_call
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, register_tools
+from app.api.demo_tools.local import shared_transport
 from app.agents.prompting import call_variables, render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
@@ -194,7 +195,7 @@ async def run_bot(
     record.stack = {**svc.record_stack(), "end_of_turn": end_of_turn}
     record.start(CallWriter())
 
-    tools, handlers = build_tools(config) if not svc.llm_is_mock else (None, {})
+    tools, handlers = build_tools(config, transport=shared_transport()) if not svc.llm_is_mock else (None, {})
     register_tools(svc.llm, config, handlers)
     context = LLMContext(tools=tools) if tools else LLMContext()
 
