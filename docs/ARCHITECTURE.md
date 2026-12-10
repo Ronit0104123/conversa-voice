@@ -24,8 +24,7 @@ Two ideas carry it:
 ```mermaid
 flowchart LR
   Studio["Studio (/studio)"] -- "PUT /api/agents/{id}" --> API
-  API["FastAPI /api/*"] --> DB[("MongoDB<br/>agents · agent_versions<br/>calls · copilot_chats")]
-  Copilot["Studio Copilot (LLM + tools)"] -- "create / update agents" --> API
+  API["FastAPI /api/*"] --> DB[("MongoDB<br/>agents · agent_versions<br/>calls")]
   Browser["Browser (WebRTC)"] -- "/start {agent_id, variables}" --> Runner
   Phone["Twilio (media WS)"] -- "/ws (to_number)" --> Runner
   Runner["Pipecat runner :7860"] --> Bot["bot(): resolve agent"]
@@ -162,7 +161,6 @@ metrics live inside one call document.
 |---|---|---|
 | `agents` | `_id`, `name`, `description`, `config` (`AgentConfig`), `version`, `is_public`, `phone_numbers`, `phone_keys` (indexed, last 10 digits), `archived`, `created_at`, `updated_at` | A config change bumps `version` atomically (`$inc`). Only the seeded `demo` agent is public. |
 | `agent_versions` | `agent_id`, `version`, `config`, `created_at` | Immutable copy of each saved config; unique index on (`agent_id`, `version`). |
-| `copilot_chats` | `_id` (the agent id), `messages` (`role`, `content`, `actions`, `at`), `updated_at` | The Copilot's saved conversation about one agent, capped at 200 messages; deleted with the agent or when the user clears it. |
 | `calls` | `_id`, `agent_id`, `agent_version`, `started_at`, `ended_at`, `duration_secs`, `channel`, `caller_number`, `outcome`, `stages`, `transcript`, `turn_count`, `metrics`, `usage`, `stack`, `analysis`, `recording`, `turn_log` | One document per call: created at start (upsert), checkpointed (coalesced), finalised at the end. Indexed by `started_at` and (`agent_id`, `started_at`). |
 | `meta` | `_id: "benchmark"` | The last provider benchmark run, so it survives restarts. |
 
@@ -207,8 +205,6 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | `GET /public/latency` | per-stage latency medians over recent calls, plus the latest call's per-turn times (numbers only) |
 | `GET/POST /public/benchmark` | read / run the live provider benchmark (LLM first token, TTS and STT round trips); cached, rate-limited |
 | `POST /playground/stt`, `/playground/tts`, `/playground/chat` | landing-page playground: one-shot STT, TTS (WAV), streamed chat with the demo agent; rate-limited per IP |
-| 🔒 `POST /copilot` | the Studio Copilot: an LLM tool-calling loop that creates and edits agents. With `agent_id` it is scoped to that agent (no other agent can be read, created or edited) and replays that agent's saved chat |
-| 🔒 `GET/DELETE /agents/{id}/copilot` | read / clear the Copilot's saved conversation about an agent |
 | `POST /demo-tools/*` | built-in sample tool endpoints (public) |
 | 👁 `GET /catalog` | providers per stage: models, voices, languages, key present, latency/free-tier notes, `owns_turn_detection` |
 | 👁 `GET /templates` | starter agents |

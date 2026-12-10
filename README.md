@@ -137,9 +137,6 @@ page (flag rates per version), the Tests page (pass rates per version) and
 - **Post-call analysis.** Each agent declares the fields it wants from a call
   (choice, text, yes/no, number). After hang-up, one LLM call fills them from
   the transcript, and the values are checked against the declared types.
-- **Copilot.** A tool-calling LLM that edits agents through the same
-  operations as the editor. Its changes are validated against the schema
-  and the voice list.
 
 ## Run it
 
@@ -165,7 +162,7 @@ Keys:
 
 - **Agents:** create one from a template (blank, COD confirmation, lead
   qualification, customer support, appointment booking, restaurant
-  reservations) or ask the Copilot.
+  reservations).
 - **Editor sections:**
   - **Agent:** persona, prompt with `{{variables}}`, first message, knowledge.
   - **Voice & models:** the fixed stack; pick the voice, speed, keyterms and
@@ -194,7 +191,7 @@ Keys:
 
 Access: writes need `ADMIN_TOKEN`. With `PUBLIC_STUDIO=1`, anyone can browse the
 Studio read-only (agents, prompts, call logs). Caller numbers are masked for
-them, and they can't edit anything or use the Copilot.
+them, and they can't edit anything.
 
 ## Commands
 
@@ -215,7 +212,7 @@ Set these in `.env` at the repo root.
 | Variable | Purpose |
 |---|---|
 | `MONGODB_URI` | MongoDB connection string (a free Atlas M0 cluster works). `MONGODB_DB` defaults to `conversa`. Indexes and the demo agent are created on first start. |
-| `ADMIN_TOKEN` | Bearer token for every write and the Copilot. Unset: only localhost may use the private API. |
+| `ADMIN_TOKEN` | Bearer token for every write. Unset: only localhost may use the private API. |
 | `PUBLIC_STUDIO` | `1` to let anyone browse the Studio read-only. |
 | `PROVIDER_MODE` | `auto` (default: live when a key is set, else mock), `mock`, or `live`. |
 | `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `AZURE_SPEECH_KEY` | Provider keys. They live in the environment only, never in agent configs. |
@@ -250,7 +247,7 @@ backend/app/
   llm/                 small OpenAI client for non-call LLM work
   api/                 routes (agents, calls, stats), evals, quality, review,
                        recordings, datasets, tuning, auth, demo tools,
-                       public landing data, Copilot
+                       public landing data
   core/                MongoDB store, per-call record, cost estimates
   observers/           latency and usage metrics
   mock/                keyless mock STT / LLM / TTS
@@ -262,7 +259,7 @@ frontend/src/
                        /studio/calls, /studio/tests, /studio/quality,
                        /studio/review
   components/landing/  landing page: hero with the live demo, how it improves
-  components/studio/   Studio UI, editor sections, Copilot
+  components/studio/   Studio UI, editor sections
   components/voice/    LiveCall / LiveDemo (WebRTC call widget)
   lib/                 API client, shared types, browser audio helpers
 ```

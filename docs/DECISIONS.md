@@ -37,18 +37,12 @@ inbound numbers. The project started on Postgres with JSONB columns, which
 worked too; Mongo won on simplicity and on Atlas's Mumbai region (about 25–35 ms
 per query from India in testing, against about 70 ms to Neon in Singapore).
 
-## 5b. A Copilot instead of a separate agent framework
-The Studio Copilot is a plain tool-calling loop on the same LLM, whose tools
-map onto the editor's own operations (create from template, patch config, add
-webhook tools). The agent document is the state, every change is validated against `AgentConfig` and the provider catalog
-(so it can't save a model or voice that would crash a call), and each change is
-a new version you can inspect.
-
-Opened on an agent, it is scoped to that agent: the other agents' tools aren't
-offered, and the server rejects any call that names a different agent, so the
-limit doesn't rest on the prompt. Its memory is the conversation itself, saved
-per agent in `copilot_chats` and replayed (last 20 messages) on each request;
-the user can clear it from the panel.
+## 5b. No chat Copilot
+The Studio had a Copilot: a tool-calling LLM that created and edited agents
+from a chat. It was removed. It saved prompt changes without running the
+agent's suite, which the prompt loop never does (§22), and a chat builder
+serves building agents rather than improving them (§25). Agents now change in
+two ways: a person in the editor, or the prompt loop, judged by the suite.
 
 ## 6. Tools are webhooks
 Custom tools are HTTP endpoints you own: name, description, JSON
