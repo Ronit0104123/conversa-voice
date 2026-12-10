@@ -141,7 +141,9 @@ Keys:
   stage, usage and estimated cost.
 - **Tests:** each agent's suite of simulated callers (agents made from a
   template start with its suite), runs in the background, and every simulated
-  call with the checks it failed.
+  call with the checks it failed. **Improve the prompt** drafts a fix from a
+  run's failures, runs the same scenarios on the draft, and lets you apply it
+  as a new version only if it passes more and no scenario got worse.
 - **Quality:** flag rates per caller turn for each version, and turn
   settings replayed on the agent's recorded calls.
 - **Review:** flagged turns to listen to and answer, and the dataset downloads.

@@ -6,7 +6,8 @@ import type { EvalRun, EvalSimulatedCall } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { humanize } from "../format";
 import { useStudio } from "../StudioShell";
-import { Badge, ErrorNote, Skeleton } from "../ui";
+import { Badge, buttonClass, ErrorNote, Skeleton } from "../ui";
+import { DraftView } from "./DraftView";
 
 const SPEAKER: Record<string, string> = { assistant: "Agent", user: "Caller", tool: "Tool" };
 
@@ -54,8 +55,41 @@ function SimulatedCall({ call }: { call: EvalSimulatedCall }) {
   );
 }
 
+function Improve({ run, busy, onStarted }: { run: EvalRun; busy: boolean; onStarted: (run: EvalRun) => void }) {
+  const { handleError, readOnly } = useStudio();
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      onStarted(await api<EvalRun>(`/api/evals/runs/${encodeURIComponent(run.id)}/improve`, { method: "POST" }));
+    } catch (e) {
+      setError(handleError(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-line-2 bg-wash px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="min-w-0 text-[13px] text-muted">
+          Draft a revised prompt from these failures, then run the same scenarios on it. It can be applied only if it passes more
+          and no scenario gets worse.
+        </p>
+        <button type="button" className={buttonClass.secondary} onClick={start} disabled={starting || busy || readOnly}>
+          Improve the prompt
+        </button>
+      </div>
+      {error ? <ErrorNote className="mt-2">{error}</ErrorNote> : null}
+    </div>
+  );
+}
+
 /** Every simulated call of one run, grouped by scenario, failures first. */
-export function RunDetail({ runId }: { runId: string }) {
+export function RunDetail({ runId, busy, onStarted }: { runId: string; busy: boolean; onStarted: (run: EvalRun) => void }) {
   const { handleError } = useStudio();
   const [run, setRun] = useState<EvalRun | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,8 +105,10 @@ export function RunDetail({ runId }: { runId: string }) {
   if (run.status === "failed") return <ErrorNote>The run failed: {run.error}</ErrorNote>;
   const calls = run.report?.runs ?? [];
   const groups = Object.entries(run.report?.scenarios ?? {}).sort((a, b) => a[1].passed / a[1].runs - b[1].passed / b[1].runs);
+  const failed = calls.some((c) => !c.passed);
   return (
     <div className="space-y-3">
+      {run.kind === "candidate" ? <DraftView run={run} /> : failed ? <Improve run={run} busy={busy} onStarted={onStarted} /> : null}
       <p className="text-[12px] text-faint">
         {run.report?.model} · LLM reply p50 {run.report?.llm_latency.p50_ms ?? "–"} ms
       </p>

@@ -33,6 +33,11 @@ class EvalSuiteRepo:
         )
 
 
+async def delete_for_agent(agent_id: str) -> None:
+    await db().eval_suites.delete_one({"_id": agent_id})
+    await db().eval_runs.delete_many({"agent_id": agent_id})
+
+
 class EvalRunRepo:
     @staticmethod
     async def create(agent_id: str, agent_version: int, total: int, **fields: Any) -> str:
@@ -56,8 +61,12 @@ class EvalRunRepo:
         await db().eval_runs.update_one({"_id": run_id}, {"$max": {"progress.done": done, "progress.passed": passed}})
 
     @staticmethod
+    async def update(run_id: str, **fields: Any) -> None:
+        await db().eval_runs.update_one({"_id": run_id}, {"$set": fields})
+
+    @staticmethod
     async def finish(run_id: str, **fields: Any) -> None:
-        await db().eval_runs.update_one({"_id": run_id}, {"$set": {**fields, "finished_at": _utcnow()}})
+        await EvalRunRepo.update(run_id, **fields, finished_at=_utcnow())
 
     @staticmethod
     async def get(run_id: str) -> Optional[Dict[str, Any]]:

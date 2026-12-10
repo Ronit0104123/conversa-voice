@@ -30,6 +30,7 @@ from app.api import copilot, datasets, demo_tools, evals, public, quality, recor
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
+from app.evals import store as eval_store
 
 api = APIRouter(prefix="/api")
 
@@ -265,6 +266,7 @@ async def delete_agent(agent_id: str):
         raise HTTPException(status_code=409, detail="The demo agent can't be deleted (it powers the landing page). Edit it instead.")
     if not await AgentRepo.delete(agent_id):
         raise HTTPException(status_code=404, detail="Agent not found")
+    await eval_store.delete_for_agent(agent_id)
     return {"ok": True}
 
 

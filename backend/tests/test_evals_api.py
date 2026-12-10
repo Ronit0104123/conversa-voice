@@ -1,4 +1,5 @@
 import asyncio
+import json
 import uuid
 
 import pytest
@@ -128,3 +129,88 @@ async def test_a_run_cut_short_by_a_restart_shows_as_interrupted(client):
     run_id = await EvalRunRepo.create(agent_id, 1, 3, kind="suite")
     assert (await client.get(f"/api/evals/runs/{run_id}")).json()["status"] == "interrupted"
     assert (await client.get("/api/evals/runs/nope")).status_code == 404
+
+
+# ── The prompt loop ───────────────────────────────────────────────────────────
+
+RULE = "Never say ठीक है; say जी हाँ."
+
+
+async def improving(messages, **kwargs) -> llm.ChatResult:
+    """Drafts add RULE to the prompt; the agent follows it once it's there."""
+    if messages[0]["content"].startswith("You improve the system prompt"):
+        current = messages[1]["content"].split("<<<\n", 1)[1].split("\n>>>", 1)[0]
+        draft = {"diagnosis": "It says ठीक.", "changes": ["Say जी हाँ"], "system_prompt": f"{current}\n{RULE}"}
+        return llm.ChatResult(message={"content": json.dumps(draft, ensure_ascii=False)}, latency_ms=5)
+    if "role-playing" not in messages[0]["content"] and RULE in messages[0]["content"]:
+        return llm.ChatResult(message={"content": "जी हाँ।"}, latency_ms=50)
+    return await scripted(messages, **kwargs)
+
+
+async def _baseline(client) -> tuple[str, dict]:
+    agent_id = await _agent(client, template_id="cod_confirmation")
+    await client.put(f"/api/agents/{agent_id}/evals/suite", json={"yaml": suite_yaml(agent_id)})
+    run = (await client.post(f"/api/agents/{agent_id}/evals/runs", json={})).json()
+    await _finish()
+    return agent_id, (await client.get(f"/api/evals/runs/{run['id']}")).json()
+
+
+async def test_a_draft_that_fixes_failures_can_be_applied(client, monkeypatch):
+    monkeypatch.setattr(evals_api, "chat_fn", improving)
+    agent_id, base = await _baseline(client)
+    assert base["pass_rate"] == 0.5
+
+    r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    assert r.status_code == 202, r.text
+    assert r.json()["kind"] == "candidate" and r.json()["phase"] == "drafting" and r.json()["progress"]["total"] == 2
+    await _finish()
+    draft = (await client.get(f"/api/evals/runs/{r.json()['id']}")).json()
+    assert draft["status"] == "done" and draft["phase"] == "testing" and draft["baseline_run_id"] == base["id"]
+    assert draft["candidate"]["system_prompt"].endswith(RULE) and draft["candidate"]["changes"] == ["Say जी हाँ"]
+    comparison = draft["comparison"]
+    assert comparison["verdict"] == "better" and comparison["pass_rate"] == {"before": 0.5, "after": 1.0}
+    assert {"scenario": "strict", "before": 0.0, "after": 1.0} in comparison["scenarios"]
+
+    applied = await client.post(f"/api/evals/runs/{draft['id']}/apply")
+    assert applied.status_code == 200 and applied.json()["version"] == 2
+    agent = (await client.get(f"/api/agents/{agent_id}")).json()
+    assert agent["version"] == 2 and agent["config"]["system_prompt"].endswith(RULE)
+    assert (await client.post(f"/api/evals/runs/{draft['id']}/apply")).status_code == 409
+    # The baseline is now a version behind: drafting from it again is refused.
+    stale = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    assert stale.status_code == 409 and "v1 → v2" in stale.json()["detail"]
+
+
+async def test_drafts_are_gated(client, monkeypatch):
+    agent_id, base = await _baseline(client)  # the plain script: drafts change nothing it says
+
+    async def same_prompt(messages, **kwargs):
+        if messages[0]["content"].startswith("You improve"):
+            return llm.ChatResult(message={"content": '{"diagnosis": "The test is wrong.", "system_prompt": ""}'}, latency_ms=5)
+        return await scripted(messages, **kwargs)
+
+    monkeypatch.setattr(evals_api, "chat_fn", same_prompt)
+    r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    await _finish()
+    failed = (await client.get(f"/api/evals/runs/{r.json()['id']}")).json()
+    assert failed["status"] == "failed" and "no prompt" in failed["error"]
+    assert (await client.post(f"/api/evals/runs/{failed['id']}/apply")).status_code == 409
+
+    monkeypatch.setattr(evals_api, "chat_fn", improving)
+    # Now polite forbids what the draft makes the agent say: it fixes strict but breaks polite.
+    await client.put(f"/api/agents/{agent_id}/evals/suite", json={"yaml": suite_yaml(agent_id).replace("paris", "हाँ")})
+    r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    await _finish()
+    worse = (await client.get(f"/api/evals/runs/{r.json()['id']}")).json()
+    assert worse["comparison"]["verdict"] == "worse" and worse["comparison"]["worse"] == ["polite"]
+    r = await client.post(f"/api/evals/runs/{worse['id']}/apply")
+    assert r.status_code == 409 and "no scenario worse" in r.json()["detail"]
+
+    passing = await client.post(f"/api/agents/{agent_id}/evals/runs", json={"only": ["polite"]})
+    await _finish()
+    r = await client.post(f"/api/evals/runs/{passing.json()['id']}/improve")
+    assert r.status_code == 409 and "nothing to improve" in r.json()["detail"]
+
+    # Deleting the agent takes its suite and runs with it.
+    assert (await client.delete(f"/api/agents/{agent_id}")).status_code == 200
+    assert (await client.get(f"/api/evals/runs/{base['id']}")).status_code == 404

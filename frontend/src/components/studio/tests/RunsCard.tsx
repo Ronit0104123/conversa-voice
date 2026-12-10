@@ -21,7 +21,9 @@ function Progress({ run }: { run: EvalRun }) {
   return (
     <div className="mb-3">
       <p className="text-[13px] text-muted">
-        Simulating call {Math.min(done + 1, total)} of {total}… {passed} passed so far
+        {run.phase === "drafting"
+          ? "Drafting a revised prompt from the failures…"
+          : `${run.kind === "candidate" ? "Testing the draft. " : ""}Simulated call ${Math.min(done + 1, total)} of ${total}, ${passed} passed so far`}
       </p>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line-2">
         <div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
@@ -31,6 +33,7 @@ function Progress({ run }: { run: EvalRun }) {
 }
 
 const STATUS_TONE = { done: "neutral", running: "info", failed: "danger", interrupted: "warn" } as const;
+const VERDICT_TONE = { better: "brand", same: "neutral", worse: "danger" } as const;
 
 export function RunsCard({
   agentId,
@@ -113,9 +116,17 @@ export function RunsCard({
                     {r.kind === "candidate" ? <span className="text-faint"> + draft</span> : null}
                   </td>
                   <td className="py-2 pr-3 font-mono text-[12.5px]">{r.progress.total}</td>
-                  <td className="py-2 pr-3 font-mono text-[12.5px] text-ink">{passRate(r)}</td>
+                  <td className="py-2 pr-3 font-mono text-[12.5px] text-ink">
+                    {r.comparison ? `${Math.round((r.comparison.pass_rate.before ?? 0) * 100)}% → ` : ""}
+                    {passRate(r)}
+                  </td>
                   <td className="py-2">
                     <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+                    {r.comparison ? (
+                      <Badge tone={VERDICT_TONE[r.comparison.verdict]} className="ml-1">
+                        {r.applied_version ? `applied v${r.applied_version}` : r.comparison.verdict}
+                      </Badge>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -127,7 +138,7 @@ export function RunsCard({
       )}
       {selected ? (
         <div className="mt-4">
-          <RunDetail key={selected} runId={selected} />
+          <RunDetail key={selected} runId={selected} busy={!!running} onStarted={(run) => (onStarted(run), setSelected(null))} />
         </div>
       ) : null}
     </Card>

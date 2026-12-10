@@ -52,6 +52,13 @@ second_pass:
   enabled: true
   model: gemini-flash-latest   # an alias for the current Flash
 
+# ── Prompt loop (app/evals/improve.py) ─────────────────────────────────────────
+# From a test run's failures, this model drafts a revised prompt; the suite
+# then runs again on the draft. One call per draft, so a stronger model than
+# the agents' own is worth it.
+prompt_loop:
+  model: gpt-4.1
+
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
 

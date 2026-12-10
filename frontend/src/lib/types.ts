@@ -591,6 +591,15 @@ export type EvalReport = {
   runs?: EvalSimulatedCall[];
 };
 
+export type EvalDraft = { system_prompt: string; diagnosis: string; changes: string[]; model: string };
+
+export type EvalComparison = {
+  verdict: "better" | "same" | "worse";
+  pass_rate: { before: number | null; after: number | null };
+  scenarios: { scenario: string; before: number | null; after: number }[];
+  worse: string[];
+};
+
 export type EvalRun = {
   id: string;
   agent_id: string;
@@ -599,11 +608,18 @@ export type EvalRun = {
   status: "running" | "done" | "failed" | "interrupted";
   progress: { done: number; passed: number; total: number };
   runs: number;
+  only?: string[] | null;
   started_at: string;
   finished_at?: string;
   pass_rate?: number;
   report?: EvalReport;
   error?: string;
+  /** Candidate runs: a draft prompt tested on the baseline run's scenarios. */
+  phase?: "drafting" | "testing";
+  baseline_run_id?: string;
+  candidate?: EvalDraft;
+  comparison?: EvalComparison;
+  applied_version?: number;
 };
 
 export type AgentEvals = {

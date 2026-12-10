@@ -199,6 +199,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
 | 👁 `GET /agents/{id}/asr` | the live transcripts (and Gemini's second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
 | 👁 `GET /agents/{id}/evals` · 🔒 `PUT /agents/{id}/evals/suite` · 🔒 `POST /agents/{id}/evals/suite/import` · 🔒 `POST /agents/{id}/evals/runs` · 👁 `GET /evals/runs/{run_id}` | the agent's test suite and recent runs; save the suite (YAML); start from a template's suite; run it in the background (`{runs, only}`); one run with every simulated call |
+| 🔒 `POST /evals/runs/{run_id}/improve` · 🔒 `POST /evals/runs/{run_id}/apply` | draft a revised prompt from a run's failures and test it (a candidate run); save a better draft as a new version |
 | 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
@@ -519,6 +520,25 @@ template starts with that template's suite, pointed at the agent
 (`agent_id:`). A run goes in the background on the server, writing progress
 and then the full report to `eval_runs`; a run cut short by a restart shows
 as interrupted. One run per agent at a time, at most 5 repeats per scenario.
+
+### The prompt loop
+
+[improve.py](../backend/app/evals/improve.py): from a finished run with
+failures, one call to a stronger model (`prompt_loop.model` in app.yaml,
+gpt-4.1) gets the agent's prompt, knowledge and tools, up to six failed
+simulated calls (the caller's brief, expectations, failed checks and
+transcript, one per failing scenario first) and the scenarios that pass. It
+answers with a diagnosis, the changes and the full revised prompt. A draft
+that's empty, unchanged or drops a `{{variable}}` is rejected.
+
+The draft is then judged by the suite, not by the model that wrote it: the
+same scenarios run on it, with the same repeats, as a "candidate" run, and
+each scenario's pass rate is compared with the run it came from. **better**
+means more passes and no scenario worse; any scenario worse is **worse**.
+Only a better draft can be applied (`POST /evals/runs/{id}/apply`), and only
+while the agent is still on the version the run tested. With one run per
+scenario a single lucky pass can look like a gain, so 3× runs make the
+comparison steadier.
 
 Suites: [cod_confirmation.yaml](../backend/evals/cod_confirmation.yaml) (11
 scenarios: confirm, cancel, reschedule, address change, wrong person, busy, an

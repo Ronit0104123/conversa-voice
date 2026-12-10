@@ -185,3 +185,15 @@ The cost: Sarvam's codemix mode transcribed Hinglish as one language, and
 Nova-3's Hindi model is the closest Deepgram has. The Quality page measures
 it on real calls (word error rate, entity accuracy, the second listen), so
 a better model can replace it on evidence.
+
+## 22. The prompt loop is judged by the suite
+An LLM can rewrite a prompt from failures in seconds, and it will always
+sound sure it fixed them. So the draft never ships on its say-so: the same
+scenarios run on it, and it can be applied only if it passes more with no
+scenario worse. The drafting model is told to fix causes, not tests (no
+scenario ids or caller names in the prompt), to keep every `{{variable}}`,
+and to leave failures that come from the test or a tool alone. It's a
+stronger model than the agents run on (gpt-4.1), since it's one call per
+draft. Prompt changes are where most agent failures get fixed cheapest;
+this loop is the supporting piece to the audio-side work (turn settings,
+keyterms, Smart Turn), not the headline.

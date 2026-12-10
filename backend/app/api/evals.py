@@ -5,11 +5,16 @@ expectations, app/evals/) and its runs.
 A run calls the LLM for both sides of every simulated call, a few seconds
 each, so it runs in the background: POST starts it, the run document
 records progress and then the full report, every transcript included.
+
+From a run with failures, "improve" drafts a revised prompt and runs the
+same scenarios on it (a "candidate" run, app/evals/improve.py); "apply"
+saves the draft as a new version, only if it passed more and no scenario
+got worse.
 """
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -21,6 +26,7 @@ from app.agents.schema import AgentConfig
 from app.api.auth import require_admin, require_viewer
 from app.config import get_secrets
 from app.core.store import init_db
+from app.evals import improve
 from app.evals.runner import RunResult, run_suite
 from app.evals.scenarios import Suite, parse_suite, template_suite_for, template_suites
 from app.evals.store import EvalRunRepo, EvalSuiteRepo
@@ -143,27 +149,30 @@ class RunBody(BaseModel):
     only: Optional[List[str]] = None
 
 
-async def start_run(
-    agent_id: str, version: int, suite: Suite, config: AgentConfig, *, runs: int, only: Optional[List[str]] = None, **fields: Any
-) -> Dict[str, Any]:
-    """Start a suite run in the background and return its document."""
-    scenarios = [s for s in suite.scenarios if not only or s.id in only]
-    run_id = await EvalRunRepo.create(agent_id, version, len(scenarios) * runs, runs=runs, **fields)
+async def _simulate(run_id: str, agent_id: str, version: int, suite: Suite, config: AgentConfig, runs: int, only: Optional[List[str]]) -> Dict[str, Any]:
+    """Run the suite on `config`, recording progress on the run."""
+    done = passed = 0
+
+    async def tick(result: RunResult) -> None:
+        nonlocal done, passed
+        done, passed = done + 1, passed + result.passed
+        await EvalRunRepo.progress(run_id, done, passed)
+
+    report = await run_suite(
+        suite, runs=runs, only=only, config=config, agent_label=f"agent:{agent_id} v{version}", chat_fn=chat_fn, on_result=tick
+    )
+    return report.to_dict()
+
+
+async def _launch(agent_id: str, version: int, total: int, work: Callable[[str], Awaitable[Dict[str, Any]]], **fields: Any) -> Dict[str, Any]:
+    """Create the run document, then do `work(run_id)` in the background;
+    what it returns is saved on the run when it's done."""
+    run_id = await EvalRunRepo.create(agent_id, version, total, **fields)
     _running[agent_id] = run_id
 
     async def execute() -> None:
-        done = passed = 0
-
-        async def tick(result: RunResult) -> None:
-            nonlocal done, passed
-            done, passed = done + 1, passed + result.passed
-            await EvalRunRepo.progress(run_id, done, passed)
-
         try:
-            report = await run_suite(
-                suite, runs=runs, only=only, config=config, agent_label=f"agent:{agent_id} v{version}", chat_fn=chat_fn, on_result=tick
-            )
-            await EvalRunRepo.finish(run_id, status="done", pass_rate=round(report.pass_rate(), 3), report=report.to_dict())
+            await EvalRunRepo.finish(run_id, status="done", **await work(run_id))
         except Exception as exc:  # a failed run must not stay "running"
             log.exception("eval_run_failed", agent_id=agent_id, run_id=run_id)
             await EvalRunRepo.finish(run_id, status="failed", error=str(exc) or type(exc).__name__)
@@ -174,6 +183,10 @@ async def start_run(
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
     return _run_view(await EvalRunRepo.get(run_id) or {})
+
+
+def _total(suite: Suite, runs: int, only: Optional[List[str]]) -> int:
+    return sum(1 for s in suite.scenarios if not only or s.id in only) * runs
 
 
 async def ready_to_run(agent_id: str) -> Suite:
@@ -195,7 +208,13 @@ async def run_evals(agent_id: str, body: RunBody):
     suite = await ready_to_run(agent_id)
     if body.only and not any(s.id in body.only for s in suite.scenarios):
         raise HTTPException(status_code=422, detail="None of those scenarios are in the suite.")
-    return await start_run(agent_id, agent.version, suite, agent.config, runs=body.runs, only=body.only, kind="suite")
+
+    async def work(run_id: str) -> Dict[str, Any]:
+        report = await _simulate(run_id, agent_id, agent.version, suite, agent.config, body.runs, body.only)
+        return {"pass_rate": report["pass_rate"], "report": report}
+
+    total = _total(suite, body.runs, body.only)
+    return await _launch(agent_id, agent.version, total, work, kind="suite", runs=body.runs, only=body.only)
 
 
 @router.get("/evals/runs/{run_id}", dependencies=viewer)
@@ -204,3 +223,60 @@ async def eval_run(run_id: str):
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return _run_view(run)
+
+
+async def _finished(run_id: str, kind: str) -> Dict[str, Any]:
+    run = await EvalRunRepo.get(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if run.get("kind") != kind or run.get("status") != "done":
+        raise HTTPException(status_code=409, detail="That needs a finished " + ("test run." if kind == "suite" else "draft run."))
+    return run
+
+
+async def _same_version(run: Dict[str, Any]):
+    agent = await _agent(run["agent_id"])
+    if agent.version != run["agent_version"]:
+        raise HTTPException(
+            status_code=409, detail=f"The agent changed since this run (v{run['agent_version']} → v{agent.version}). Run the tests again."
+        )
+    return agent
+
+
+@router.post("/evals/runs/{run_id}/improve", status_code=202, dependencies=admin)
+async def improve_prompt(run_id: str):
+    """Draft a revised prompt from this run's failures and test it."""
+    base = await _finished(run_id, "suite")
+    if not improve.failed_calls(base["report"]):
+        raise HTTPException(status_code=409, detail="Everything passed in this run: nothing to improve.")
+    agent = await _same_version(base)
+    agent_id, version = agent.id, agent.version
+    suite = await ready_to_run(agent_id)
+    runs, only = base.get("runs") or 1, base.get("only")
+
+    async def work(candidate_id: str) -> Dict[str, Any]:
+        proposal = await improve.propose(agent.config, suite, base["report"], chat_fn=chat_fn)
+        draft = {"system_prompt": proposal.system_prompt, "diagnosis": proposal.diagnosis, "changes": proposal.changes, "model": improve.model_name()}
+        await EvalRunRepo.update(candidate_id, phase="testing", candidate=draft)
+        config = agent.config.model_copy(update={"system_prompt": proposal.system_prompt}, deep=True)
+        report = await _simulate(candidate_id, agent_id, version, suite, config, runs, only)
+        return {"pass_rate": report["pass_rate"], "report": report, "comparison": improve.compare(base["report"], report)}
+
+    return await _launch(
+        agent_id, version, _total(suite, runs, only), work, kind="candidate", phase="drafting", baseline_run_id=run_id, runs=runs, only=only
+    )
+
+
+@router.post("/evals/runs/{run_id}/apply", dependencies=admin)
+async def apply_draft(run_id: str):
+    """Save a tested draft prompt as the agent's new version."""
+    run = await _finished(run_id, "candidate")
+    if (run.get("comparison") or {}).get("verdict") != "better":
+        raise HTTPException(status_code=409, detail="Only a draft that passed more, with no scenario worse, can be applied.")
+    if run.get("applied_version"):
+        raise HTTPException(status_code=409, detail=f"Already applied as v{run['applied_version']}.")
+    agent = await _same_version(run)
+    config = agent.config.model_copy(update={"system_prompt": run["candidate"]["system_prompt"]}, deep=True)
+    updated = await AgentRepo.update(agent.id, config=config)
+    await EvalRunRepo.update(run_id, applied_version=updated.version)
+    return {"version": updated.version}
