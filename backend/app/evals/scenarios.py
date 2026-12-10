@@ -32,6 +32,9 @@ class ToolExpectation(_Model):
     name: str
     # Each listed argument must match (strings compare case-insensitively).
     arguments: Dict[str, Any] = Field(default_factory=dict)
+    # Why those arguments, in words, e.g. "names in English letters: the
+    # booking system sends SMS". Shown in reports and to the prompt loop.
+    reason: str = ""
 
 
 class Phrase(_Model):

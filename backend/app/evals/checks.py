@@ -38,7 +38,7 @@ def evaluate(expect: Expectation, convo: Conversation, analysis: Optional[Dict[s
     for wanted in expect.tools:
         hit = any(_matches(wanted, call) for call in convo.tool_calls)
         seen = [f"{c.name}({c.arguments})" + ("" if c.ok else " failed") for c in convo.tool_calls if c.name == wanted.name]
-        label = wanted.name + (f" {wanted.arguments}" if wanted.arguments else "")
+        label = wanted.name + (f" {wanted.arguments}" if wanted.arguments else "") + (f": {wanted.reason}" if wanted.reason else "")
         checks.append(Check(f"calls {label}", hit, "" if hit else f"saw: {seen or 'no call'}"))
 
     for name in expect.no_tools:

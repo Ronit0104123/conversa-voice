@@ -21,7 +21,7 @@ scenarios:
     caller: |
       Who the simulated caller is, what they want and how they talk.
     expect:
-      tools: []            # e.g. [{name: update_order, arguments: {action: confirm}}]
+      tools: []            # e.g. [{name: update_order, arguments: {action: confirm}, reason: why, optional}]
       never_says: []       # regexes the agent must never say, or {pattern, reason}
       max_agent_turns: 8
 `;

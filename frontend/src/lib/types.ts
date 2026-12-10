@@ -546,7 +546,7 @@ export type AgentAsr = {
 
 // ── Tests: eval suites and runs (app/api/evals.py) ───────────────────────────
 export type EvalExpectation = {
-  tools: { name: string; arguments: Record<string, unknown> }[];
+  tools: { name: string; arguments: Record<string, unknown>; reason?: string }[];
   no_tools: string[];
   analysis: Record<string, unknown>;
   max_agent_turns: number | null;

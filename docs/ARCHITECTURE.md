@@ -534,7 +534,7 @@ The simulation mirrors the runtime:
 - the reply sanitizer.
 
 Checks:
-- which tools were called, with which arguments;
+- which tools were called, with which arguments (optionally with the reason those arguments matter, which the prompt loop reads);
 - tools that must not be called;
 - the post-call analysis values;
 - a maximum number of agent turns;
