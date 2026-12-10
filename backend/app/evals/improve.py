@@ -59,6 +59,8 @@ def _line(entry: Dict[str, Any]) -> str:
         data = entry.get("data") or {}
         status = "ok" if data.get("ok") else f"failed: {data.get('error')}"
         return f"[tool] {data.get('tool', entry.get('text'))}({json.dumps(data.get('arguments') or {}, ensure_ascii=False)}) {status}"
+    if entry.get("spoken_by"):
+        return f"Agent (the {entry['spoken_by']} tool's own reply, spoken as is: the prompt can't change it): {entry.get('text', '')}"
     speaker = "Agent" if entry.get("role") == "assistant" else "Caller"
     return f"{speaker}: {entry.get('text', '')}"
 

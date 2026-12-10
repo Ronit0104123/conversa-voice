@@ -7,6 +7,7 @@ from app import llm
 from app.agents.templates import get_template
 from app.api import demo_tools
 from app.api.demo_tools import orders
+from app.evals import improve
 from app.evals.checks import evaluate
 from app.evals.runner import DemoToolsTransport, run_scenario
 from app.evals.scenarios import Expectation, Scenario, load_suite
@@ -140,6 +141,10 @@ async def test_say_replies_skip_the_second_llm_round(transport):
     assert script.agent_calls == 1
     assert convo.agent_lines()[-1].startswith("I have ")  # the endpoint's "say", spoken as-is
     assert convo.ended_by == "caller_hangup"
+    # The prompt loop is told the model didn't write that line.
+    said = next(line for line in convo.transcript if line.get("spoken_by"))
+    assert said["spoken_by"] == "check_availability"
+    assert "Agent (the check_availability tool's own reply" in improve.transcript_text(convo.transcript)
 
 
 async def test_unknown_tools_and_failed_webhooks_are_reported(transport):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
@@ -183,8 +183,11 @@ class Simulation:
         self.tools = openai_tools(config)
 
     # ── transcript ────────────────────────────────────────────────────────────
-    def _say(self, text: str) -> None:
-        self.conversation.transcript.append({"role": "assistant", "text": text})
+    def _say(self, text: str, by_tool: Optional[str] = None) -> None:
+        line: Dict[str, Any] = {"role": "assistant", "text": text}
+        if by_tool:
+            line["spoken_by"] = by_tool  # the tool's own words, not the model's
+        self.conversation.transcript.append(line)
         self.agent_messages.append({"role": "assistant", "content": text})
 
     def _hear(self, text: str) -> None:
@@ -201,9 +204,10 @@ class Simulation:
         )
 
     # ── the agent ─────────────────────────────────────────────────────────────
-    async def _run_tool(self, call: Dict[str, Any]) -> Optional[str]:
-        """Run one tool call. Returns text to speak right away (a "say"
-        reply or end_call's farewell), else None for another LLM round."""
+    async def _run_tool(self, call: Dict[str, Any]) -> Optional[Tuple[str, Optional[str]]]:
+        """Run one tool call. Returns what to speak right away and the tool
+        that wrote it (a "say" reply; None for end_call's farewell, which the
+        model wrote), else None for another LLM round."""
         function = call.get("function") or {}
         name, args = function.get("name", ""), _arguments(function.get("arguments"))
         call_id = call.get("id") or f"call_{len(self.conversation.tool_calls)}"
@@ -218,7 +222,7 @@ class Simulation:
                 return None
             self._tool_result(call_id, name, args, {"ended": True}, ok=True)
             self.conversation.ended_by = "end_call"
-            return str(args.get("farewell") or "Goodbye!")
+            return str(args.get("farewell") or "Goodbye!"), None
 
         tool = next((t for t in self.config.tools if t.name == name and t.enabled), None)
         if tool is None:
@@ -231,7 +235,7 @@ class Simulation:
         result, meta = await call_webhook(tool, args, self.call, transport=self.tool_transport)
         self._tool_result(call_id, name, args, result, ok=meta["ok"])
         say = result.get("say") if meta["ok"] and isinstance(result, dict) else None
-        return say.strip() if isinstance(say, str) and say.strip() else None
+        return (say.strip(), name) if isinstance(say, str) and say.strip() else None
 
     def _tool_result(self, call_id: str, name: str, args: Dict[str, Any], result: Dict[str, Any], ok: bool) -> None:
         self.conversation.tool_calls.append(ToolCall(name, args, result, ok))
@@ -272,7 +276,7 @@ class Simulation:
             for call in reply.tool_calls:
                 spoken_now = await self._run_tool(call) or spoken_now
             if spoken_now:
-                self._say(spoken_now)
+                self._say(*spoken_now)
                 return
 
     # ── the call ──────────────────────────────────────────────────────────────
