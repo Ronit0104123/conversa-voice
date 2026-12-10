@@ -7,6 +7,7 @@ voice test is an easier test of hearing and turn-taking than a real call.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import zlib
 from typing import Optional
@@ -21,6 +22,7 @@ from app.config import get_secrets
 
 RATE = 16000
 OPENAI_RATE = 24000
+RATE_LIMIT_WAITS = (5.0, 15.0, 30.0)
 OPENAI_VOICES = ["alloy", "ash", "coral", "sage", "verse", "ballad"]
 OPENAI_STYLE = (
     "You are an ordinary person from India on a phone call. Speak naturally and casually, "
@@ -48,18 +50,28 @@ def pick_voice(seed: str, avoid: Optional[str] = None) -> str:
 
 
 async def _azure(text: str, voice: str, client: httpx.AsyncClient) -> bytes:
-    region = os.getenv("AZURE_SPEECH_REGION") or "centralindia"
     ssml = f"<speak version='1.0' xml:lang='hi-IN'><voice name='{voice}'>{escape(text)}</voice></speak>"
-    r = await client.post(
-        f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
-        content=ssml.encode(),
-        headers={
-            "Ocp-Apim-Subscription-Key": get_secrets().key_for("azure") or "",
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": "raw-16khz-16bit-mono-pcm",
-            "User-Agent": "conversa-voice-tests",
-        },
-    )
+    return await azure_ssml(ssml, client)
+
+
+async def azure_ssml(ssml: str, client: httpx.AsyncClient) -> bytes:
+    """An SSML document spoken by Azure, as 16-bit mono PCM at 16 kHz. Waits
+    out rate limits (the free tier allows 20 requests a minute)."""
+    region = os.getenv("AZURE_SPEECH_REGION") or "centralindia"
+    for wait in (*RATE_LIMIT_WAITS, None):
+        r = await client.post(
+            f"https://{region}.tts.speech.microsoft.com/cognitiveservices/v1",
+            content=ssml.encode(),
+            headers={
+                "Ocp-Apim-Subscription-Key": get_secrets().key_for("azure") or "",
+                "Content-Type": "application/ssml+xml",
+                "X-Microsoft-OutputFormat": "raw-16khz-16bit-mono-pcm",
+                "User-Agent": "conversa-voice-tests",
+            },
+        )
+        if r.status_code != 429 or wait is None:
+            break
+        await asyncio.sleep(float(r.headers.get("Retry-After") or wait))
     if r.status_code != 200:
         raise SpeechUnavailable(f"Azure TTS returned HTTP {r.status_code}")
     return r.content
