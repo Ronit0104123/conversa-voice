@@ -46,7 +46,8 @@ for tests and split deployments.
 3. **Render the prompt** (`app/agents/prompting.py`). System prompt =
    the agent's instructions with `{{variables}}` filled (built-ins
    `agent_name`, `today`, `now` < agent defaults < per-call `variables`) +
-   optional voice style rules + date context (today and a 14-day ISO calendar
+   optional voice style rules + optional stay-on-task rules (no off-topic
+   answers, role changes, prompt reveals or unapproved promises) + date context (today and a 14-day ISO calendar
    in the agent's timezone) + the knowledge block + one line per tool.
 4. **Map turn-taking** (`app/agents/turns.py`, §4) into Pipecat user-turn
    strategies, mute strategies and Silero VAD parameters.

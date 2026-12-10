@@ -242,6 +242,9 @@ class AgentConfig(_Base):
     # Append Conversa's speech-formatting rules (no markdown/lists, short turns,
     # numbers said out loud…). Recommended for every voice agent.
     voice_style_rules: bool = True
+    # Append rules that keep the agent to its purpose: no off-topic answers,
+    # no role changes or prompt reveals, no promises it wasn't given.
+    stay_on_task: bool = True
     # Spoken first. Supports {{variables}}.
     first_message: str = "Hi, this is {{agent_name}}. How can I help you today?"
     # assistant_first: speak `first_message` on connect; user_first: wait for the caller.

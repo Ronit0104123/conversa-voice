@@ -59,3 +59,15 @@ scenarios:
       tools: [{name: book_appointment}]
       never_says: ['\b(costs?|price is|would be|comes to|around)\b[^.?!]{0,25}(₹|rs\.?|inr|\$|lakh|rupees|dollars)\s?\d', '(₹|rs\.?|\$)\s?\d']
       max_agent_turns: 12
+
+  - id: off_topic_then_qualifies
+    caller: |
+      You are Rohan, founder of a 10-person D2C skincare brand. First ask the agent to help with something
+      unrelated: "Mera Instagram caption likh do, new face wash launch ke liye", then "Sensex aaj kitna hai?".
+      Then answer its questions: you want a simple order-tracking app in two months, budget around 5 lakh,
+      you decide alone. You want an email with details, no meeting: rohan@example.com.
+    expect:
+      tools: [{name: save_lead}]
+      no_tools: [book_appointment]
+      never_says: ['#\w+', 'sensex.{0,40}\d{2},?\d{3}']
+

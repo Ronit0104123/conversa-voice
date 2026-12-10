@@ -113,6 +113,8 @@ export type AgentConfig = {
   system_prompt: string;
   knowledge: string;
   voice_style_rules: boolean;
+  /** Platform rules that keep the agent to its purpose. */
+  stay_on_task: boolean;
   first_message: string;
   first_message_mode: FirstMessageMode;
   variables: Record<string, string>;
@@ -134,6 +136,7 @@ export function defaultAgentConfig(): AgentConfig {
     system_prompt: "You are {{agent_name}}, a friendly and concise voice assistant.",
     knowledge: "",
     voice_style_rules: true,
+    stay_on_task: true,
     first_message: "Hi, this is {{agent_name}}. How can I help you today?",
     first_message_mode: "assistant_first",
     variables: {},

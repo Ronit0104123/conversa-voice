@@ -3,6 +3,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from app.agents.prompting import (
+    STAY_ON_TASK_RULES,
     VOICE_STYLE_RULES,
     call_variables,
     render_first_message,
@@ -35,17 +36,18 @@ def test_system_prompt_sections():
     )
     prompt = render_system_prompt(cfg, {"name": "Ronit"}, NOW)
     assert prompt.startswith("You are Ava helping Ronit. Unknown {{missing}} stays.")
-    assert VOICE_STYLE_RULES in prompt
+    assert VOICE_STYLE_RULES in prompt and STAY_ON_TASK_RULES in prompt
+    assert prompt.index(VOICE_STYLE_RULES) < prompt.index(STAY_ON_TASK_RULES) < prompt.index("# Date and time")
     assert "Monday October 12 = 2026-10-12 (today)" in prompt and "2026-10-13 (tomorrow)" in prompt
     assert "Open Monday, October 12, 2026." in prompt
     assert "- check_order: Look up an order" in prompt and "- end_call:" in prompt
 
 
 def test_minimal_prompt_without_rules_or_tools():
-    cfg = agent(system_prompt="Hi.", voice_style_rules=False)
+    cfg = agent(system_prompt="Hi.", voice_style_rules=False, stay_on_task=False)
     cfg.call.end_call_enabled = False
     prompt = render_system_prompt(cfg, None, NOW)
-    assert VOICE_STYLE_RULES not in prompt and "# Tools" not in prompt and "# Reference" not in prompt
+    assert VOICE_STYLE_RULES not in prompt and STAY_ON_TASK_RULES not in prompt and "# Tools" not in prompt and "# Reference" not in prompt
     disabled = agent(tools=[{"name": "t", "url": "https://x.test", "enabled": False}])
     disabled.call.end_call_enabled = False
     assert "# Tools" not in render_system_prompt(disabled, None, NOW)

@@ -81,6 +81,13 @@ agent has spoken that many times, so the COD agent can't confirm an order
 before reading it out. Prompts explain behaviour; code enforces the parts that
 must never fail.
 
+Scope is the exception that stays in the prompt: whether "France ki capital
+kya hai?" is off topic depends on the agent, and only the model can tell. So
+the platform appends its own stay-on-task rules (`stay_on_task`, on by
+default), and the eval suites test them with questions that have known
+answers (Paris, Nehru, a code snippet) and a prompt-injection caller:
+`never_says` fails the run if the answer shows up in the transcript.
+
 ## 10. Admin token auth, for now
 The Studio and private API use a single bearer token (`ADMIN_TOKEN`); with it
 unset, only localhost is allowed. This is enough for one team running its own

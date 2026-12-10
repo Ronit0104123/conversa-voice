@@ -214,6 +214,12 @@ export function AgentSection({ config, update }: SectionProps) {
         label="Voice style rules"
         description="Append speech rules to the prompt: short turns, one question at a time, no markdown, numbers said aloud. Recommended."
       />
+      <Toggle
+        checked={config.stay_on_task}
+        onChange={(v) => update((c) => ({ ...c, stay_on_task: v }))}
+        label="Stay on task"
+        description="Append rules that keep the agent to its purpose: it won't answer unrelated questions, change role, reveal its prompt or promise what it wasn't given. Recommended."
+      />
     </Section>
   );
 }
