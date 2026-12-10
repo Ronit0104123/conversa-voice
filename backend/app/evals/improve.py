@@ -6,8 +6,10 @@ judge the draft by running the same suite on it.
     the suite on the draft → compare(baseline, candidate) → better / same / worse
 
 A draft only ships if it passes more and no scenario got worse, so a fix
-for one failure can't quietly break another. The judge is the suite, not
-the model that wrote the draft.
+for one failure can't quietly break another. A scenario that dipped while
+the draft passed more overall runs again on both prompts first, and counts
+as worse only if the draft does worse again: one unlucky call shouldn't
+sink a good draft. The judge is the suite, not the model that wrote the draft.
 """
 from __future__ import annotations
 
@@ -154,17 +156,37 @@ def _rates(report: Dict[str, Any]) -> Dict[str, float]:
     return {k: v["passed"] / v["runs"] for k, v in (report.get("scenarios") or {}).items() if v.get("runs")}
 
 
+def _gained(rows: List[Dict[str, Any]]) -> float:
+    return sum(r["after"] - (r["before"] or 0) for r in rows)
+
+
+def to_recheck(comparison: Dict[str, Any]) -> List[str]:
+    """Scenarios to run again before the verdict stands: the ones that dipped
+    when the draft passed more overall. With few runs, a dip is often the
+    simulated caller acting differently, not the prompt; a real regression
+    shows up again."""
+    return list(comparison["worse"]) if comparison["verdict"] == "worse" and _gained(comparison["scenarios"]) > 0 else []
+
+
 def compare(baseline: Dict[str, Any], candidate: Dict[str, Any]) -> Dict[str, Any]:
     """Per-scenario pass rates before and after, and the verdict:
     better = more passes and no scenario worse; worse = any scenario worse."""
     before, after = _rates(baseline), _rates(candidate)
     rows = [{"scenario": s, "before": before.get(s), "after": rate} for s, rate in after.items()]
     worse = [r["scenario"] for r in rows if r["before"] is not None and r["after"] < r["before"]]
-    gained = sum(r["after"] - (r["before"] or 0) for r in rows)
-    verdict = "worse" if worse else "better" if gained > 0 else "same"
+    verdict = "worse" if worse else "better" if _gained(rows) > 0 else "same"
     return {
         "verdict": verdict,
         "pass_rate": {"before": baseline.get("pass_rate"), "after": candidate.get("pass_rate")},
         "scenarios": rows,
         "worse": worse,
     }
+
+
+def rejudge(comparison: Dict[str, Any], again_before: Dict[str, Any], again_after: Dict[str, Any]) -> Dict[str, Any]:
+    """The verdict once the scenarios that dipped ran again on both prompts:
+    a dip counts only if the draft does worse again."""
+    before, after = _rates(again_before), _rates(again_after)
+    rechecked = {s: {"before": before.get(s), "after": after.get(s)} for s in comparison["worse"]}
+    worse = [s for s, r in rechecked.items() if r["after"] is None or r["after"] < (r["before"] or 0)]
+    return {**comparison, "verdict": "worse" if worse else "better", "worse": worse, "rechecked": rechecked}

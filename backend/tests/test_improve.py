@@ -4,7 +4,7 @@ import pytest
 
 from app import llm
 from app.agents.templates import get_template
-from app.evals.improve import ProposalError, brief, check_draft, compare, failed_calls, propose, transcript_text
+from app.evals.improve import ProposalError, brief, check_draft, compare, failed_calls, propose, rejudge, to_recheck, transcript_text
 from app.evals.scenarios import parse_suite
 
 COD = get_template("cod_confirmation")["config"]
@@ -100,3 +100,21 @@ def test_the_gate():
     assert worse["verdict"] == "worse" and worse["worse"] == ["a"]
     new = compare(report(a=2), report(a=2, c=1))  # a scenario added since the baseline
     assert new["verdict"] == "better" and {"scenario": "c", "before": None, "after": 0.5} in new["scenarios"]
+
+
+def test_a_dip_must_happen_again_to_count():
+    def report(**rates):
+        return {"pass_rate": None, "scenarios": {k: {"passed": p, "runs": 2} for k, p in rates.items()}}
+
+    dipped = compare(report(a=2, b=0, c=0), report(a=1, b=2, c=2))  # a dipped, the rest got much better
+    assert dipped["verdict"] == "worse" and to_recheck(dipped) == ["a"]
+    traded = compare(report(a=2, b=0), report(a=0, b=2))  # no gain overall: nothing to give the benefit of the doubt
+    assert to_recheck(traded) == []
+    assert to_recheck(compare(report(a=0), report(a=2))) == []
+
+    chance = rejudge(dipped, report(a=1), report(a=2))  # run again, the draft did as well
+    assert chance["verdict"] == "better" and chance["worse"] == []
+    assert chance["rechecked"] == {"a": {"before": 0.5, "after": 1.0}} and chance["scenarios"] == dipped["scenarios"]
+    real = rejudge(dipped, report(a=2), report(a=1))
+    assert real["verdict"] == "worse" and real["worse"] == ["a"]
+    assert rejudge(dipped, report(a=2), report())["verdict"] == "worse"  # no result again is no evidence

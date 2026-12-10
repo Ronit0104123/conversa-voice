@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set
+from typing import Any, Awaitable, Callable, Dict, List, Literal, Optional, Set, Tuple
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException
@@ -171,9 +171,13 @@ class RunBody(BaseModel):
     mode: Mode = "text"
 
 
-async def _simulate(run_id: str, agent, suite: Suite, config: AgentConfig, runs: int, only: Optional[List[str]], mode: Mode) -> Dict[str, Any]:
-    """Run the suite on `config` (the agent's, or a draft), recording progress on the run."""
-    done = passed = 0
+async def _simulate(
+    run_id: str, agent, suite: Suite, config: AgentConfig, runs: int, only: Optional[List[str]], mode: Mode,
+    counted: Tuple[int, int] = (0, 0),
+) -> Dict[str, Any]:
+    """Run the suite on `config` (the agent's, or a draft), recording progress
+    on the run; `counted` is the calls already done and passed on it."""
+    done, passed = counted
 
     async def tick(result: RunResult) -> None:
         nonlocal done, passed
@@ -288,12 +292,34 @@ async def improve_prompt(run_id: str):
         await EvalRunRepo.update(candidate_id, phase="testing", candidate=draft)
         config = agent.config.model_copy(update={"system_prompt": proposal.system_prompt}, deep=True)
         report = await _simulate(candidate_id, agent, suite, config, runs, only, mode)
-        return {"pass_rate": report["pass_rate"], "report": report, "comparison": improve.compare(base["report"], report)}
+        comparison = improve.compare(base["report"], report)
+        recheck = improve.to_recheck(comparison)
+        if recheck:
+            comparison = await _recheck(candidate_id, agent, suite, config, runs, recheck, mode, comparison)
+        return {"pass_rate": report["pass_rate"], "report": report, "comparison": comparison}
 
     return await _launch(
         agent_id, version, _total(suite, runs, only), work,
         kind="candidate", mode=mode, phase="drafting", baseline_run_id=run_id, runs=runs, only=only,
     )
+
+
+async def _recheck(
+    run_id: str, agent, suite: Suite, draft: AgentConfig, runs: int, scenarios: List[str], mode: Mode,
+    comparison: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Run the scenarios that dipped again on the current prompt and on the
+    draft, and judge again: the dip counts only if it happens again."""
+    run = await EvalRunRepo.get(run_id) or {}
+    progress = run.get("progress") or {}
+    done, passed = progress.get("done", 0), progress.get("passed", 0)
+    extra = 2 * runs * sum(1 for s in suite.scenarios if s.id in scenarios)
+    await EvalRunRepo.update(run_id, phase="rechecking", **{"progress.total": progress.get("total", 0) + extra})
+    again_before = await _simulate(run_id, agent, suite, agent.config, runs, scenarios, mode, (done, passed))
+    stats = again_before["scenarios"].values()
+    counted = (done + sum(s["runs"] for s in stats), passed + sum(s["passed"] for s in stats))
+    again_after = await _simulate(run_id, agent, suite, draft, runs, scenarios, mode, counted)
+    return improve.rejudge(comparison, again_before, again_after)
 
 
 @router.post("/evals/runs/{run_id}/apply", dependencies=admin)

@@ -587,6 +587,11 @@ The draft is then judged by the suite, not by the model that wrote it: the
 same scenarios run on it, with the same repeats, as a "candidate" run, and
 each scenario's pass rate is compared with the run it came from. **better**
 means more passes and no scenario worse; any scenario worse is **worse**.
+When the draft passes more overall but a scenario dipped, that scenario runs
+again on both the current prompt and the draft (phase "rechecking") before
+the verdict stands, and it counts as worse only if the draft does worse
+again. With a few runs per scenario, one call where the simulated caller
+behaved differently can look like a regression; a real one shows up again.
 Only a better draft can be applied (`POST /evals/runs/{id}/apply`), and only
 while the agent is still on the version the run tested. With one run per
 scenario a single lucky pass can look like a gain, so 3× runs make the

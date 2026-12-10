@@ -181,6 +181,55 @@ async def test_a_draft_that_fixes_failures_can_be_applied(client, monkeypatch):
     assert stale.status_code == 409 and "v1 → v2" in stale.json()["detail"]
 
 
+def slipping(slips: int):
+    """`improving`, except the draft's first `slips` calls with the polite
+    caller say "paris": a fault that shows up only some of the time."""
+    left = slips
+
+    async def chat(messages, **kwargs) -> llm.ChatResult:
+        nonlocal left
+        system = messages[0]["content"]
+        if "role-playing" in system and "politely" in system:
+            spoke = any(m["role"] == "assistant" for m in messages)  # one line, so one reply a call
+            return llm.ChatResult(message={"content": "[HANGUP]" if spoke else "haan ji, politely"}, latency_ms=1)
+        heard = messages[-1]["content"] if messages[-1]["role"] == "user" else ""
+        if RULE in system and "politely" in heard and left:
+            left -= 1
+            return llm.ChatResult(message={"content": "paris, जी हाँ।"}, latency_ms=50)
+        return await improving(messages, **kwargs)
+
+    return chat
+
+
+async def test_a_dip_is_run_again_before_it_sinks_a_draft(client, monkeypatch):
+    agent_id = await _agent(client, template_id="cod_confirmation")
+    three = suite_yaml(agent_id).replace("You agree.", "You agree politely.", 1) + """  - id: stricter
+    caller: You agree.
+    expect: {never_says: ['ठीक']}
+"""
+    await client.put(f"/api/agents/{agent_id}/evals/suite", json={"yaml": three})
+    base = (await client.post(f"/api/agents/{agent_id}/evals/runs", json={})).json()
+    await _finish()
+
+    async def draft(slips: int) -> dict:
+        monkeypatch.setattr(evals_api, "chat_fn", slipping(slips))
+        r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+        await _finish()
+        return (await client.get(f"/api/evals/runs/{r.json()['id']}")).json()
+
+    chance = await draft(1)  # polite slips once, then passes when run again
+    assert chance["phase"] == "rechecking" and chance["progress"] == {"done": 5, "passed": 4, "total": 5}
+    comparison = chance["comparison"]
+    assert comparison["verdict"] == "better" and comparison["rechecked"] == {"polite": {"before": 1.0, "after": 1.0}}
+    assert {"scenario": "polite", "before": 1.0, "after": 0.0} in comparison["scenarios"]
+
+    real = await draft(2)  # polite slips again on the second try
+    assert real["comparison"]["verdict"] == "worse" and real["comparison"]["worse"] == ["polite"]
+    assert real["comparison"]["rechecked"] == {"polite": {"before": 1.0, "after": 0.0}}
+    assert (await client.post(f"/api/evals/runs/{real['id']}/apply")).status_code == 409
+    assert (await client.post(f"/api/evals/runs/{chance['id']}/apply")).status_code == 200
+
+
 async def test_drafts_are_gated(client, monkeypatch):
     agent_id, base = await _baseline(client)  # the plain script: drafts change nothing it says
 

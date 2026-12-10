@@ -184,7 +184,10 @@ a better model can replace it on evidence.
 An LLM can rewrite a prompt from failures in seconds, and it will always
 sound sure it fixed them. So the draft never ships on its say-so: the same
 scenarios run on it, and it can be applied only if it passes more with no
-scenario worse. The drafting model is told to fix causes, not tests (no
+scenario worse. A dip in one scenario while the draft gains overall is run
+again on both prompts and counts only if it happens again: the case study
+lost two good drafts to a single unlucky simulated call before this. The
+drafting model is told to fix causes, not tests (no
 scenario ids or caller names in the prompt), to keep every `{{variable}}`,
 and to leave failures that come from the test or a tool alone. It's a
 stronger model than the agents run on (gpt-4.1), since it's one call per

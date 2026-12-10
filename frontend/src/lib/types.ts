@@ -607,6 +607,8 @@ export type EvalComparison = {
   pass_rate: { before: number | null; after: number | null };
   scenarios: { scenario: string; before: number | null; after: number }[];
   worse: string[];
+  /** Scenarios that dipped while the draft passed more overall, and their pass rates when run again on both prompts. */
+  rechecked?: Record<string, { before: number | null; after: number | null }>;
 };
 
 export type EvalRun = {
@@ -625,7 +627,7 @@ export type EvalRun = {
   report?: EvalReport;
   error?: string;
   /** Candidate runs: a draft prompt tested on the baseline run's scenarios. */
-  phase?: "drafting" | "testing";
+  phase?: "drafting" | "testing" | "rechecking";
   baseline_run_id?: string;
   candidate?: EvalDraft;
   comparison?: EvalComparison;

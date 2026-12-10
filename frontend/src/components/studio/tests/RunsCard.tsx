@@ -24,7 +24,7 @@ function Progress({ run }: { run: EvalRun }) {
       <p className="text-[13px] text-muted">
         {run.phase === "drafting"
           ? "Drafting a revised prompt from the failures…"
-          : `${run.kind === "candidate" ? "Testing the draft. " : ""}Simulated call ${Math.min(done + 1, total)} of ${total}, ${passed} passed so far`}
+          : `${run.phase === "rechecking" ? "Some scenarios dipped: running them again on both prompts. " : run.kind === "candidate" ? "Testing the draft. " : ""}Simulated call ${Math.min(done + 1, total)} of ${total}, ${passed} passed so far`}
       </p>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line-2">
         <div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />

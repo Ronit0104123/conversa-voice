@@ -79,6 +79,12 @@ export function DraftView({ run }: { run: EvalRun }) {
             <p className="mt-0.5 text-muted">
               {VERDICT[comparison.verdict].text} {comparison.worse.join(", ")}
             </p>
+            {Object.entries(comparison.rechecked ?? {}).map(([scenario, again]) => (
+              <p key={scenario} className="mt-0.5 text-[12px] text-faint">
+                {scenario} dipped, so it ran again on both prompts: {pct(again.before)} → {pct(again.after)}.{" "}
+                {again.after != null && again.after >= (again.before ?? 0) ? "It didn't happen again, so it counts as chance." : "It happened again."}
+              </p>
+            ))}
           </div>
           {comparison.verdict === "better" ? (
             applied ? (
