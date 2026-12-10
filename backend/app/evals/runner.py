@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import statistics
 import time
 from dataclasses import asdict, dataclass, field
@@ -167,11 +168,16 @@ async def run_suite(
     chat_fn: ChatFn = llm.chat,
     caller_model: Optional[str] = None,
     on_result=None,
+    config: Optional[AgentConfig] = None,
+    agent_label: Optional[str] = None,
 ) -> SuiteReport:
-    config, agent_label = await resolve_config(suite)
+    """Run every scenario `runs` times. `config` overrides the suite's agent,
+    e.g. to test an unsaved prompt; `on_result` may be async."""
+    if config is None:
+        config, agent_label = await resolve_config(suite)
     report = SuiteReport(
         suite=suite.suite,
-        agent=agent_label,
+        agent=agent_label or "",
         model=f"{config.llm.provider}:{config.llm.model}",
     )
     scenarios = [s for s in suite.scenarios if not only or s.id in only]
@@ -190,8 +196,8 @@ async def run_suite(
                 transport=transport,
             )
         report.runs.append(result)
-        if on_result:
-            on_result(result)
+        if on_result and inspect.isawaitable(done := on_result(result)):
+            await done
 
     try:
         await asyncio.gather(*(one(s, r) for s in scenarios for r in range(1, (runs or suite.runs) + 1)))

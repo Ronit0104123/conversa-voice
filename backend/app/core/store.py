@@ -9,6 +9,8 @@ Collections, each document shaped like the thing it stores:
                     stage codes, outcome, full transcript, latency summary, usage
   copilot_chats   — one document per agent (`_id` is the agent id): the Studio
                     Copilot's conversation about that agent
+  eval_suites     — one per agent (`_id` is the agent id): its test suite as YAML
+  eval_runs       — one per suite run: progress, then every simulated call and check
 
 A call is written twice (created at start, saved at the end) plus coalesced
 checkpoints in between, never one write per transcript line.
@@ -75,6 +77,7 @@ async def _ensure_indexes(database: AsyncDatabase) -> None:
     await database.agent_versions.create_index([("agent_id", ASCENDING), ("version", DESCENDING)], unique=True)
     await database.calls.create_index([("started_at", DESCENDING)])
     await database.calls.create_index([("agent_id", ASCENDING), ("started_at", DESCENDING)])
+    await database.eval_runs.create_index([("agent_id", ASCENDING), ("started_at", DESCENDING)])
 
 
 async def _seed() -> None:

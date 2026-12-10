@@ -72,6 +72,7 @@ export function GuardedLink({
 const NAV = [
   { href: "/studio", label: "Agents", match: (p: string) => p === "/studio" || p.startsWith("/studio/agents") },
   { href: "/studio/calls", label: "Calls", match: (p: string) => p.startsWith("/studio/calls") },
+  { href: "/studio/tests", label: "Tests", match: (p: string) => p.startsWith("/studio/tests") },
   { href: "/studio/quality", label: "Quality", match: (p: string) => p.startsWith("/studio/quality") },
   { href: "/studio/review", label: "Review", match: (p: string) => p.startsWith("/studio/review") },
 ];

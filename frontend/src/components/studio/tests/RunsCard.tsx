@@ -1,0 +1,135 @@
+"use client";
+
+import { Play } from "lucide-react";
+import { useState } from "react";
+import { api } from "@/lib/api";
+import type { EvalRun } from "@/lib/types";
+import { cn } from "@/lib/utils";
+import { timeAgo } from "../format";
+import { Card } from "../quality/Card";
+import { useStudio } from "../StudioShell";
+import { Badge, buttonClass, ErrorNote, Segmented } from "../ui";
+import { RunDetail } from "./RunDetail";
+
+type Repeat = "1" | "3";
+
+export const passRate = (run: EvalRun) =>
+  run.status === "done" && run.pass_rate != null ? `${Math.round(run.pass_rate * 100)}%` : "–";
+
+function Progress({ run }: { run: EvalRun }) {
+  const { done, passed, total } = run.progress;
+  return (
+    <div className="mb-3">
+      <p className="text-[13px] text-muted">
+        Simulating call {Math.min(done + 1, total)} of {total}… {passed} passed so far
+      </p>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line-2">
+        <div className="h-full rounded-full bg-brand-600 transition-[width]" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      </div>
+    </div>
+  );
+}
+
+const STATUS_TONE = { done: "neutral", running: "info", failed: "danger", interrupted: "warn" } as const;
+
+export function RunsCard({
+  agentId,
+  runs,
+  canRun,
+  blocker,
+  onStarted,
+}: {
+  agentId: string;
+  runs: EvalRun[];
+  canRun: boolean;
+  blocker: string | null;
+  onStarted: (run: EvalRun) => void;
+}) {
+  const { handleError, readOnly } = useStudio();
+  const [repeat, setRepeat] = useState<Repeat>("1");
+  const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const running = runs.find((r) => r.status === "running");
+
+  const start = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      onStarted(await api<EvalRun>(`/api/agents/${encodeURIComponent(agentId)}/evals/runs`, { method: "POST", body: { runs: Number(repeat) } }));
+    } catch (e) {
+      setError(handleError(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <Card
+      title="Runs"
+      aside={
+        <div className="flex items-center gap-2">
+          <Segmented
+            label="Runs per scenario"
+            value={repeat}
+            onChange={setRepeat}
+            options={[
+              { value: "1", label: "1×", title: "Each scenario once: a quick check" },
+              { value: "3", label: "3×", title: "Each scenario three times: steadier, since the LLM varies" },
+            ]}
+          />
+          <button type="button" onClick={start} disabled={!canRun || readOnly || starting || !!running} className={cn(buttonClass.primary, "h-8 px-3 text-[12.5px]")}>
+            <Play size={13} />
+            Run tests
+          </button>
+        </div>
+      }
+    >
+      {error ? <ErrorNote className="mb-3">{error}</ErrorNote> : null}
+      {blocker ? <p className="mb-3 text-[13px] text-muted">{blocker}</p> : null}
+      {running ? <Progress run={running} /> : null}
+      {runs.length ? (
+        <div className="scrollbar-thin overflow-x-auto">
+          <table className="w-full min-w-[480px] text-left text-[13px]">
+            <thead className="text-[11.5px] text-faint">
+              <tr className="border-b border-line-2">
+                <th className="py-2 pr-3 font-medium">Started</th>
+                <th className="py-2 pr-3 font-medium">Version</th>
+                <th className="py-2 pr-3 font-medium">Calls</th>
+                <th className="py-2 pr-3 font-medium">Passed</th>
+                <th className="py-2 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody className="text-ink-2">
+              {runs.map((r) => (
+                <tr
+                  key={r.id}
+                  onClick={() => r.status === "done" || r.status === "failed" ? setSelected((s) => (s === r.id ? null : r.id)) : undefined}
+                  className={cn("cursor-pointer border-b border-line-2 last:border-0 hover:bg-wash", selected === r.id && "bg-wash")}
+                >
+                  <td className="py-2 pr-3">{timeAgo(r.started_at)}</td>
+                  <td className="py-2 pr-3 font-mono text-[12.5px]">
+                    v{r.agent_version}
+                    {r.kind === "candidate" ? <span className="text-faint"> + draft</span> : null}
+                  </td>
+                  <td className="py-2 pr-3 font-mono text-[12.5px]">{r.progress.total}</td>
+                  <td className="py-2 pr-3 font-mono text-[12.5px] text-ink">{passRate(r)}</td>
+                  <td className="py-2">
+                    <Badge tone={STATUS_TONE[r.status]}>{r.status}</Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-[13px] text-muted">No runs yet.</p>
+      )}
+      {selected ? (
+        <div className="mt-4">
+          <RunDetail key={selected} runId={selected} />
+        </div>
+      ) : null}
+    </Card>
+  );
+}

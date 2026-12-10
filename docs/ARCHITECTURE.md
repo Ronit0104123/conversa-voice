@@ -198,6 +198,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
 | 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
 | 👁 `GET /agents/{id}/asr` | the live transcripts (and Gemini's second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
+| 👁 `GET /agents/{id}/evals` · 🔒 `PUT /agents/{id}/evals/suite` · 🔒 `POST /agents/{id}/evals/suite/import` · 🔒 `POST /agents/{id}/evals/runs` · 👁 `GET /evals/runs/{run_id}` | the agent's test suite and recent runs; save the suite (YAML); start from a template's suite; run it in the background (`{runs, only}`); one run with every simulated call |
 | 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
@@ -509,14 +510,21 @@ Checks:
 - whether the call ended cleanly.
 
 Each run reports pass rate and LLM latency (p50, p95), and the full report, with
-every transcript, goes to `backend/data/evals/`. `--agent-provider` runs the
-same suite on another model, for comparing models; `--min-pass-rate` makes it
+every transcript, goes to `backend/data/evals/`. `--min-pass-rate` makes it
 usable in CI.
 
-Suites: [cod_confirmation.yaml](../backend/evals/cod_confirmation.yaml) (9
+In the Studio (Tests, [app/api/evals.py](../backend/app/api/evals.py)) each
+agent has its own suite, stored as YAML in `eval_suites`; an agent made from a
+template starts with that template's suite, pointed at the agent
+(`agent_id:`). A run goes in the background on the server, writing progress
+and then the full report to `eval_runs`; a run cut short by a restart shows
+as interrupted. One run per agent at a time, at most 5 repeats per scenario.
+
+Suites: [cod_confirmation.yaml](../backend/evals/cod_confirmation.yaml) (11
 scenarios: confirm, cancel, reschedule, address change, wrong person, busy, an
-English speaker, "I never ordered this", a caller offering an OTP) and
-[lead_qualification.yaml](../backend/evals/lead_qualification.yaml) (5).
+English speaker, "I never ordered this", a caller offering an OTP, off-topic
+questions, prompt injection) and
+[lead_qualification.yaml](../backend/evals/lead_qualification.yaml) (6).
 
 ## 12. Mock mode
 

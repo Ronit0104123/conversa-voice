@@ -16,6 +16,7 @@ and what the agent must do for the run to pass.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -72,7 +73,29 @@ class Suite(_Model):
         return self
 
 
-def load_suite(path: str | Path) -> Suite:
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+# Starter suites, one per template that has one (evals/<template id>.yaml).
+TEMPLATE_SUITES = Path(__file__).resolve().parents[2] / "evals"
+
+
+def parse_suite(text: str) -> Suite:
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict):
+        raise ValueError("a suite is a mapping with suite, scenarios and the rest")
     return Suite.model_validate(data)
+
+
+def load_suite(path: str | Path) -> Suite:
+    return parse_suite(Path(path).read_text(encoding="utf-8"))
+
+
+def template_suites() -> List[str]:
+    return sorted(p.stem for p in TEMPLATE_SUITES.glob("*.yaml"))
+
+
+def template_suite_for(template_id: str, agent_id: str) -> Optional[str]:
+    """A template's starter suite as YAML, pointed at the agent instead."""
+    path = TEMPLATE_SUITES / f"{template_id}.yaml"
+    if template_id not in template_suites():
+        return None
+    text = path.read_text(encoding="utf-8")
+    return re.sub(r"(?m)^template:.*$", f"agent_id: {agent_id}", text, count=1)

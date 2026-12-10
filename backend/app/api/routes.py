@@ -26,7 +26,7 @@ from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
 from app.agents.turn_models import available as available_turn_models
 from app.analysis import analyze_call
-from app.api import copilot, datasets, demo_tools, public, quality, recordings, review, tuning
+from app.api import copilot, datasets, demo_tools, evals, public, quality, recordings, review, tuning
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
 from app.config import get_app_config, get_models_config, stack_summary
 from app.core.store import CallRepo, Doc, init_db
@@ -229,6 +229,8 @@ async def create_agent(body: AgentCreate):
             raise HTTPException(status_code=422, detail=f"Unknown template: {body.template_id}")
         config = template["config"]
     agent = await AgentRepo.create(body.name.strip(), body.description, config=config)
+    if body.template_id and body.config is None:
+        await evals.import_template_suite(agent.id, body.template_id)  # its starter tests, if it has some
     return await _agent_detail(agent)
 
 
@@ -445,3 +447,4 @@ router.include_router(quality.router)
 router.include_router(review.router)
 router.include_router(datasets.router)
 router.include_router(tuning.router)
+router.include_router(evals.router)

@@ -95,7 +95,8 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
 - **Evals with a simulated caller.** An LLM plays the customer from a persona
   in YAML, the agent runs with its real prompt and real webhook tools, and
   checks assert which tools were called, the analysis result, turn count and
-  phrases it must never say. `make evals` runs the COD and lead suites.
+  phrases it must never say. Run them from the Studio's Tests page, or with
+  `make evals` for the COD and lead suites.
 - **Copilot.** A tool-calling LLM that creates and edits agents through the
   same operations as the editor. Its changes are validated against the schema
   and the voice list, so it can't save a voice that would crash a call. Opened on an agent, it works only on that agent and remembers its
@@ -138,6 +139,9 @@ Keys:
   per-turn latency live.
 - **Calls:** every call with its transcript, analysis, stage codes, latency per
   stage, usage and estimated cost.
+- **Tests:** each agent's suite of simulated callers (agents made from a
+  template start with its suite), runs in the background, and every simulated
+  call with the checks it failed.
 - **Quality:** flag rates per caller turn for each version, and turn
   settings replayed on the agent's recorded calls.
 - **Review:** flagged turns to listen to and answer, and the dataset downloads.

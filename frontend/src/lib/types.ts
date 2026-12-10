@@ -537,3 +537,78 @@ export type AgentAsr = {
   second_pass: AsrScore;
   suggestions: KeytermSuggestion[];
 };
+
+// ── Tests: eval suites and runs (app/api/evals.py) ───────────────────────────
+export type EvalExpectation = {
+  tools: { name: string; arguments: Record<string, unknown> }[];
+  no_tools: string[];
+  analysis: Record<string, unknown>;
+  max_agent_turns: number | null;
+  never_says: string[];
+  ends_call: boolean;
+};
+
+export type EvalScenario = {
+  id: string;
+  description: string;
+  caller: string;
+  variables: Record<string, string>;
+  expect: EvalExpectation;
+};
+
+export type EvalSuiteView = {
+  yaml: string;
+  updated_at: string | null;
+  suite?: string;
+  runs?: number;
+  max_turns?: number;
+  scenarios: EvalScenario[];
+  error?: string;
+};
+
+export type EvalCheck = { name: string; passed: boolean; detail: string };
+
+export type EvalSimulatedCall = {
+  scenario: string;
+  run: number;
+  passed: boolean;
+  checks: EvalCheck[];
+  ended_by: string;
+  agent_turns: number;
+  tool_calls: { name: string; arguments: Record<string, unknown>; ok: boolean }[];
+  transcript: { role: string; text?: string; data?: Record<string, unknown> }[];
+  seconds: number;
+  error: string | null;
+};
+
+export type EvalReport = {
+  suite: string;
+  agent: string;
+  model: string;
+  pass_rate: number;
+  llm_latency: { p50_ms: number | null; p95_ms: number | null };
+  scenarios: Record<string, { passed: number; runs: number; avg_agent_turns: number }>;
+  runs?: EvalSimulatedCall[];
+};
+
+export type EvalRun = {
+  id: string;
+  agent_id: string;
+  agent_version: number;
+  kind: "suite" | "candidate";
+  status: "running" | "done" | "failed" | "interrupted";
+  progress: { done: number; passed: number; total: number };
+  runs: number;
+  started_at: string;
+  finished_at?: string;
+  pass_rate?: number;
+  report?: EvalReport;
+  error?: string;
+};
+
+export type AgentEvals = {
+  suite: EvalSuiteView | null;
+  templates: string[];
+  runs: EvalRun[];
+  llm_ready: boolean;
+};
