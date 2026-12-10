@@ -66,6 +66,5 @@ async def reserve_table(request: Request):
         "confirmation": code,
         "starts_at": when.isoformat(),
         "party_size": party,
-        "spoken": f"{table}, confirmation code {code}",
-        "say": f"Done, {table}. Your confirmation code is {common.say_code(code)}. Anything else?",
+        "spoken": f"{table}, confirmation code {common.say_code(code)}",  # no fixed "say": see appointments
     }

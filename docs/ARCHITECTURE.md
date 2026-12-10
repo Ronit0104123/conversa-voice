@@ -113,6 +113,11 @@ as the result; a non-JSON body is wrapped as `{"result": "<text>"}`; failures
 return an error object so the model can apologise or retry. The caller is
 muted during tool calls when `mute_during_tool_calls` is on.
 
+A response with a `say` string is spoken as is and skips the second LLM round
+(about a second saved). The built-in demo tools don't use it: callers switch
+between Hindi and English, and a fixed English line reached Hindi callers
+unchanged, so the model words those replies.
+
 While a tool runs, `ToolFiller` (`app/agent/fillers.py`) keeps the line from
 going dead:
 - A tool's own `speak_on_start` is said as the request starts.
@@ -137,7 +142,8 @@ Built-in demo endpoints (`/api/demo-tools/check_availability`,
 `book_appointment`, `save_lead`, `reserve_table`, `update_order`) back the
 templates and the demo agent, so tool calling works before you have your own
 API. They are in-memory and deterministic, one module per domain under
-`app/api/demo_tools/`.
+`app/api/demo_tools/`. Calendars and table bookings are kept per call, so
+test calls running side by side don't take each other's slots.
 
 ### Post-call webhook
 

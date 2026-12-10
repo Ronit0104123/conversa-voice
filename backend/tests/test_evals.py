@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import httpx
 import pytest
 
 from app import llm
@@ -131,15 +132,17 @@ async def test_end_call_is_refused_until_the_caller_is_done(transport):
     assert convo.ended_by == "end_call"
 
 
-async def test_say_replies_skip_the_second_llm_round(transport):
+async def test_say_replies_skip_the_second_llm_round():
+    # Your own webhook may word the reply itself ("say"); the demo tools don't.
     config = get_template("appointment_booking")["config"]
+    webhook = httpx.MockTransport(lambda request: httpx.Response(200, json={"slots": [], "say": "Monday सुबह दस बजे खाली है, चलेगा?"}))
     script = ScriptedLLM(
         agent=[[tool_call("check_availability", time_of_day="morning")]],
         caller=["I'd like a haircut, any morning", "[HANGUP]"],
     )
-    convo = await Simulation(config, "x", chat_fn=script, tool_transport=transport).run()
+    convo = await Simulation(config, "x", chat_fn=script, tool_transport=webhook).run()
     assert script.agent_calls == 1
-    assert convo.agent_lines()[-1].startswith("I have ")  # the endpoint's "say", spoken as-is
+    assert convo.agent_lines()[-1] == "Monday सुबह दस बजे खाली है, चलेगा?"  # spoken as is
     assert convo.ended_by == "caller_hangup"
     # The prompt loop is told the model didn't write that line.
     said = next(line for line in convo.transcript if line.get("spoken_by"))

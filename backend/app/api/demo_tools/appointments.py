@@ -1,5 +1,9 @@
 """Demo appointment calendar: weekdays, hourly slots from 9 AM to 5 PM.
-Each call has a calendar of its own (common.PerCall)."""
+Each call has a calendar of its own (common.PerCall).
+
+No "say" in the responses: callers speak Hindi, English or a mix, and a
+fixed English line ("I have Monday at 10 AM…") reached Hindi callers as is.
+The model words the reply in the caller's language from `spoken`."""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
@@ -98,9 +102,6 @@ async def check_availability(request: Request):
                 + ("" if part == "any" else f" in the {part}")
                 + "; these are the next openings."
             )
-        options = " or ".join(common.spoken(s) for s in slots)
-        prefix = f"{common.spoken_day(requested)} is full, but " if moved else ""
-        result["say"] = f"{prefix}I have {options}. {'Which works better?' if len(slots) > 1 else 'Does that work?'}"
         return result
     return {"slots": [], "note": "No openings in the next two weeks."}
 
@@ -136,6 +137,5 @@ async def book_appointment(request: Request):
         "confirmation": code,
         "starts_at": dt.isoformat(),
         "minutes": SLOT_MINUTES,
-        "spoken": f"{common.spoken(dt)}, confirmation code {code}",
-        "say": f"You're booked for {common.spoken(dt)}. Your confirmation code is {common.say_code(code)}. Anything else?",
+        "spoken": f"{common.spoken(dt)}, confirmation code {common.say_code(code)}",
     }
