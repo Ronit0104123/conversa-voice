@@ -15,7 +15,8 @@ SEATINGS = ((time(12, 0), time(14, 30)), (time(18, 0), time(22, 0)))
 TABLES_PER_SLOT = 4
 MAX_PARTY = 12
 
-reservations: Dict[str, List[Dict[str, Any]]] = {}  # "YYYY-MM-DDTHH:MM" → reservations
+Book = Dict[str, List[Dict[str, Any]]]  # "YYYY-MM-DDTHH:MM" → reservations
+reservations: common.PerCall[Book] = common.PerCall(dict)  # a book per call
 
 
 def reset() -> None:
@@ -31,7 +32,8 @@ def _party_size(args: Dict[str, Any]) -> int:
 
 @router.post("/reserve_table")
 async def reserve_table(request: Request):
-    args = await common.arguments(request)
+    body = await common.read_body(request)
+    args = common.arguments_of(body)
     name = common.text(args, "name")
     day = common.parse_date(common.text(args, "date"))
     at = common.parse_time(common.text(args, "time"))
@@ -53,7 +55,7 @@ async def reserve_table(request: Request):
         return common.error("closed", "We seat lunch from 12 to 2:30 PM and dinner from 6 to 10 PM.")
 
     key = when.strftime("%Y-%m-%dT%H:%M")
-    booked = reservations.setdefault(key, [])
+    booked = reservations.of(common.call_id(body)).setdefault(key, [])
     if len(booked) >= TABLES_PER_SLOT:
         return common.error("fully_booked", "No tables left at that time. Offer half an hour earlier or later.")
     code = common.confirmation_code("TBL", key, name, str(party))

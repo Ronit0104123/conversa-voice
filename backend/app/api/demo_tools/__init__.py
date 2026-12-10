@@ -3,7 +3,8 @@ Built-in demo tool endpoints (public): the webhooks the templates and the demo
 agent call, so tool calling works in a test call before you have a backend.
 
 Each module is a tiny fake backend with in-memory state (a restart clears it)
-in Asia/Kolkata time. Bad input never raises; it returns {"error", "message"}
+in Asia/Kolkata time. Calendars and table bookings are kept per call, so test
+calls running side by side don't take each other's slots. Bad input never raises; it returns {"error", "message"}
 with a short message the LLM can relay.
 """
 from __future__ import annotations

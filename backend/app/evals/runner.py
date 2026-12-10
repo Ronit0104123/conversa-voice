@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import statistics
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
@@ -116,7 +117,7 @@ async def run_scenario(
         chat_fn=chat_fn,
         caller_model=caller_model,
         tool_transport=transport,
-        call_id=f"eval-{scenario.id}-{run}",
+        call_id=f"eval-{scenario.id}-{run}-{uuid.uuid4().hex[:8]}",  # its own demo calendar
     )
     convo = await sim.run()
     analysis = None

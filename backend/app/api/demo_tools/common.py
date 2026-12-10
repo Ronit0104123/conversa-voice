@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import re
 import zlib
+from collections import OrderedDict
 from datetime import date, datetime, time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Generic, Optional, TypeVar
 from zoneinfo import ZoneInfo
 
 from fastapi import Request
@@ -26,12 +27,46 @@ async def read_body(request: Request) -> Dict[str, Any]:
     return body if isinstance(body, dict) else {}
 
 
-async def arguments(request: Request) -> Dict[str, Any]:
+def arguments_of(body: Dict[str, Any]) -> Dict[str, Any]:
     """Tool arguments from the runtime's webhook body, or a bare JSON object
     (curl); {} for anything else."""
-    body = await read_body(request)
     args = body.get("arguments", body)
     return args if isinstance(args, dict) else {}
+
+
+async def arguments(request: Request) -> Dict[str, Any]:
+    return arguments_of(await read_body(request))
+
+
+def call_id(body: Dict[str, Any]) -> str:
+    """The id of the call the tool runs in ("" for a bare curl request)."""
+    call = body.get("call")
+    return str(call.get("id") or "") if isinstance(call, dict) else ""
+
+
+State = TypeVar("State")
+MAX_CALLS = 500  # calls whose demo state is kept; the oldest go first
+
+
+class PerCall(Generic[State]):
+    """Demo state kept apart for each call: one caller's bookings never fill
+    the calendar another call sees, so every test call starts the same."""
+
+    def __init__(self, make: Callable[[], State]) -> None:
+        self._make = make
+        self._calls: "OrderedDict[str, State]" = OrderedDict()
+
+    def of(self, call: str) -> State:
+        state = self._calls.pop(call, None)
+        if state is None:
+            state = self._make()
+        self._calls[call] = state
+        while len(self._calls) > MAX_CALLS:
+            self._calls.popitem(last=False)
+        return state
+
+    def clear(self) -> None:
+        self._calls.clear()
 
 
 def call_variables(body: Dict[str, Any]) -> Dict[str, str]:

@@ -48,6 +48,17 @@ async def test_check_availability_is_deterministic(client):
     assert slots[0]["spoken"] == "Monday, October 12 at 9 AM"
 
 
+async def test_each_call_has_its_own_calendar(client):
+    async def first_slot(call_id: str) -> str:
+        body = {"tool": "check_availability", "arguments": {}, "call": {"id": call_id}}
+        return (await client.post("/api/demo-tools/check_availability", json=body)).json()["slots"][0]["slot_id"]
+
+    booked = {"tool": "book_appointment", "arguments": {"slot_id": "2026-10-12T09:00", "name": "Asha"}, "call": {"id": "a"}}
+    assert (await client.post("/api/demo-tools/book_appointment", json=booked)).json()["booked"] is True
+    assert await first_slot("a") == "2026-10-12T10:00"  # taken in this call
+    assert await first_slot("b") == "2026-10-12T09:00"  # another call still sees it free
+
+
 async def test_time_of_day_and_weekend_rollover(client):
     afternoon = (await call(client, "check_availability", date="2026-10-14", time_of_day="afternoon"))["slots"]
     assert [s["spoken"] for s in afternoon] == ["Wednesday, October 14 at 12 PM", "Wednesday, October 14 at 2 PM"]

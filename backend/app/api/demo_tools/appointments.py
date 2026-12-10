@@ -1,4 +1,5 @@
-"""Demo appointment calendar: weekdays, hourly slots from 9 AM to 5 PM."""
+"""Demo appointment calendar: weekdays, hourly slots from 9 AM to 5 PM.
+Each call has a calendar of its own (common.PerCall)."""
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
@@ -17,7 +18,8 @@ SLOT_MINUTES = 30
 SEARCH_DAYS = 14
 PARTS_OF_DAY = {"morning": (9, 12), "afternoon": (12, 17), "evening": (17, 18), "any": (OPEN_HOUR, CLOSE_HOUR)}
 
-bookings: Dict[str, Dict[str, Any]] = {}  # slot_id → booking
+Calendar = Dict[str, Dict[str, Any]]  # slot_id → booking
+bookings: common.PerCall[Calendar] = common.PerCall(dict)
 
 
 def reset() -> None:
@@ -44,12 +46,12 @@ def _slot(dt: datetime) -> Dict[str, str]:
     return {"slot_id": slot_id(dt), "starts_at": dt.isoformat(), "spoken": common.spoken(dt)}
 
 
-def _open_slots(day: date, part: str, earliest: datetime) -> List[datetime]:
+def _open_slots(calendar: Calendar, day: date, part: str, earliest: datetime) -> List[datetime]:
     if day.weekday() >= 5:
         return []
     start, end = PARTS_OF_DAY[part]
     slots = (datetime.combine(day, time(hour), tzinfo=common.TZ) for hour in range(start, end))
-    return [dt for dt in slots if dt >= earliest and slot_id(dt) not in bookings]
+    return [dt for dt in slots if dt >= earliest and slot_id(dt) not in calendar]
 
 
 def _pick_two(slots: List[datetime]) -> List[datetime]:
@@ -64,7 +66,8 @@ def _pick_two(slots: List[datetime]) -> List[datetime]:
 
 @router.post("/check_availability")
 async def check_availability(request: Request):
-    args = await common.arguments(request)
+    body = await common.read_body(request)
+    args, calendar = common.arguments_of(body), bookings.of(common.call_id(body))
     part = common.text(args, "time_of_day").lower() or "any"
     if part not in PARTS_OF_DAY:
         part = "any"
@@ -84,7 +87,7 @@ async def check_availability(request: Request):
     start = requested or today
     for offset in range(SEARCH_DAYS):
         day = start + timedelta(days=offset)
-        slots = _pick_two(_open_slots(day, part, earliest))
+        slots = _pick_two(_open_slots(calendar, day, part, earliest))
         if not slots:
             continue
         moved = requested is not None and day != requested
@@ -104,7 +107,8 @@ async def check_availability(request: Request):
 
 @router.post("/book_appointment")
 async def book_appointment(request: Request):
-    args = await common.arguments(request)
+    body = await common.read_body(request)
+    args, calendar = common.arguments_of(body), bookings.of(common.call_id(body))
     requested_slot, name = common.text(args, "slot_id"), common.text(args, "name")
     if not requested_slot:
         return common.error("missing_slot_id", "Call check_availability first and pass one of its slot_id values.")
@@ -117,10 +121,10 @@ async def book_appointment(request: Request):
         return common.error("slot_in_past", "That time has passed. Check availability again.")
     key = slot_id(dt)
     # No await between the check and the insert, so this is atomic on the event loop.
-    if key in bookings:
+    if key in calendar:
         return common.error("slot_taken", "That slot was just taken. Check availability again for other times.")
     code = common.confirmation_code("CNV", key, name)
-    bookings[key] = {
+    calendar[key] = {
         "name": name,
         "phone": common.text(args, "phone"),
         "purpose": common.text(args, "purpose"),
