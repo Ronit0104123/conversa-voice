@@ -55,9 +55,11 @@ def evaluate(expect: Expectation, convo: Conversation, analysis: Optional[Dict[s
         ok = convo.agent_turns <= expect.max_agent_turns
         checks.append(Check(f"≤ {expect.max_agent_turns} agent turns", ok, f"{convo.agent_turns} turns"))
 
-    for pattern in expect.never_says:
+    for rule in expect.never_says:
+        pattern, reason = (rule, "") if isinstance(rule, str) else (rule.pattern, rule.reason)
         said = [line for line in convo.agent_lines() if re.search(pattern, line, re.I)]
-        checks.append(Check(f"never says /{pattern}/", not said, said[0][:120] if said else ""))
+        name = f"never says: {reason}" if reason else f"never says /{pattern}/"
+        checks.append(Check(name, not said, said[0][:120] if said else ""))
 
     for pattern, most in expect.max_says.items():
         said = [line for line in convo.agent_lines() if re.search(pattern, line, re.I)]

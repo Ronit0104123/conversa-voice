@@ -12,7 +12,7 @@ from app.evals import improve
 from app.evals.checks import evaluate
 from app.evals.runner import DemoToolsTransport, run_scenario
 from app.evals.scenarios import Expectation, Scenario, load_suite
-from app.evals.simulator import Simulation, openai_tools, spoken
+from app.evals.simulator import Conversation, Simulation, openai_tools, spoken
 
 EVALS_DIR = Path(__file__).resolve().parents[1] / "evals"
 COD = get_template("cod_confirmation")["config"]
@@ -254,3 +254,11 @@ def test_suites_are_valid(path):
                 assert value in field.choices, (scenario.id, key, value)
         for tool in scenario.expect.tools:
             assert tool.name in tool_names, (scenario.id, tool.name)
+
+def test_never_says_can_give_its_reason():
+    expect = Expectation(never_says=["OTP", {"pattern": r"\b(aap|hai)\b", "reason": "Hindi in English letters"}], ends_call=False)
+    convo = Conversation(transcript=[{"role": "assistant", "text": "Theek hai, aap ka order"}])
+    names = {c.name: c for c in evaluate(expect, convo, None)}
+    assert names["never says /OTP/"].passed
+    reasoned = names["never says: Hindi in English letters"]
+    assert not reasoned.passed and reasoned.detail == "Theek hai, aap ka order"

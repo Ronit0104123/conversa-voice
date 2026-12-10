@@ -36,6 +36,7 @@ Rules:
 - The platform appends its own rules after the prompt (speech style, staying on task, the tool list, the date): don't repeat them.
 - If a failure comes from the test itself or from a tool rather than the prompt, say so in the diagnosis and leave the prompt alone for it.
 - A transcript line marked as a tool's own reply was spoken without the model: nothing in the prompt can change its wording. Name it in the diagnosis as a tool problem and add no rule about it.
+- A "never says" check is a regex; its reason, when given, says what's wrong. Fix that behaviour. Never copy the regex's words into the prompt as banned words.
 
 Reply with JSON only: {"diagnosis": "what went wrong and why, in 1-3 sentences", "changes": ["each change, one short line"], "system_prompt": "the full revised prompt"}"""
 

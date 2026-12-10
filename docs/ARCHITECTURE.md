@@ -538,7 +538,7 @@ Checks:
 - tools that must not be called;
 - the post-call analysis values;
 - a maximum number of agent turns;
-- phrases the agent must never say;
+- phrases the agent must never say (a regex, optionally with its reason in words, which the prompt loop reads);
 - whether the call ended cleanly.
 
 Each run reports pass rate and LLM latency (p50, p95), and the full report, with

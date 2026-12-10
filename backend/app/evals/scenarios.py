@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -34,6 +34,15 @@ class ToolExpectation(_Model):
     arguments: Dict[str, Any] = Field(default_factory=dict)
 
 
+class Phrase(_Model):
+    """A regex the agent must never say, with the reason in words. The
+    reason names the check in reports and tells the prompt loop what
+    behaviour to fix, so it doesn't read the regex's words as banned."""
+
+    pattern: str
+    reason: str = ""
+
+
 class Expectation(_Model):
     tools: List[ToolExpectation] = Field(default_factory=list)
     # Tools that must not be called at all.
@@ -42,7 +51,8 @@ class Expectation(_Model):
     analysis: Dict[str, Any] = Field(default_factory=dict)
     max_agent_turns: Optional[int] = Field(default=None, ge=1)
     # Regexes the agent must never say (case-insensitive), e.g. "OTP".
-    never_says: List[str] = Field(default_factory=list)
+    # Or {pattern, reason} to say why, e.g. "Hindi in English letters".
+    never_says: List[Union[str, Phrase]] = Field(default_factory=list)
     # Regexes the agent may say in at most this many replies, e.g. the
     # caller's name: a person doesn't open every sentence with it.
     max_says: Dict[str, int] = Field(default_factory=dict)
