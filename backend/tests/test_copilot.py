@@ -11,16 +11,16 @@ from app.core.store import CopilotChatRepo, init_db
 
 
 def test_deep_merge_merges_objects_and_replaces_lists():
-    base = {"tts": {"provider": "sarvam", "voice": "priya"}, "tools": [1, 2]}
-    out = deep_merge(base, {"tts": {"voice": "ritu"}, "tools": [3]})
-    assert out == {"tts": {"provider": "sarvam", "voice": "ritu"}, "tools": [3]}
-    assert base["tts"]["voice"] == "priya"  # input untouched
+    base = {"tts": {"provider": "azure", "voice": "hi-IN-AartiNeural"}, "tools": [1, 2]}
+    out = deep_merge(base, {"tts": {"voice": "hi-IN-SwaraNeural"}, "tools": [3]})
+    assert out == {"tts": {"provider": "azure", "voice": "hi-IN-SwaraNeural"}, "tools": [3]}
+    assert base["tts"]["voice"] == "hi-IN-AartiNeural"  # input untouched
     assert _diff(base, out) == ["tools", "tts.voice"]
 
 
 def test_voice_problems_catch_unknown_voices():
     assert voice_problems(AgentConfig()) == []
-    assert voice_problems(AgentConfig.model_validate({"tts": {"voice": "ritu"}})) == []
+    assert voice_problems(AgentConfig.model_validate({"tts": {"voice": "hi-IN-SwaraNeural"}})) == []
     assert "tts.voice 'nobody'" in " ".join(voice_problems(AgentConfig.model_validate({"tts": {"voice": "nobody"}})))
 
 
@@ -36,7 +36,7 @@ async def test_create_update_and_tools(toolbox):
     agent_id = created["id"]
     assert toolbox.focus == agent_id
 
-    result = await toolbox.update_agent(agent_id, {"turn_taking": {"interruption_min_words": 2}, "tts": {"voice": "ritu"}})
+    result = await toolbox.update_agent(agent_id, {"turn_taking": {"interruption_min_words": 2}, "tts": {"voice": "hi-IN-SwaraNeural"}})
     assert result["ok"] and result["version"] == 2
     assert set(result["changed"]) == {"turn_taking.interruption_min_words", "tts.voice"}
 
@@ -48,7 +48,7 @@ async def test_create_update_and_tools(toolbox):
     assert (await toolbox.get_agent(agent_id))["version"] == 2
 
     # Re-setting the same value is a no-op, not a new version.
-    assert "Nothing changed" in (await toolbox.update_agent(agent_id, {"tts": {"voice": "ritu"}}))["note"]
+    assert "Nothing changed" in (await toolbox.update_agent(agent_id, {"tts": {"voice": "hi-IN-SwaraNeural"}}))["note"]
 
     added = await toolbox.add_webhook_tool(agent_id, "order_status", "Look up an order", "https://example.com/orders")
     assert "order_status" in added["tools"]

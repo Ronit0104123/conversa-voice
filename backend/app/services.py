@@ -4,8 +4,8 @@ Conversa — service factory.
 Builds the Pipecat STT / LLM / TTS services for one call from the agent's
 config. This is the ONLY place where provider-specific Pipecat imports happen.
 
-Every agent runs on the fixed stack in config/models.yaml (Sarvam Saaras v4,
-OpenAI gpt-4.1-mini, Sarvam Bulbul v3); the agent sets keyterms, voice, speed
+Every agent runs on the fixed stack in config/models.yaml (Deepgram Nova-3,
+OpenAI gpt-4.1-mini, Azure Neural TTS); the agent sets keyterms, voice, speed
 and temperature.
 
 Mode resolution (config.provider_mode): `auto` uses a live provider when its
@@ -15,6 +15,7 @@ recorded on the call (BuiltServices.record_stack).
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, TypeVar
 
@@ -113,7 +114,7 @@ def _defaults(service: str, provider: str) -> Dict[str, Any]:
     return dict(get_models_config().provider_config(service, provider) or {})
 
 
-# ── STT: Sarvam Saaras ────────────────────────────────────────────────────────
+# ── STT: Deepgram Nova-3 ──────────────────────────────────────────────────────
 
 def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
     """models.yaml defaults + the agent's keyterms."""
@@ -123,26 +124,18 @@ def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
 
 
 def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
-    from app.agent.sarvam_stt import PrerollSarvamSTTService
+    from pipecat.services.deepgram.stt import DeepgramSTTService
 
-    # Manual endpointing: our VAD + turn detection decide when the caller has
-    # finished, and Sarvam transcribes the whole utterance in one piece (its
-    # own server-side VAD split sentences and dropped words at the cuts). The
-    # pre-roll replays the speech the VAD needed to hear before it fired.
+    # Our VAD + Smart Turn end the caller's turn; Pipecat sends Deepgram a
+    # Finalize at each VAD stop, so the final transcript arrives right away.
     settings: Dict[str, Any] = dict(
-        model=cfg.get("model") or "saaras:v4",
-        language_code=cfg.get("language") or "hi-IN",
-        stream_type=cfg.get("stream_type", "balanced"),
-        mode=cfg.get("mode") or "codemix",
+        model=cfg.get("model") or "nova-3",
+        language=cfg.get("language") or "hi",
+        punctuate=bool(cfg.get("punctuate", True)),
     )
     if cfg.get("keyterms"):
-        settings["prompt"] = f"Words likely to come up: {', '.join(cfg['keyterms'])}."
-    return PrerollSarvamSTTService(
-        api_key=_key(provider),
-        endpointing="manual",
-        preroll_ms=int(cfg.get("preroll_ms", 500)),
-        settings=PrerollSarvamSTTService.Settings(**settings),
-    )
+        settings["keyterm"] = list(cfg["keyterms"])
+    return DeepgramSTTService(api_key=_key(provider), settings=DeepgramSTTService.Settings(**settings))
 
 
 # ── LLM: OpenAI ───────────────────────────────────────────────────────────────
@@ -169,7 +162,7 @@ def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> Fr
     return OpenAILLMService(api_key=_key(provider), settings=OpenAILLMService.Settings(**settings))
 
 
-# ── TTS: Sarvam Bulbul ────────────────────────────────────────────────────────
+# ── TTS: Azure Neural ─────────────────────────────────────────────────────────
 
 def tts_settings(cfg: TTSConfig) -> Dict[str, Any]:
     merged = _defaults("tts", cfg.provider)
@@ -179,18 +172,21 @@ def tts_settings(cfg: TTSConfig) -> Dict[str, Any]:
     return merged
 
 
+def azure_region(cfg: Dict[str, Any]) -> str:
+    return os.getenv("AZURE_SPEECH_REGION") or cfg.get("region") or "centralindia"
+
+
 def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
-    from pipecat.services.sarvam.tts import SarvamTTSService
+    from pipecat.services.azure.tts import AzureTTSService
 
     settings: Dict[str, Any] = dict(
-        model=cfg.get("model") or "bulbul:v3",
+        voice=cfg.get("voice") or "hi-IN-SwaraNeural",
         language=cfg.get("language") or "hi-IN",
-        voice=cfg.get("voice") or "ritu",
     )
     speed = float(cfg.get("speed") or 1.0)
-    if abs(speed - 1.0) > 1e-6:  # only send a pace the agent changed
-        settings["pace"] = _clamp(speed, 0.5, 2.0)
-    return SarvamTTSService(api_key=_key(provider), settings=SarvamTTSService.Settings(**settings))
+    if abs(speed - 1.0) > 1e-6:  # SSML prosody rate as a multiplier; only when changed
+        settings["rate"] = f"{_clamp(speed, 0.5, 2.0):.2f}"
+    return AzureTTSService(api_key=_key(provider), region=azure_region(cfg), settings=AzureTTSService.Settings(**settings))
 
 
 # ── Assembly ──────────────────────────────────────────────────────────────────

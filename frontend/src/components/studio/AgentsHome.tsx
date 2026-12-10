@@ -20,7 +20,7 @@ export function StatTile({ label, value, hint }: { label: string; value: string;
   );
 }
 
-/** "sarvam:priya" → provider + detail chips. */
+/** "azure:hi-IN-AartiNeural" → provider + detail chips. */
 export function StackChips({ stack, className }: { stack: AgentSummary["stack"] | null | undefined; className?: string }) {
   if (!stack) return null;
   return (

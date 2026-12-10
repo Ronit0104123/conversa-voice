@@ -10,7 +10,7 @@ How the end of the caller's turn is decided (`end_of_turn`):
              named in `smart_turn_model`, CPU) on VAD pauses, waiting at
              most `smart_turn_max_wait_secs` when it's unsure.
   silence    end the turn after `silence_timeout_secs` without speech.
-  auto       smart_turn (Sarvam doesn't detect turns itself).
+  auto       smart_turn (the STT doesn't decide turns).
 
 Interruptions (barge-in):
   - interruptions_enabled=False: the caller's speech still starts a turn (it is

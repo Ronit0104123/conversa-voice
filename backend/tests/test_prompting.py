@@ -67,8 +67,8 @@ def test_agents_follow_the_callers_language():
 
 
 def test_persona_follows_the_voice():
-    female = render_system_prompt(agent(tts={"voice": "priya"}))
-    male = render_system_prompt(agent(tts={"voice": "aditya"}))
+    female = render_system_prompt(agent(tts={"voice": "hi-IN-AartiNeural"}))
+    male = render_system_prompt(agent(tts={"voice": "hi-IN-ArjunNeural"}))
     assert "बोल रही हूँ" in female and "woman's voice" in female
     assert "बोल रहा हूँ" in male and "man's voice" in male
     assert "# Your voice" not in render_system_prompt(agent(tts={"voice": "someone-custom"}))

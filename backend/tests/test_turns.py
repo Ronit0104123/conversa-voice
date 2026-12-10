@@ -23,7 +23,7 @@ def types(strategies):
     [("auto", "smart_turn"), ("stt", "smart_turn"), ("smart_turn", "smart_turn"), ("silence", "silence")],
 )
 def test_effective_end_of_turn(mode, expected):
-    # "stt" comes from older documents; Sarvam doesn't detect turns itself.
+    # "stt" comes from older documents; the STT doesn't decide turns.
     assert effective_end_of_turn(TurnTakingConfig(end_of_turn=mode)) == expected
 
 

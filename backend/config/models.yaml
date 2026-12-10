@@ -1,25 +1,26 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # The voice stack. Conversa builds Hinglish voice agents on one fixed stack:
 #
-#   STT  Sarvam Saaras v4    Hindi, English and Hinglish in one stream (codemix)
-#   LLM  OpenAI gpt-4.1-mini fast first token, reliable tool calls
-#   TTS  Sarvam Bulbul v3    Indian voices that read Hindi and English alike
+#   STT  Deepgram Nova-3 (hi)  Hindi with English mixed in, streamed
+#   LLM  OpenAI gpt-4.1-mini   fast first token, reliable tool calls
+#   TTS  Azure Neural, hi-IN   Indian voices that read Hindi and English alike
 #
 # An agent picks only the voice, speed and turn-taking; everything else comes
 # from here. A missing key with PROVIDER_MODE=auto falls back to the mock.
 # ──────────────────────────────────────────────────────────────────────────────
 
 stt:
-  default: sarvam
+  default: deepgram
   providers:
-    sarvam:
-      # Manual endpointing: our VAD + turn detection decide when the caller has
-      # finished, and Sarvam transcribes the whole utterance in one piece.
-      model: saaras:v4
-      language: hi-IN          # with codemix, also transcribes English as spoken
-      mode: codemix
-      stream_type: balanced
-      preroll_ms: 500          # audio replayed at speech start, so the first word isn't clipped
+    deepgram:
+      # Our VAD + Smart Turn decide when the caller has finished; at each VAD
+      # stop Pipecat asks Deepgram to finalize, so the transcript is ready.
+      model: nova-3
+      # Nova-3's Hindi model transcribes Hindi-English code-switching and is
+      # billed at the monolingual rate. "multi" switches among ten languages
+      # (Hindi and English included) at the multilingual rate.
+      language: hi
+      punctuate: true
 
     mock:
       fake_delay_ms: 250
@@ -42,12 +43,13 @@ llm:
       tokens_per_second: 45
 
 tts:
-  default: sarvam
+  default: azure
   providers:
-    sarvam:
-      model: bulbul:v3
+    azure:
+      model: neural            # standard Neural voices (not HD); the pricing key
       language: hi-IN
-      voice: ritu
+      voice: hi-IN-SwaraNeural
+      region: centralindia     # AZURE_SPEECH_REGION overrides it
 
     mock:
       fake_ttfb_ms: 90

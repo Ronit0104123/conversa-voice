@@ -30,7 +30,7 @@ def test_template_ids_are_unique_and_copies_are_private():
 def test_cod_template():
     config = get_template("cod_confirmation")["config"]
     assert [t.name for t in config.tools] == ["update_order"]
-    assert config.stt.provider == "sarvam" and config.tts.voice == "ritu"
+    assert config.stt.provider == "deepgram" and config.tts.voice == "hi-IN-SwaraNeural"
     assert config.analysis.enabled and config.analysis.outcome_field == "disposition"
     assert {"customer_name", "order_id", "items", "amount", "delivery_date", "address"} <= set(config.variables)
     first = render_first_message(config, {"customer_name": "Meena"})

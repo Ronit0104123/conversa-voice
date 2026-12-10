@@ -15,6 +15,19 @@ def test_tokens_normalise_case_punctuation_and_digits():
     assert tokens("Zivo-Max 2 kg") == ["zivo", "max", "2", "kg"]
 
 
+def test_number_words_become_digits():
+    # Deepgram writes Hindi numbers as words; a reviewer types digits.
+    assert tokens("बारह MG road") == ["12", "mg", "road"]
+    assert tokens("नौ आठ सात double five ट्रिपल ज़ीरो") == ["98755000"]
+    assert tokens("पाँच अडतीस") == tokens("पांच अड़तीस") == ["538"]
+    # दो/एक are digits only among other numbers: not in "de do", "ek baar".
+    assert tokens("दे दो, एक baar") == ["दे", "दो", "एक", "baar"]
+    assert tokens("नौ आठ दो एक") == tokens("nine eight do ek") == ["9821"]
+    assert tokens("this one") == ["this", "one"]
+    assert tokens("double one") == ["11"]
+    assert tokens("double check karo") == ["double", "check", "karo"]
+
+
 def test_edit_distance_and_wer():
     assert edit_distance("a b c".split(), "a x c d".split()) == 2
     assert wer_between("haan ji order confirm", "haan order confirm") == 0.25

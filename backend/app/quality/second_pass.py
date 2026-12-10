@@ -8,9 +8,9 @@ transcript flag on a turn carries Gemini's version (`second`), so a reviewer
 starts the correction from it instead of typing it all.
 
 Gemini isn't the truth either: a disagreement marks where the live
-transcript most likely went wrong, and the review decides. Saaras writes
-Hindi in Devanagari and English in Latin script; Gemini may write Hindi
-either way, so words are compared by their consonants ("मेरा" and "mera"
+transcript most likely went wrong, and the review decides. The live STT
+writes Hindi in Devanagari; either may write some words in the other
+script, so words are compared by their consonants ("मेरा" and "mera"
 are both "mr").
 
 Gemini's transcripts are kept on the call (`asr_check`), so the flags can

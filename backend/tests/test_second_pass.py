@@ -33,6 +33,8 @@ def test_skeletons_keep_numbers_and_drop_empty_words():
 def test_same_words_in_another_script_are_not_a_mismatch():
     assert differs("मेरा ऑर्डर कब आएगा", "mera order kab aayega") is None
     assert differs("haan ji", "") is None  # Gemini heard nothing: not its call
+    # Deepgram writes numbers as Hindi words, Gemini as digits.
+    assert differs("मकान नंबर बारह, MG road", "makaan number 12, MG road") is None
 
 
 def test_other_numbers_or_other_words_are():

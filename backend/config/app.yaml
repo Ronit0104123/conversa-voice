@@ -5,7 +5,8 @@
 # tools) lives in each agent's config (app/agents/schema.py), not here.
 #
 # Also set spend limits in each provider's dashboard:
-#   Sarvam:    https://dashboard.sarvam.ai/
+#   Deepgram:  https://console.deepgram.com/
+#   Azure:     https://portal.azure.com/ (Speech resource, budgets)
 #   OpenAI:    https://platform.openai.com/settings/organization/limits
 # ──────────────────────────────────────────────────────────────────────────────
 

@@ -113,8 +113,9 @@ class PricingConfig(BaseModel):
 
 # provider name → env var holding its key
 _KEY_ENV = {
-    "sarvam": "SARVAM_API_KEY",
+    "deepgram": "DEEPGRAM_API_KEY",
     "openai": "OPENAI_API_KEY",
+    "azure": "AZURE_SPEECH_KEY",
 }
 
 

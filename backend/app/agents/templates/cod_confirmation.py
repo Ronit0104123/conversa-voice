@@ -110,7 +110,7 @@ def config() -> AgentConfig:
             "delivery_date": "Thursday",
             "address": "Flat 12, Sunrise Apartments, Andheri East, Mumbai",
         },
-        **stacks.default(voice="ritu"),
+        **stacks.default(voice="hi-IN-SwaraNeural"),
         turn_taking=TurnTakingConfig(interruption_min_words=2, mute_during_tool_calls=True),
         call=CallConfig(
             idle_timeout_secs=8,

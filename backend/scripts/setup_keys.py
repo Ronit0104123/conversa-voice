@@ -23,10 +23,10 @@ EXAMPLE = REPO / ".env.example"
 
 PROVIDERS = [
     {
-        "env": "SARVAM_API_KEY",
-        "name": "Sarvam — speech-to-text (Saaras v4) and voice (Bulbul v3)",
-        "url": "https://dashboard.sarvam.ai",
-        "how": "Sign up → API Keys. Starter credit on signup.",
+        "env": "DEEPGRAM_API_KEY",
+        "name": "Deepgram — speech-to-text (Nova-3, Hindi)",
+        "url": "https://console.deepgram.com",
+        "how": "Sign up → API Keys → Create a New API Key. Free credit on signup.",
         "required": True,
     },
     {
@@ -36,24 +36,35 @@ PROVIDERS = [
         "how": "Sign in → API keys → Create new secret key.",
         "required": True,
     },
+    {
+        "env": "AZURE_SPEECH_KEY",
+        "name": "Azure AI Speech — voice (Neural TTS, hi-IN)",
+        "url": "https://portal.azure.com",
+        "how": "Create a Speech resource (free F0 tier) → Keys and Endpoint. "
+        "Set AZURE_SPEECH_REGION in .env to its region (default centralindia).",
+        "required": True,
+    },
 ]
 
+DEFAULT_AZURE_REGION = "centralindia"
 
-def verify(env: str, key: str) -> tuple[bool | None, str]:
+
+def verify(env: str, key: str, region: str = DEFAULT_AZURE_REGION) -> tuple[bool | None, str]:
     """True = valid, False = rejected, None = couldn't tell (network etc.)."""
     try:
-        if env == "SARVAM_API_KEY":
-            # A one-word synthesis: 402 means the key works but has no credits left.
-            r = httpx.post(
-                "https://api.sarvam.ai/text-to-speech",
-                headers={"api-subscription-key": key},
-                json={"text": "हाँ", "target_language_code": "hi-IN", "speaker": "ritu", "model": "bulbul:v3"},
-                timeout=15,
-            )
-            if r.status_code == 402:
-                return False, "valid, but out of credits (top up at dashboard.sarvam.ai)"
+        if env == "DEEPGRAM_API_KEY":
+            r = httpx.get("https://api.deepgram.com/v1/projects", headers={"Authorization": f"Token {key}"}, timeout=15)
         elif env == "OPENAI_API_KEY":
             r = httpx.get("https://api.openai.com/v1/models", headers={"Authorization": f"Bearer {key}"}, timeout=15)
+        elif env == "AZURE_SPEECH_KEY":
+            # Issuing a token costs nothing; a key from another region is rejected.
+            r = httpx.post(
+                f"https://{region}.api.cognitive.microsoft.com/sts/v1.0/issueToken",
+                headers={"Ocp-Apim-Subscription-Key": key},
+                timeout=15,
+            )
+            if r.status_code in (401, 403):
+                return False, f"rejected ({r.status_code}) — is AZURE_SPEECH_REGION ({region}) the resource's region?"
         else:
             return None, "no check available"
     except httpx.HTTPError as e:
@@ -86,11 +97,12 @@ def main() -> int:
     current = {k: v for k, v in dotenv_values(ENV).items() if v} if ENV.exists() else {}
     updates: dict[str, str] = {}
     all_ok = True
+    region = os.getenv("AZURE_SPEECH_REGION") or current.get("AZURE_SPEECH_REGION") or DEFAULT_AZURE_REGION
 
     print("\nConversa voice stack — API keys\n" + "─" * 34)
     for p in PROVIDERS:
         key = current.get(p["env"], "")
-        status, msg = verify(p["env"], key) if key else (False, "not set")
+        status, msg = verify(p["env"], key, region) if key else (False, "not set")
         mark = {True: "✓", False: "✗", None: "?"}[status]
         print(f"{mark} {p['name']}: {msg}")
         if status is True or check_only:
@@ -104,7 +116,7 @@ def main() -> int:
             if not entered:
                 all_ok &= not p["required"]
                 break
-            status, msg = verify(p["env"], entered)
+            status, msg = verify(p["env"], entered, region)
             print(f"  → {msg}")
             if status is not False:
                 updates[p["env"]] = entered

@@ -15,9 +15,9 @@ const LiveDemo = dynamic(() => import("@/components/voice/LiveDemo"), { ssr: fal
 
 /** The stack every agent runs on (see backend/config/models.yaml). */
 const STACK = [
-  { stage: "STT", name: "Sarvam Saaras v4" },
+  { stage: "STT", name: "Deepgram Nova-3" },
   { stage: "LLM", name: "GPT-4.1 mini" },
-  { stage: "TTS", name: "Sarvam Bulbul v3" },
+  { stage: "TTS", name: "Azure Neural TTS" },
 ];
 
 function MeasuredLatency() {

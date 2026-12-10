@@ -56,13 +56,13 @@ for tests and split deployments.
 
 ```
 transport.input
-  → STT                         (Sarvam Saaras v4 / mock)
+  → STT                         Deepgram Nova-3, Hindi / mock
   → TranscriptFilter            drops noise-only transcripts ("uh", "3.")
   → user aggregator             VAD + turn strategies + mute strategies + idle check-ins
   → LLM (+ tools)               OpenAI gpt-4.1-mini / mock
   → SpeechSanitizer             never speaks leaked tool JSON; enforces max_reply_words
                                 and one_question_per_turn
-  → TTS                         Sarvam Bulbul v3 / mock
+  → TTS                         Azure neural voice (hi-IN) / mock
   → transport.output
   → [recorder]                  only with RECORD_CALLS
   → assistant aggregator
@@ -155,7 +155,7 @@ function from `TurnTakingConfig` to Pipecat 1.12 objects:
 
 | Setting | Pipecat |
 |---|---|
-| `end_of_turn: auto` | `smart_turn` (Sarvam doesn't detect turns itself) |
+| `end_of_turn: auto` | `smart_turn` (Deepgram's own turn detection, Flux, is English-only) |
 | `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))`: Pipecat's local Smart Turn v3 (bundled ONNX model, or the fine-tuned one named in `smart_turn_model`, CPU), reporting the end of the audio behind each verdict |
 | `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
 | `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)` |
@@ -207,10 +207,13 @@ The web call itself starts at the runner's `POST /start` with
 
 ## 6. Latency
 
-The stack is Sarvam Saaras v4 → gpt-4.1-mini → Sarvam Bulbul v3. Typical turns
-take about 2.2 s: transcription ~350 ms, the LLM ~0.8–1 s to its first sentence,
-TTS ~200 ms, plus the end-of-turn wait. Smart Turn misjudging Hindi as
-unfinished caused 4–6 s outliers; its wait is now capped at 1 s. Every call stores a per-turn
+The stack is Deepgram Nova-3 → gpt-4.1-mini → Azure neural TTS. Deepgram
+streams: Pipecat sends it a Finalize when our VAD hears the caller stop, so the
+final transcript doesn't wait for Deepgram's own endpointing. On the earlier
+Sarvam stack turns took about 2.2 s (transcription ~350 ms, the LLM ~0.8–1 s to
+its first sentence, TTS ~200 ms, plus the end-of-turn wait); the per-turn
+breakdown below shows the new stack's numbers on real calls. Smart Turn
+misjudging Hindi as unfinished caused 4–6 s outliers; its wait is now capped at 1 s. Every call stores a per-turn
 breakdown (end of turn, transcription, LLM, TTS), so real calls show where the
 time goes.
 
@@ -221,9 +224,6 @@ Lessons from test calls, now defaults:
   default; use it only for slow APIs.
 - Short replies (`max_reply_words`, one question per turn) cut both speaking
   time and barge-in confusion.
-- Sarvam transcribes only audio sent after `speech_start`, which our VAD sends
-  ~200 ms into speech, so the first word was lost. The last 500 ms of audio is
-  replayed after `speech_start` (`app/agent/sarvam_stt.py`).
 
 Every call stores its real numbers; the Studio's call log shows them per turn.
 
@@ -417,13 +417,15 @@ spoken as they did.
 
 ### Speech recognition
 
-There are no weights to tune for Saaras, so the speech side improves
-through `stt.keyterms` (sent to Saaras as a prompt) and through measuring.
+There are no weights to tune for Deepgram, so the speech side improves
+through `stt.keyterms` (sent as Nova-3 keyterm prompts) and through measuring.
 The measure is the turns reviewers corrected
 ([asr_metrics.py](../backend/app/quality/asr_metrics.py)): word error rate,
 and entity accuracy, the share of the numbers and keyterms the caller said
 that the transcript got right. Text is normalised first: case, punctuation,
-Devanagari digits, digits said in groups.
+Devanagari digits, numbers written as words (Deepgram writes "बारह" where a
+reviewer types 12; [numbers.py](../backend/app/quality/numbers.py)), digits
+said in groups.
 
 [keyterms.py](../backend/app/quality/keyterms.py) suggests keyterms from
 the same corrections: words the reviewer typed that the speech service

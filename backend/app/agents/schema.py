@@ -23,10 +23,10 @@ class _Base(BaseModel):
 
 
 # ── Voice stack ───────────────────────────────────────────────────────────────
-# Every agent speaks Hinglish on the same stack (config/models.yaml): Sarvam
-# Saaras v4 STT, OpenAI gpt-4.1-mini, Sarvam Bulbul v3 TTS. The provider fields
-# stay in the document so a call record says what ran; anything else stored by
-# an older build is reset to the stack.
+# Every agent speaks Hinglish on the same stack (config/models.yaml): Deepgram
+# Nova-3 STT, OpenAI gpt-4.1-mini, Azure Neural TTS. The provider fields stay in
+# the document so a call record says what ran; anything else stored by an older
+# build (Sarvam, before) is reset to the stack.
 
 def _fixed(value: str):
     def coerce(cls, v):
@@ -35,11 +35,11 @@ def _fixed(value: str):
 
 
 class STTConfig(_Base):
-    provider: Literal["sarvam"] = "sarvam"
+    provider: Literal["deepgram"] = "deepgram"
     # Words/names the recognizer should favour (product names, people, jargon).
     keyterms: List[str] = Field(default_factory=list)
 
-    _provider = _fixed("sarvam")
+    _provider = _fixed("deepgram")
 
 
 class LLMConfig(_Base):
@@ -57,19 +57,28 @@ class LLMConfig(_Base):
 
 
 class TTSConfig(_Base):
-    provider: Literal["sarvam"] = "sarvam"
-    voice: Optional[str] = None  # a Bulbul v3 voice id; None → ritu
+    provider: Literal["azure"] = "azure"
+    voice: Optional[str] = None  # an Azure hi-IN voice name; None → hi-IN-SwaraNeural
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
 
-    _provider = _fixed("sarvam")
+    _provider = _fixed("azure")
 
     @model_validator(mode="before")
     @classmethod
     def _legacy(cls, data):
-        # A voice or speed from another provider means nothing to Bulbul.
-        if isinstance(data, dict) and data.get("provider") not in (None, "sarvam"):
-            return {"provider": "sarvam"}
+        # A voice or speed for another engine (Deepgram Aura, Cartesia…) means
+        # nothing to Azure. Sarvam's are carried over (see _azure_voice).
+        if isinstance(data, dict) and data.get("provider") not in (None, "azure", "sarvam"):
+            return {"provider": "azure"}
         return data
+
+    @field_validator("voice", mode="before")
+    @classmethod
+    def _azure_voice(cls, v):
+        # Agents saved on Sarvam get an Azure voice of the same gender.
+        from app.agents.catalog import azure_voice
+
+        return azure_voice(v) if v else None
 
 
 # ── Turn-taking & interruptions ───────────────────────────────────────────────
@@ -106,7 +115,7 @@ class TurnTakingConfig(_Base):
     @field_validator("end_of_turn", mode="before")
     @classmethod
     def _no_stt_turns(cls, v):
-        return "auto" if v == "stt" else v  # Sarvam doesn't detect turns itself
+        return "auto" if v == "stt" else v  # the STT doesn't decide turns here
 
 
 # ── Call behaviour ────────────────────────────────────────────────────────────

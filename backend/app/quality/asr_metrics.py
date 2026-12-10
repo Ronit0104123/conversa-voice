@@ -9,15 +9,16 @@ misheard filler words don't, and WER counts them the same.
 
 Text is compared after light normalisation, so the same words in another
 form aren't counted as errors: case, punctuation, Devanagari digits
-(४०० = 400), and digits said in groups ("400 070" = "400070"). Numbers
-spoken as words ("chaar sau") aren't converted; Saaras and Gemini both
-write digits.
+(४०० = 400), numbers written as words (बारह = 12, see numbers.py) and
+digits said in groups ("400 070" = "400070").
 """
 from __future__ import annotations
 
 import unicodedata
 from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from app.quality.numbers import to_digits
 
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
@@ -29,7 +30,7 @@ def tokens(text: str) -> List[str]:
     # Devanagari vowel signs, which are combining marks.
     text = "".join(" " if unicodedata.category(ch)[0] in "PS" else ch for ch in text)
     out: List[str] = []
-    for word in text.split():
+    for word in to_digits(text.split()):
         if word.isdigit() and out and out[-1].isdigit():
             out[-1] += word
         else:

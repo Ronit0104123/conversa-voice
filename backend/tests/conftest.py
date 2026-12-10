@@ -25,7 +25,7 @@ def _mongodb_uri_from_dotenv() -> str:
 os.environ["MONGODB_URI"] = os.getenv("MONGODB_URI") or _mongodb_uri_from_dotenv()
 os.environ["MONGODB_DB"] = f"conversa_test_{uuid.uuid4().hex[:10]}"
 
-for _k in ("ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "GROQ_API_KEY", "SARVAM_API_KEY", "ADMIN_TOKEN"):
+for _k in ("DEEPGRAM_API_KEY", "AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION", "GOOGLE_API_KEY", "GEMINI_API_KEY", "ADMIN_TOKEN"):
     os.environ.pop(_k, None)
 
 

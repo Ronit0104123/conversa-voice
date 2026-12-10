@@ -37,7 +37,7 @@ SLOW_TOOL_SECS = 2.5
 OVERLAP_SECS = 1.0
 MISSED_SPEECH_SECS = 0.8
 
-# Hinglish as Saaras codemix writes it (Hindi in Devanagari, English in Latin
+# Hinglish as the STT writes it (Hindi in Devanagari, English in Latin
 # script) and as typed or romanised text.
 _CORRECTION = re.compile(
     r"(maine (kaha|bola)|मैंने (कहा|बोला)|i (said|told you)|that'?s (not|wrong)|not what i said|"

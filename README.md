@@ -2,8 +2,8 @@
 
 Conversa is a platform for building and testing real-time Hinglish voice
 agents. They follow the caller between Hindi, English and a mix of the two.
-Every agent runs on one fixed stack: Sarvam Saaras v4 (speech-to-text),
-OpenAI GPT-4.1 mini and Sarvam Bulbul v3 (voice). For each agent
+Every agent runs on one fixed stack: Deepgram Nova-3 in Hindi (speech-to-text),
+OpenAI GPT-4.1 mini and Azure neural voices in hi-IN (voice). For each agent
 you write the prompt, pick a voice, tune interruptions and turn-taking, attach your APIs as webhook tools, then
 call it from the browser or a phone number, and review every call with its
 transcript and per-stage latency. A built-in **Copilot** can build or edit an
@@ -114,8 +114,10 @@ microphone on https or localhost) and press **Start a call** to talk to the
 demo agent. The Studio is at **http://localhost:3000/studio**.
 
 Keys:
-- **Sarvam** (starter credit) for speech-to-text and the voice.
+- **Deepgram** (free credit on signup) for speech-to-text.
 - **OpenAI** for the language model.
+- **Azure AI Speech** (free F0 tier) for the voice: `AZURE_SPEECH_KEY` and
+  `AZURE_SPEECH_REGION`, the region of your Speech resource.
 - **Missing keys:** with `PROVIDER_MODE=auto`, any provider without a key falls
   back to a mock, so the app still runs end to end.
 
@@ -166,7 +168,9 @@ Set these in `.env` at the repo root.
 | `ADMIN_TOKEN` | Bearer token for every write and the Copilot. Unset: only localhost may use the private API. |
 | `PUBLIC_STUDIO` | `1` to let anyone browse the Studio read-only. |
 | `PROVIDER_MODE` | `auto` (default: live when a key is set, else mock), `mock`, or `live`. |
-| `SARVAM_API_KEY`, `OPENAI_API_KEY` | Provider keys. They live in the environment only, never in agent configs. |
+| `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `AZURE_SPEECH_KEY` | Provider keys. They live in the environment only, never in agent configs. |
+| `AZURE_SPEECH_REGION` | Region of the Azure Speech resource (default `centralindia`). |
+| `GOOGLE_API_KEY` | Optional: Gemini listens to each recorded call again to catch mishearings. |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |

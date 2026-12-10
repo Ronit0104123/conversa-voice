@@ -42,10 +42,10 @@ SYSTEM_PROMPT = """You are the Conversa Copilot. You help people with no voice-A
 
 How an agent is configured (AgentConfig):
 - agent_name: the persona's name. system_prompt: the instructions (supports {{variables}}). first_message: spoken first. first_message_mode: "assistant_first" or "user_first". variables: default values for {{variables}}. knowledge: FAQ/policy text appended to the prompt. timezone (IANA).
-- Every agent speaks Hinglish (it follows the caller between Hindi, English and a mix) and runs on the same fixed stack: Sarvam Saaras v4 (speech recognition), OpenAI GPT-4.1 mini, Sarvam Bulbul v3 (voice). Don't offer other providers. Write first messages in Hinglish: Hindi words in Devanagari, everyday English words in English letters.
+- Every agent speaks Hinglish (it follows the caller between Hindi, English and a mix) and runs on the same fixed stack: Deepgram Nova-3 (speech recognition), OpenAI GPT-4.1 mini, Azure Neural TTS (voice). Don't offer other providers. Write first messages in Hinglish: Hindi words in Devanagari, everyday English words in English letters.
 - stt: {keyterms}: names and jargon the recognizer should favour.
 - llm: {temperature, max_tokens}.
-- tts: {voice, speed}. voice is a Bulbul id from list_voices, e.g. ritu, priya (female) or shubh, aditya (male); the agent's persona follows the voice's gender. speed 0.5–2.0.
+- tts: {voice, speed}. voice is an Azure voice id from list_voices, e.g. hi-IN-SwaraNeural, hi-IN-AartiNeural (female) or hi-IN-MadhurNeural, hi-IN-ArjunNeural (male); the agent's persona follows the voice's gender. speed 0.5–2.0.
 - turn_taking: interruptions_enabled; interruption_min_words (2 ignores "mm-hmm"); mute_during_first_message; mute_during_tool_calls; end_of_turn ("auto", "smart_turn", "silence"); silence_timeout_secs; smart_turn_max_wait_secs; vad_stop_secs.
 - call: idle_timeout_secs, max_idle_checks, max_duration_secs, end_call_enabled, max_reply_words (spoken reply cap), one_question_per_turn.
 - tools: webhook tools {name, description, parameters (JSON Schema), url, method}. Built-in demo endpoints exist for check_availability, book_appointment, save_lead, reserve_table and update_order (cash-on-delivery orders) — use add_demo_tools to attach them when the user has no API yet.
@@ -73,7 +73,7 @@ TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "list_voices",
-            "description": "The Bulbul voices an agent can use (id, name, gender).",
+            "description": "The Azure voices an agent can use (id, name, gender).",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -115,7 +115,7 @@ TOOLS: List[Dict[str, Any]] = [
             "name": "update_agent",
             "description": (
                 "Change an agent's config by deep-merging `changes` into it (objects merge, lists and values replace). "
-                "Example: {\"tts\": {\"voice\": \"ritu\"}, \"turn_taking\": {\"interruption_min_words\": 2}}. "
+                "Example: {\"tts\": {\"voice\": \"hi-IN-SwaraNeural\"}, \"turn_taking\": {\"interruption_min_words\": 2}}. "
                 "Saved as a new version. Returns the changed fields or validation errors."
             ),
             "parameters": {
@@ -220,7 +220,7 @@ def _diff(before: Dict[str, Any], after: Dict[str, Any], prefix: str = "") -> Li
 def voice_problems(config: AgentConfig) -> List[str]:
     """An unknown voice would fail at call time, so reject it here."""
     if config.tts.voice and config.tts.voice not in voice_ids():
-        return [f"tts.voice {config.tts.voice!r} isn't a Bulbul voice; use one of {voice_ids()}"]
+        return [f"tts.voice {config.tts.voice!r} isn't one of the agent voices; use one of {voice_ids()}"]
     return []
 
 

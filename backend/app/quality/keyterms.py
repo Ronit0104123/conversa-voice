@@ -3,8 +3,8 @@ Keyterm suggestions from reviewed calls.
 
 When a reviewer corrects a transcript, the words they typed that the speech
 service didn't hear are what it struggles with. Names and jargon among them
-(product names, places, people) are what `stt.keyterms` is for: Saaras is
-told they're likely to come up. Common words aren't, and numbers can't be
+(product names, places, people) are what `stt.keyterms` is for: Deepgram
+boosts them (keyterm prompting). Common words aren't, and numbers can't be
 fixed that way, so both are left out.
 
 A word that also appears in the agent's own text (prompt, knowledge, first

@@ -14,10 +14,10 @@
 
 
 stt:
-  sarvam:
-    saaras_v4:
-      unit: "hour"
-      price_usd: null   # verify at https://www.sarvam.ai/api-pricing before quoting
+  deepgram:
+    nova_3:
+      unit: "minute"
+      price_usd: null   # verify at https://deepgram.com/pricing before quoting (streaming, monolingual; promos come and go)
 
 llm:
   openai:
@@ -30,7 +30,7 @@ llm:
         price_usd: null
 
 tts:
-  sarvam:
-    bulbul_v3:
-      unit: "10K characters"
-      price_usd: null   # verify at https://www.sarvam.ai/api-pricing before quoting
+  azure:
+    neural:
+      unit: "1M characters"
+      price_usd: null   # verify at https://azure.microsoft.com/pricing/details/speech/ for your region before quoting

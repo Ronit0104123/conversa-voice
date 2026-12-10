@@ -7,7 +7,7 @@ import { Badge, ChipsInput, Field, NumberInput, SelectInput, Slider } from "../u
 import { KeytermSuggestions } from "./KeytermSuggestions";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
-const DEFAULT_VOICE = "ritu";
+const DEFAULT_VOICE = "hi-IN-SwaraNeural";
 
 /** The fixed provider behind one stage, with whether this server has its key. */
 function StackRow({ stage, entry }: { stage: string; entry: StackEntry | undefined }) {

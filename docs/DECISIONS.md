@@ -148,13 +148,10 @@ in the config, each with its own prompt and tools, run by the same runtime.
 Agents used to pick from many STT, LLM and TTS providers. In an audit with a
 real call to every option, several failed (models retired, credits run out,
 voices that didn't exist), and the Studio was offering choices nobody had
-tested. Conversa now builds Hinglish agents only, on the stack that won the
-benchmark on Hinglish phone audio: Sarvam Saaras v4 in codemix mode for
-speech-to-text, OpenAI gpt-4.1-mini, and Sarvam Bulbul v3 for the voice. One
-Sarvam key covers both speech stages, and every option the Studio shows (the
-Bulbul voices) is checked against the live API. Sarvam doesn't detect end of
-turn, so Smart Turn v3 does, with its wait when unsure capped at 1 s. Older
-agent documents are moved onto the stack when they load.
+tested. Conversa now builds Hinglish agents only, on one stack: speech-to-text,
+OpenAI gpt-4.1-mini, and a voice. Smart Turn v3 decides end of turn, with its
+wait when unsure capped at 1 s. Older agent documents are moved onto the
+stack when they load.
 
 ## 20. No campaigns
 Outbound campaigns (contact sheets, call windows, retries, a Twilio dialer)
@@ -164,3 +161,20 @@ nothing to do with that. Per-call data still reaches an agent as
 `{{variables}}` in the call's start request, which is how the evals and the
 landing demo pass their sample orders. The code is in git history
 (`f6bcac7`) if outbound calling comes back.
+
+## 21. Deepgram Nova-3 and Azure voices instead of Sarvam
+The stack first used Sarvam for both speech stages (Saaras v4 and Bulbul v3),
+which won a small benchmark on Hinglish phone audio. It moved off Sarvam when
+the credit ran out, to providers with free credit and per-minute pricing:
+- **Deepgram Nova-3, `language=hi`**, for speech-to-text. It streams, takes a
+  Finalize at each VAD stop, and accepts keyterm prompts. It writes Hindi in
+  Devanagari, English words in Latin and numbers as Hindi words (बारह), so
+  the ASR metrics turn number words into digits before comparing
+  (`quality/numbers.py`).
+- **Azure neural voices (hi-IN)** for TTS, with the speed sent as SSML
+  prosody. Agents saved with a Bulbul voice get an Azure voice of the same
+  gender, so their persona's Hindi gender forms still match.
+The cost: Sarvam's codemix mode transcribed Hinglish as one language, and
+Nova-3's Hindi model is the closest Deepgram has. The Quality page measures
+it on real calls (word error rate, entity accuracy, the second listen), so
+a better model can replace it on evidence.

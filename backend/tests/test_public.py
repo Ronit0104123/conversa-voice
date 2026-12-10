@@ -18,7 +18,7 @@ async def client(monkeypatch):
 
 async def test_public_reference_data(client):
     catalog = (await client.get("/api/public/catalog")).json()
-    assert [catalog[s]["id"] for s in ("stt", "llm", "tts")] == ["sarvam", "openai", "sarvam"]
+    assert [catalog[s]["id"] for s in ("stt", "llm", "tts")] == ["deepgram", "openai", "azure"]
     assert "api_key" not in str(catalog).lower()
     templates = (await client.get("/api/public/templates")).json()["templates"]
     assert {t["id"] for t in templates} >= {"blank", "customer_support"}

@@ -6,10 +6,10 @@
  */
 
 // ── Agent config (schema.py) ──────────────────────────────────────────────────
-// Every agent speaks Hinglish on one fixed stack: Sarvam Saaras v4 → GPT-4.1
-// mini → Sarvam Bulbul v3. The provider fields are fixed; the agent picks the rest.
+// Every agent speaks Hinglish on one fixed stack: Deepgram Nova-3 → GPT-4.1
+// mini → Azure Neural TTS. The provider fields are fixed; the agent picks the rest.
 export type STTConfig = {
-  provider: "sarvam";
+  provider: "deepgram";
   /** Names and jargon the recognizer should favour. */
   keyterms: string[];
 };
@@ -22,8 +22,8 @@ export type LLMConfig = {
 };
 
 export type TTSConfig = {
-  provider: "sarvam";
-  /** A Bulbul v3 voice id; null = ritu. */
+  provider: "azure";
+  /** An Azure hi-IN voice name; null = hi-IN-SwaraNeural. */
   voice: string | null;
   speed: number;
 };
@@ -138,9 +138,9 @@ export function defaultAgentConfig(): AgentConfig {
     first_message_mode: "assistant_first",
     variables: {},
     timezone: "Asia/Kolkata",
-    stt: { provider: "sarvam", keyterms: [] },
+    stt: { provider: "deepgram", keyterms: [] },
     llm: { provider: "openai", model: "gpt-4.1-mini", temperature: null, max_tokens: 400 },
-    tts: { provider: "sarvam", voice: null, speed: 1.0 },
+    tts: { provider: "azure", voice: null, speed: 1.0 },
     turn_taking: {
       interruptions_enabled: true,
       interruption_min_words: 0,

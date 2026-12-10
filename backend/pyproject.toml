@@ -7,7 +7,7 @@ dependencies = [
     # Pipecat core + extras needed for Stage 1
     # Pin the exact version so imports stay stable.
     # Run `uv lock --upgrade-package pipecat-ai` to bump later.
-    "pipecat-ai[webrtc,silero,openai,sarvam,runner]>=1.12.0",
+    "pipecat-ai[webrtc,silero,openai,deepgram,azure,runner]>=1.12.0",
     # Web framework for the FastAPI session/settings/history API
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",

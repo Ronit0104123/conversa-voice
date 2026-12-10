@@ -25,9 +25,9 @@ async def test_demo_agent_is_seeded():
     assert demo is not None
     assert demo.name == "Conversa demo" and demo.is_public and not demo.archived
     assert demo.config.agent_name == "Riya" and demo.config.tools[0].name == "update_order"
-    assert demo.config.stt.provider == "sarvam"
+    assert demo.config.stt.provider == "deepgram"
     assert demo.config.llm.provider == "openai" and demo.config.llm.model == "gpt-4.1-mini"
-    assert demo.config.tts.provider == "sarvam"
+    assert demo.config.tts.provider == "azure"
     assert demo.version in [v["version"] for v in await AgentRepo.versions(DEMO_AGENT_ID)]
 
 
