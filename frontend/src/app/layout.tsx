@@ -14,7 +14,7 @@ export const metadata: Metadata = {
   // Opt out of browser extensions that force dark mode (Dark Reader honours this).
   other: { "darkreader-lock": "true" },
   openGraph: { title: TITLE, description: SUMMARY, type: "website", siteName: "Conversa" },
-  twitter: { card: "summary", title: TITLE, description: SUMMARY },
+  twitter: { card: "summary_large_image", title: TITLE, description: SUMMARY },
 };
 
 export const viewport: Viewport = {
