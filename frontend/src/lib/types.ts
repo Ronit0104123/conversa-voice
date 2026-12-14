@@ -38,8 +38,6 @@ export type TurnTakingConfig = {
   end_of_turn: EndOfTurnMode;
   silence_timeout_secs: number;
   smart_turn_max_wait_secs: number;
-  /** "" = Pipecat's bundled Smart Turn v3.2; else a fine-tuned model's name (GET /api/turn-models). */
-  smart_turn_model?: string;
   vad_confidence: number;
   vad_start_secs: number;
   vad_stop_secs: number;
@@ -155,7 +153,6 @@ export function defaultAgentConfig(): AgentConfig {
       end_of_turn: "auto",
       silence_timeout_secs: 0.8,
       smart_turn_max_wait_secs: 1.0,
-      smart_turn_model: "",
       vad_confidence: 0.7,
       vad_start_secs: 0.2,
       vad_stop_secs: 0.2,
@@ -247,8 +244,6 @@ export type StackEntry = {
   key_present: boolean;
 };
 
-/** A Smart Turn model an agent can use (GET /api/turn-models). */
-export type TurnModel = { name: string; label: string; bundled: boolean; size_mb?: number; added_at?: string };
 
 export type Catalog = {
   stt: StackEntry;
@@ -460,7 +455,6 @@ export type QualityReport = {
 };
 
 export type DatasetSummary = {
-  smart_turn: { review: number; complete: number; incomplete: number };
   asr: { cases: number; corrected: number };
 };
 

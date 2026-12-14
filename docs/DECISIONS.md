@@ -225,8 +225,19 @@ agents" are crowded too (Vapi, Retell, Cekura and others). What's missing for
 Hinglish phone calls is the audio side: turns cut off while a caller reads
 out an order number, misheard amounts and pincodes, slow replies. So the
 project is about measuring those on every call and proving each fix on past
-calls: the turn log, flags, review, turn tuning by replay, ASR metrics and a
-Smart Turn fine-tune with a benchmark. The prompt loop is there too, judged
+calls: the turn log, flags, review, turn tuning by replay and ASR metrics.
+The prompt loop is there too, judged
 by the same kind of evidence. The Studio stays a thin editor for the agents
 under test. Features that only serve building agents, such as a knowledge base
 or MCP, are left out.
+
+## 26. No Smart Turn fine-tune
+The repo had a kit to fine-tune Smart Turn on reviewed Hinglish turns (one
+rented GPU), a benchmark, and a generator of synthetic Hindi clips to start
+with. It was removed before it was ever run. Hinglish fine-tunes of the same
+model are already public on Hugging Face, so a new one shows nothing, and it
+would need hundreds of reviewed real calls plus GPU time to be worth
+shipping. On calls the turn model costs a median 12 ms a turn; the time goes
+to the LLM and to waiting for the first sentence. Turn mistakes are handled
+instead by replaying recorded calls under other turn settings (ARCHITECTURE.md,
+turn tuning), which needs no training.

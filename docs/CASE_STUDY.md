@@ -494,7 +494,7 @@ faster or nearer LLM endpoint (~0.9 s is the largest stage); Deepgram's
 endpointing settings (~0.4 s); and turn settings, which trade speed
 against cut-offs (§10).
 
-## 10. Smart Turn and the GPU module
+## 10. Smart Turn
 
 **Where the "about 60%" comes from.** It is the published benchmark of
 Smart Turn on a public end-of-turn test set (58.9% recall on finished
@@ -516,19 +516,11 @@ no prompt change can fix them.
    real calls and pick the setting that cuts the cut-offs without making
    replies slow. Keep the wait cap: it bounds the cost of a wrong "not
    done".
-2. *Later, with the GPU module:* fine-tune Smart Turn on Hindi. The kit
-   (`training/smart_turn/`) mixes the Hindi examples with the original
-   data and trains on one L4 GPU on Modal; the time, and so the cost,
-   scales with the mix size (shown after `prepare`). The benchmark above is the before; ship the fine-tune only if it
-   beats the bundled model on real recorded turns, not just on synthetic
-   ones. It needs `pip install modal && modal setup` once.
-
-**Is the GPU module needed for the self-improving loop?** No. The prompt
-loop, the test calls and Smart Turn at call time all run on CPU and APIs.
-The GPU is only for training the Hindi turn model, and that should wait
-until there are real calls to validate it on. Synthetic clips are clean,
-single-speaker TTS; a model tuned only on them can look better on the
-benchmark and still cut off real callers.
+2. *Not a fine-tune.* This study planned to fine-tune Smart Turn on Hindi
+   with a GPU kit. The kit was later removed unrun (DECISIONS.md §26):
+   Hinglish fine-tunes of the model are already public, it would need
+   hundreds of reviewed real calls, and on calls the model costs a median
+   12 ms a turn, so the delay is elsewhere.
 
 ## 11. Limits of this test
 

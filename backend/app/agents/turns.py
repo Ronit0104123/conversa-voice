@@ -6,9 +6,9 @@ LLMUserAggregatorParams. Every strategy is built fresh per call because they
 keep per-call state.
 
 How the end of the caller's turn is decided (`end_of_turn`):
-  smart_turn Pipecat Smart Turn v3 (bundled ONNX model, or a fine-tuned one
-             named in `smart_turn_model`, CPU) on VAD pauses, waiting at
-             most `smart_turn_max_wait_secs` when it's unsure.
+  smart_turn Pipecat Smart Turn v3 (the bundled ONNX model, on the CPU) on
+             VAD pauses, waiting at most `smart_turn_max_wait_secs` when
+             it's unsure.
   silence    end the turn after `silence_timeout_secs` without speech.
   auto       smart_turn (the STT doesn't decide turns).
 
@@ -78,10 +78,8 @@ def _stop_strategies(mode: str, cfg: TurnTakingConfig, on_judged: Optional[OnJud
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 
     from app.agents.smart_turn import TimedSmartTurn
-    from app.agents.turn_models import resolve
 
     analyzer = TimedSmartTurn(
-        smart_turn_model_path=resolve(cfg.smart_turn_model),
         params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
         on_judged=on_judged,
     )

@@ -17,9 +17,8 @@ Two ideas carry it:
    a timed log of every turn (§8, §9). Rules flag the turns that went wrong,
    and a review turns flags into labels (§9). Fixes come from a fast loop
    (prompt drafts judged by the test suite in §11, turn settings replayed on
-   recorded calls, keyterms from mishearings) and a slow loop (Smart Turn
-   fine-tuned on reviewed turns and benchmarked against the current model).
-   Each fix is a new version, and quality numbers are kept per version.
+   recorded calls, keyterms from mishearings). Each fix is a new version,
+   and quality numbers are kept per version.
 
 ```mermaid
 flowchart LR
@@ -186,7 +185,7 @@ function from `TurnTakingConfig` to Pipecat 1.12 objects:
 | Setting | Pipecat |
 |---|---|
 | `end_of_turn: auto` | `smart_turn` (Deepgram's own turn detection, Flux, is English-only) |
-| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))`: Pipecat's local Smart Turn v3 (bundled ONNX model, or the fine-tuned one named in `smart_turn_model`, CPU), reporting the end of the audio behind each verdict |
+| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))`: Pipecat's local Smart Turn v3 (the bundled ONNX model, CPU), reporting the end of the audio behind each verdict |
 | `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
 | `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)` |
 | `interruption_min_words` 0/1 | start = `VADUserTurnStartStrategy` + `TranscriptionUserTurnStartStrategy` |
@@ -222,8 +221,7 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 🔒 `POST /calls/{id}/flags` | re-run the automatic flags on a saved call |
 | 🔒 `GET /review?agent_id=&limit=` | the review queue: unanswered flags on recorded calls, newest first, and the answers so far |
 | 🔒 `PUT /calls/{id}/labels` · `DELETE /calls/{id}/labels?turn=&flag=` | answer a flag (`{turn, flag, answer, transcript?}`) or take the answer back |
-| 🔒 `GET /datasets?agent_id=` · `GET /datasets/{smart-turn,asr}.zip?agent_id=&include_auto=` | what the exports hold; the Smart Turn training set or ASR test set as a zipped audiofolder |
-| 👁 `GET /turn-models` | Smart Turn models an agent can pick: the bundled one and fine-tuned `.onnx` files in the models folder |
+| 🔒 `GET /datasets?agent_id=` · `GET /datasets/asr.zip?agent_id=` | what the export holds; the ASR test set as a zipped audiofolder |
 | 👁 `GET /agents/{id}/asr` | the live transcripts (and the second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
 | 👁 `GET /agents/{id}/evals` · 🔒 `PUT /agents/{id}/evals/suite` · 🔒 `POST /agents/{id}/evals/suite/import` · 🔒 `POST /agents/{id}/evals/runs` · 👁 `GET /evals/runs/{run_id}` | the agent's test suite, recent runs and whether voice tests can run; save the suite (YAML); start from a template's suite; run it in the background (`{runs, only, mode: text \| voice}`); one run with every simulated call |
 | 🔒 `POST /evals/runs/{run_id}/improve` · 🔒 `POST /evals/runs/{run_id}/apply` | draft a revised prompt from a run's failures and test it (a candidate run); save a better draft as a new version |
@@ -392,23 +390,13 @@ keeps `decision_at`, so it is a Smart Turn training example; a correction
 keeps what the speech service heard and what was said, so it is an ASR test
 case. Slow replies and slow tools are measurements and aren't reviewed.
 
-### Smart Turn models
+### Smart Turn
 
-An agent picks its turn model in the editor (`turn_taking.smart_turn_model`):
-Pipecat's bundled v3.2, or any `<name>.onnx` in `smart_turn.models_dir`
-(`backend/data/models/smart-turn`, see `GET /turn-models`). A missing file
-falls back to the bundled model, so calls never break.
-
-`python -m scripts.benchmark_smart_turn <dataset>` scores models on a Smart
-Turn export through Pipecat's own analyzer: accuracy, the cut-off rate
-("done" when the caller wasn't) and the late rate ("not done" when they
-were), per source, and ms per turn. `--split test` keeps to the held-out
-calls the training kit doesn't train on.
-
-[training/smart_turn/](../training/smart_turn/) fine-tunes a model: it mixes
-the reviewed exports (split by call) with the public clips in the agent's
-languages and runs pipecat-ai/smart-turn's own `train.py` on one Modal L4,
-which exports the int8 ONNX the analyzer loads.
+Calls use Pipecat's bundled Smart Turn v3.2. The turn-settings replay runs
+the same model on recorded audio
+([backend/app/quality/turn_model.py](../backend/app/quality/turn_model.py)),
+through Pipecat's own analyzer, so its verdicts are the ones a call gets.
+Fine-tuning it was dropped (DECISIONS.md §26).
 
 The replay is faithful: on a test call, re-scoring each verdict's window
 from the recording gave 0.559 / 0.008 / 0.982 where the live model had said
@@ -486,19 +474,11 @@ kept answering 503 under load.
 
 ### Datasets
 
-[backend/app/quality/dataset.py](../backend/app/quality/dataset.py) cuts
-datasets from the recordings, as Hugging Face audiofolders (`audio/*.flac`
-plus `metadata.jsonl`):
-
-- **Smart Turn**: one example per turn-end decision: 16 kHz caller audio
-  ending at `decision_at` (the model's own window) and `endpoint_bool`.
-  `review` examples are people's answers to cut-off and late-end flags, the
-  model's mistakes. Optional `auto` examples are verdicts the call itself
-  confirmed (a "not done" after which the caller went on; a "done" the agent
-  answered with no resumption), so a fine-tune doesn't forget what already
-  works.
-- **ASR**: one test case per reviewed transcript flag: the turn's caller
-  audio, what the speech service heard, and what was said.
+[backend/app/quality/dataset.py](../backend/app/quality/dataset.py) cuts an
+ASR test set from the recordings, as a Hugging Face audiofolder
+(`audio/*.flac` plus `metadata.jsonl`): one test case per reviewed
+transcript flag, with the turn's caller audio, what the speech service
+heard, and what was said.
 
 The Review page downloads either as a zip (`GET /datasets/{smart-turn|asr}.zip`);
 `python -m scripts.export_dataset` writes a folder with no size limit.

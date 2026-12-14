@@ -19,13 +19,10 @@ on past calls before it ships:
      └── ship only if better ◄── slow loop: retrain the turn model ◄┘
 ```
 
-- **Fast loop (minutes, no training).** A prompt fix drafted from failed test
-  calls must pass more of the agent's scenarios and break none. Turn settings
-  are replayed on the agent's recorded calls. Keyterms come from the words
-  speech recognition kept missing.
-- **Slow loop (a rented GPU, under an hour).** Smart Turn, the model that
-  decides whether the caller has finished, is fine-tuned on reviewed turns,
-  then benchmarked against the current model on held-out recorded turns.
+- **A prompt fix drafted from failed test calls** must pass more of the
+  agent's scenarios and break none.
+- **Turn settings are replayed on the agent's recorded calls.**
+- **Keyterms come from the words speech recognition kept missing.**
 
 Every change is a new agent version, and quality numbers are kept per version,
 so each fix has a before and an after.
@@ -39,7 +36,6 @@ under test, not a general agent builder.
 frontend/   Next.js 16: landing page (/) and the Studio (/studio)
 backend/    Pipecat 1.12 voice runtime + FastAPI API, one process on :7860
 docs/       Architecture and design decisions
-training/   Smart Turn fine-tuning kit (data mix + Modal runner)
 ```
 
 ## The loop, piece by piece
@@ -102,16 +98,10 @@ training/   Smart Turn fine-tuning kit (data mix + Modal runner)
   the caller said, how many the transcript got right. Hindi number words
   are normalised to digits first. The words it kept missing are offered as
   keyterms. See [backend/app/quality/asr_metrics.py](backend/app/quality/asr_metrics.py).
-- **Turn detection retrained on your calls.** The training kit mixes reviewed
-  turns with the public Smart Turn clips in Hindi and English, and fine-tunes
-  on one rented GPU (Modal). A benchmark replays recorded turns through
-  Pipecat's own analyzer and reports the cut-off and late rates of each
-  model, before any agent switches. See [training/smart_turn/](training/smart_turn/).
 
-**Results.** Before-and-after numbers need real calls: enough reviewed turns
-to train on and to hold out. The pieces that produce them are the Quality
-page (flag rates per version), the Tests page (pass rates per version) and
-`backend/scripts/benchmark_smart_turn.py` (cut-off and late rates per model).
+**Results.** Before-and-after numbers need real calls. The pieces that
+produce them are the Quality page (flag rates per version) and the Tests
+page (pass rates per version).
 
 ## The agent runtime
 

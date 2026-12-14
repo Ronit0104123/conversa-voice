@@ -3,7 +3,7 @@ Suggest an agent's turn settings from its own calls.
 
 Every recorded call is replayed (app/quality/turn_replay.py) under a grid of
 `vad_stop_secs` x `smart_turn_max_wait_secs`, with the agent's other turn
-settings and Smart Turn model. Each setting gets a cut-off rate and the
+settings and the bundled Smart Turn model. Each setting gets a cut-off rate and the
 waits after callers finished; they are ranked by
 
     cost = mean wait + CUT_OFF_COST_SECS x cut-off rate
@@ -27,8 +27,7 @@ import soundfile as sf
 import soxr
 
 from app.agents.schema import TurnTakingConfig
-from app.agents.turn_models import resolve
-from app.quality.turn_bench import TurnModel
+from app.quality.turn_model import TurnModel
 from app.quality.turn_replay import caller_turns, live_outcomes, score, simulate, summarize, vad_scores, vad_spans
 from app.recording.store import recording_path
 
@@ -171,9 +170,8 @@ def replays_from_disk(calls: List[Dict[str, Any]], model: TurnModel) -> Iterator
 
 
 def run(calls: List[Dict[str, Any]], cfg: TurnTakingConfig, progress: Optional[Progress] = None) -> Dict[str, Any]:
-    """Tune on these recorded calls with the agent's Smart Turn model (the
-    bundled one if its file is gone, as on a live call)."""
-    model = TurnModel(cfg.smart_turn_model if resolve(cfg.smart_turn_model) else "")
+    """Tune on these recorded calls with the Smart Turn model calls use."""
+    model = TurnModel()
     result = tune(replays_from_disk(calls, model), cfg, progress, total=len(calls))
     return {
         **result,

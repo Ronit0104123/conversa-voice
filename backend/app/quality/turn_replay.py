@@ -30,8 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 from pipecat.audio.vad.vad_analyzer import VAD_MIN_VOLUME
 
-from app.quality.dataset import MODEL_WINDOW_SECS, PRE_SPEECH_SECS
-from app.quality.turn_bench import THRESHOLD
+from app.quality.turn_model import MODEL_WINDOW_SECS, PRE_SPEECH_SECS, THRESHOLD
 from app.recording.sync import to_file
 
 FRAME_SECS = 0.032  # one Silero frame: 512 samples at 16 kHz, 256 at 8 kHz

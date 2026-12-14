@@ -103,9 +103,6 @@ class TurnTakingConfig(_Base):
     # silence it waits through before ending the turn anyway. Pipecat's 3 s
     # default made every misjudged Hindi turn feel stuck.
     smart_turn_max_wait_secs: float = Field(default=1.0, ge=0.5, le=3.0)
-    # Which Smart Turn model: "" = Pipecat's bundled v3.2, or the name of a
-    # fine-tuned model in smart_turn.models_dir (app/agents/turn_models.py).
-    smart_turn_model: str = Field(default="", max_length=64, pattern=r"^([A-Za-z0-9][A-Za-z0-9_.\-]{0,63})?$")
 
     # Voice activity detection (Silero).
     vad_confidence: float = Field(default=0.7, ge=0.3, le=0.95)
