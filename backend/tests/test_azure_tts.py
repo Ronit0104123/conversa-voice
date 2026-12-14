@@ -12,15 +12,22 @@ from app.agent.azure_tts import WarmAzureTTSService
 
 
 class FakeSynthesizer:
-    """Azure's SpeechSynthesizer: a request fires its audio event, then completes."""
+    """Azure's SpeechSynthesizer: a request fires its audio event, then completes.
+
+    As with Azure, the request can return before its completed event fires.
+    """
 
     def __init__(self, service=None):
         self.service, self.requests, self.stops = service, [], 0
+        self.completed_delay: float | None = 0.0  # None: the completed event never comes
 
     def speak_ssml_async(self, ssml):
         self.requests.append(ssml)
         event = SimpleNamespace(result=SimpleNamespace(audio_data=b"\0\0" * 480))
         self.service._handle_synthesizing(event)  # what Azure's thread does mid-request
+        if self.completed_delay is not None:
+            done = SimpleNamespace(result=None)
+            asyncio.get_running_loop().call_later(self.completed_delay, self.service._handle_completed, done)
         return SimpleNamespace(get=lambda: None)
 
     def stop_speaking_async(self):
@@ -99,6 +106,26 @@ async def test_a_failed_warm_up_doesnt_break_the_call(tts):
         raise RuntimeError("no network")
 
     tts._speech_synthesizer.speak_ssml_async = broken
+    tts._warm_up()
+    await tts._wait_for_warm_up()
+    assert tts._warming is None and not tts._muted
+
+
+async def test_the_warm_ups_late_completed_event_doesnt_end_the_next_reply(tts, monkeypatch):
+    ended = []
+    monkeypatch.setattr(AzureTTSService, "_handle_completed", lambda self, evt: ended.append(evt))
+    tts._speech_synthesizer.completed_delay = 0.05  # the request returns 50 ms before its completed event
+    tts._warm_up()
+    await tts._wait_for_warm_up()
+    await asyncio.sleep(0.1)
+    assert ended == [] and not tts._muted  # the warm-up's event was dropped, not taken as the greeting's end
+    tts._handle_completed(SimpleNamespace(result=None))
+    assert len(ended) == 1  # a real reply's completion still goes through
+
+
+async def test_a_warm_up_whose_completed_event_never_comes_still_ends(tts, monkeypatch):
+    monkeypatch.setattr("app.agent.azure_tts.WARM_UP_END_TIMEOUT_SECS", 0.05)
+    tts._speech_synthesizer.completed_delay = None
     tts._warm_up()
     await tts._wait_for_warm_up()
     assert tts._warming is None and not tts._muted

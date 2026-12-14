@@ -12,6 +12,10 @@ Here Azure is stopped only while it is synthesizing (a real barge-in). After
 such a stop, and at the start of the call, a short silent request warms a
 new connection; its audio and events are dropped, and a reply waits for it
 rather than racing it.
+
+The warm-up ends at Azure's completed event, not when its request returns:
+the request can return first, and a completed event let through after that
+would end the next reply before its audio (a silent greeting).
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.azure.tts import AzureTTSService
 
 WARM_UP_BREAK_MS = 50
+WARM_UP_END_TIMEOUT_SECS = 2.0
 
 
 class WarmAzureTTSService(AzureTTSService):
@@ -32,6 +37,8 @@ class WarmAzureTTSService(AzureTTSService):
         self._synthesizing = False
         self._muted = False  # a warm-up is running: its events aren't for the call
         self._warming: Optional[asyncio.Task] = None
+        self._warm_up_ended: Optional[asyncio.Event] = None
+        self._warm_up_loop: Optional[asyncio.AbstractEventLoop] = None
 
     # ── Warming ───────────────────────────────────────────────────────────────
     async def start(self, frame: StartFrame):
@@ -49,15 +56,25 @@ class WarmAzureTTSService(AzureTTSService):
         )
 
     async def _warm(self) -> None:
+        self._warm_up_loop = asyncio.get_running_loop()
+        self._warm_up_ended = asyncio.Event()
         self._muted = True
         try:
             future = self._speech_synthesizer.speak_ssml_async(self._warm_up_ssml())
             await asyncio.to_thread(future.get)
+            await asyncio.wait_for(self._warm_up_ended.wait(), WARM_UP_END_TIMEOUT_SECS)
+        except TimeoutError:
+            logger.warning(f"{self}: warm-up's completed event never came")
         except Exception as e:  # a failed warm-up only costs the latency it was meant to save
             logger.warning(f"{self}: warm-up failed: {e}")
         finally:
             self._muted = False
             self._warming = None
+
+    def _end_warm_up(self) -> None:
+        """Called on Azure's thread when the warm-up's last event arrives."""
+        if self._warm_up_loop is not None and self._warm_up_ended is not None:
+            self._warm_up_loop.call_soon_threadsafe(self._warm_up_ended.set)
 
     async def _wait_for_warm_up(self) -> None:
         if self._warming is not None:
@@ -97,9 +114,13 @@ class WarmAzureTTSService(AzureTTSService):
             super()._handle_word_boundary(evt)
 
     def _handle_completed(self, evt):
-        if not self._muted:
+        if self._muted:
+            self._end_warm_up()
+        else:
             super()._handle_completed(evt)
 
     def _handle_canceled(self, evt):
-        if not self._muted:
+        if self._muted:
+            self._end_warm_up()
+        else:
             super()._handle_canceled(evt)
