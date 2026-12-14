@@ -129,3 +129,22 @@ async def test_a_warm_up_whose_completed_event_never_comes_still_ends(tts, monke
     tts._warm_up()
     await tts._wait_for_warm_up()
     assert tts._warming is None and not tts._muted
+
+
+async def test_a_reply_waiting_for_a_slow_warm_up_keeps_its_audio_context(tts, monkeypatch):
+    monkeypatch.setattr("app.agent.azure_tts.WARM_UP_KEEPALIVE_SECS", 0.01)
+    refreshed = []
+    tts._refresh_audio_context = refreshed.append
+    tts._warming = asyncio.get_running_loop().create_task(asyncio.sleep(0.05))
+    await tts._wait_for_warm_up("ctx")
+    assert len(refreshed) >= 3 and set(refreshed) == {"ctx"}  # Pipecat would close it after 3 s of nothing
+
+
+def test_the_synthesizer_asks_azure_for_uncompressed_audio(tts):
+    from azure.cognitiveservices.speech import PropertyId, SpeechConfig
+
+    tts._speech_config = SpeechConfig(subscription="k", region="centralindia")
+    before = tts._speech_synthesizer
+    tts._use_uncompressed_audio()
+    assert tts._speech_config.get_property(PropertyId.SpeechServiceConnection_SynthEnableCompressedAudioTransmission) == "false"
+    assert tts._speech_synthesizer is not before

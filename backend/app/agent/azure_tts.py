@@ -15,20 +15,33 @@ rather than racing it.
 
 The warm-up ends at Azure's completed event, not when its request returns:
 the request can return first, and a completed event let through after that
-would end the next reply before its audio (a silent greeting).
+would end the next reply before its audio (a silent greeting). A reply that
+waits for a slow warm-up keeps its audio context alive meanwhile: Pipecat
+closes a context that gets nothing for 3 s as "completed with no audio" and
+drops the audio that comes after (the other cause of silent greetings).
+
+Azure's SDK fetches compressed audio by default and decodes it locally:
+above 8 kHz that is MP3 through Apple's codec on macOS, which has crashed
+the server (SIGSEGV in CSpxAppleCodecAdapter). The synthesizer here asks for
+raw PCM instead.
 """
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import AsyncGenerator, Optional
+
+from azure.cognitiveservices.speech import PropertyId, SpeechSynthesizer
 
 from loguru import logger
 from pipecat.frames.frames import Frame, InterruptionFrame, StartFrame
-from pipecat.processors.frame_processor import FrameDirection
+from pipecat.processors.frame_processor import FrameDirection, FrameProcessorSetup
 from pipecat.services.azure.tts import AzureTTSService
 
 WARM_UP_BREAK_MS = 50
 WARM_UP_END_TIMEOUT_SECS = 2.0
+WARM_UP_KEEPALIVE_SECS = 1.0  # well under Pipecat's 3 s stop_frame_timeout_s
+SLOW_WARM_UP_SECS = 1.0
 
 
 class WarmAzureTTSService(AzureTTSService):
@@ -39,6 +52,20 @@ class WarmAzureTTSService(AzureTTSService):
         self._warming: Optional[asyncio.Task] = None
         self._warm_up_ended: Optional[asyncio.Event] = None
         self._warm_up_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    async def setup(self, setup: FrameProcessorSetup):
+        await super().setup(setup)
+        self._use_uncompressed_audio()
+
+    def _use_uncompressed_audio(self) -> None:
+        """Rebuild Pipecat's synthesizer without compressed transport (the
+        setting only counts when the synthesizer is created)."""
+        self._speech_config.set_property(PropertyId.SpeechServiceConnection_SynthEnableCompressedAudioTransmission, "false")
+        self._speech_synthesizer = SpeechSynthesizer(speech_config=self._speech_config, audio_config=None)
+        self._speech_synthesizer.synthesizing.connect(self._handle_synthesizing)
+        self._speech_synthesizer.synthesis_completed.connect(self._handle_completed)
+        self._speech_synthesizer.synthesis_canceled.connect(self._handle_canceled)
+        self._speech_synthesizer.synthesis_word_boundary.connect(self._handle_word_boundary)
 
     # ── Warming ───────────────────────────────────────────────────────────────
     async def start(self, frame: StartFrame):
@@ -59,6 +86,7 @@ class WarmAzureTTSService(AzureTTSService):
         self._warm_up_loop = asyncio.get_running_loop()
         self._warm_up_ended = asyncio.Event()
         self._muted = True
+        started = time.perf_counter()
         try:
             future = self._speech_synthesizer.speak_ssml_async(self._warm_up_ssml())
             await asyncio.to_thread(future.get)
@@ -70,19 +98,26 @@ class WarmAzureTTSService(AzureTTSService):
         finally:
             self._muted = False
             self._warming = None
+            if (secs := time.perf_counter() - started) > SLOW_WARM_UP_SECS:
+                logger.info(f"{self}: warm-up took {secs:.1f} s")
 
     def _end_warm_up(self) -> None:
         """Called on Azure's thread when the warm-up's last event arrives."""
         if self._warm_up_loop is not None and self._warm_up_ended is not None:
             self._warm_up_loop.call_soon_threadsafe(self._warm_up_ended.set)
 
-    async def _wait_for_warm_up(self) -> None:
-        if self._warming is not None:
-            await asyncio.wait({self._warming})  # not `await task`: cancelling a reply mustn't cancel the warm-up
+    async def _wait_for_warm_up(self, context_id: Optional[str] = None) -> None:
+        warming = self._warming
+        if warming is None:
+            return
+        # asyncio.wait, not `await task`: cancelling a reply mustn't cancel the warm-up.
+        while not (await asyncio.wait({warming}, timeout=WARM_UP_KEEPALIVE_SECS))[0]:
+            if context_id:
+                self._refresh_audio_context(context_id)
 
     # ── Synthesis ─────────────────────────────────────────────────────────────
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
-        await self._wait_for_warm_up()
+        await self._wait_for_warm_up(context_id)
         self._synthesizing = True
         try:
             async for frame in super().run_tts(text, context_id):
