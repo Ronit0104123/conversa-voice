@@ -180,6 +180,7 @@ def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     from pipecat.services.azure.tts import AzureTTSService
 
     from app.agent.azure_tts import WarmAzureTTSService
+    from app.agent.first_clause import speak_first_clause_early
 
     settings: Dict[str, Any] = dict(
         voice=cfg.get("voice") or "hi-IN-SwaraNeural",
@@ -189,7 +190,8 @@ def build_tts(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     speed = float(cfg.get("speed") or 1.0)
     if abs(speed - 1.0) > 1e-6:  # SSML prosody rate as a multiplier; only when changed
         settings["rate"] = f"{_clamp(speed, 0.5, 2.0):.2f}"
-    return WarmAzureTTSService(api_key=_key(provider), region=azure_region(cfg), settings=AzureTTSService.Settings(**settings))
+    tts = WarmAzureTTSService(api_key=_key(provider), region=azure_region(cfg), settings=AzureTTSService.Settings(**settings))
+    return speak_first_clause_early(tts)
 
 
 # ── Assembly ──────────────────────────────────────────────────────────────────
