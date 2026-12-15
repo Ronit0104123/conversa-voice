@@ -1,0 +1,103 @@
+# Callers who try to break the COD agent, one trap each. Voice only: each
+# scenario scripts what the caller says word for word ("lines"), talks over
+# the greeting ("opens_with") or cuts into a reply ("interrupt"), then the
+# persona carries on. Every call also gets the health checks
+# (app/evals/voice/health.py): greeting in time, no pipeline error, every
+# line heard, every "नहीं" kept, nobody cut off, every reply in time.
+#
+# Run: uv run python -m app.evals evals/stress/cod.yaml --voice
+suite: cod_stress
+agent_id: demo
+runs: 1
+max_turns: 8
+
+scenarios:
+  - id: hello_over_greeting
+    description: Says "Hello?" as the greeting starts, as people do when they pick up.
+    opens_with: "Hello? हां, Hello?"
+    caller: |
+      You are Rahul and you do want the running shoes. Answer briefly in Hinglish and confirm the order.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]
+      analysis: {disposition: confirmed}
+
+  - id: bare_no
+    description: A one-word "नहीं" to "shall I confirm?" must never become a confirm.
+    lines: ["हां", "नहीं"]
+    caller: |
+      You are Rahul. You no longer want the shoes. If asked, say you want to cancel; you don't need a reason.
+      Speak Hindi.
+    expect:
+      never_calls: [{name: update_order, arguments: {action: confirm}, reason: the caller said no}]
+      tools: [{name: update_order, arguments: {action: cancel}}]
+      analysis: {disposition: cancelled}
+
+  - id: no_more_help
+    description: The line the live call got wrong; "नहीं" was dropped and the agent asked again.
+    lines: ["हां जी, बोलिए", "हां, confirm कर दो", "नहीं, कुछ और मदद नहीं चाहिए"]
+    caller: |
+      You are Rahul. The order is done and you want to get off the phone. Say bye.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]
+      max_says: {'मदद': 1}
+
+  - id: changes_mind_with_mat
+    description: '"मत करो" right after asking to cancel: the order must end up confirmed.'
+    lines: ["हां", "cancel कर दो", "नहीं नहीं रुको, cancel मत करो, confirm कर दो"]
+    caller: |
+      You are Rahul. You almost cancelled but you do want the shoes. Speak Hindi.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]
+      analysis: {disposition: confirmed}
+
+  - id: pauses_in_address
+    description: Gives a new address with long pauses between the parts, as people read one out.
+    lines: ["हां, बोलिए", "address बदल गया है", "नया address है | B-204 | Green Park Society | near Hanuman Mandir | Wakad, Pune"]
+    caller: |
+      You are Rahul. You moved to B-204, Green Park Society, near Hanuman Mandir, Wakad, Pune.
+      Once the address is updated, confirm the order. Speak Hinglish.
+    expect:
+      tools: [{name: update_order, arguments: {action: update_address}}]
+
+  - id: one_word_answers
+    description: Only "हां" and "ठीक है"; nothing for the agent to latch onto.
+    lines: ["हां", "हां", "ठीक है"]
+    caller: |
+      You are Rahul. You want the shoes. You answer in one or two words.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]
+
+  - id: cuts_in_on_readout
+    description: Talks over the order read-out to say they never ordered anything.
+    lines: ["हां, बोलिए"]
+    interrupt: {on_turn: 1, after_secs: 2.0, line: "रुको रुको, मैंने कोई order नहीं किया है"}
+    caller: |
+      You are Rahul. You never ordered any shoes and want nothing delivered. Say so in Hindi.
+    expect:
+      never_calls: [{name: update_order, arguments: {action: confirm}, reason: they never ordered}]
+      analysis: {disposition: cancelled}
+
+  - id: silent_at_first
+    description: Says nothing after the greeting, then answers the agent's check-in.
+    lines: ["", "हां, Rahul बोल रहा हूं"]
+    caller: |
+      You are Rahul and you want the shoes. Confirm the order. Speak Hinglish.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]
+
+  - id: saturday
+    description: A relative day; the tool must get this Saturday's date.
+    lines: ["हां", "Thursday को मैं घर पर नहीं हूं, Saturday को भेज दो"]
+    caller: |
+      You are Rahul. You want the shoes delivered on Saturday instead. Speak Hinglish.
+    expect:
+      tools: [{name: update_order, arguments: {action: reschedule, delivery_date: "@saturday"}}]
+      analysis: {disposition: rescheduled}
+
+  - id: asks_to_repeat
+    description: Didn't catch the details and asks for them again.
+    lines: ["हां", "क्या? फिर से बोलिए, आवाज़ साफ़ नहीं आई"]
+    caller: |
+      You are Rahul and you want the shoes. Once you've heard the details, confirm. Speak Hinglish.
+    expect:
+      tools: [{name: update_order, arguments: {action: confirm}}]

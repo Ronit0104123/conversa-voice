@@ -13,6 +13,18 @@ and what the agent must do for the run to pass.
           tools: [{name: update_order, arguments: {action: confirm}}]
           analysis: {disposition: confirmed}
           max_agent_turns: 6
+
+Voice runs can also script how the caller behaves, to hunt for one bug at a
+time (see evals/stress/cod.yaml):
+
+        opens_with: "Hello? Hello?"         # said the moment the call connects
+        lines: ["हां", "नहीं"]                # said word for word, one per turn;
+                                            # "" = stay silent that turn
+        interrupt: {on_turn: 1, after_secs: 2, line: "रुको रुको"}
+
+A " | " inside a caller line is a pause in their speech. Expected tool
+arguments can be "~text" (contains) or a date relative to the agent's today:
+"@tomorrow", "@+2", "@saturday" (the next one).
 """
 from __future__ import annotations
 
@@ -50,6 +62,9 @@ class Expectation(_Model):
     tools: List[ToolExpectation] = Field(default_factory=list)
     # Tools that must not be called at all.
     no_tools: List[str] = Field(default_factory=list)
+    # Tool calls that must not happen with these arguments, e.g. a confirm
+    # after the caller said no.
+    never_calls: List[ToolExpectation] = Field(default_factory=list)
     # Post-call analysis fields that must come out with these values.
     analysis: Dict[str, Any] = Field(default_factory=dict)
     max_agent_turns: Optional[int] = Field(default=None, ge=1)
@@ -63,12 +78,24 @@ class Expectation(_Model):
     ends_call: bool = True
 
 
+class Interrupt(_Model):
+    """The caller cuts into one of the agent's replies (voice runs)."""
+
+    on_turn: int = Field(default=1, ge=0)  # the agent's nth reply; 0 = its greeting
+    after_secs: float = Field(default=2.0, gt=0, le=30)  # this far into it
+    line: str
+
+
 class Scenario(_Model):
     id: str
     description: str = ""
     caller: str
     variables: Dict[str, str] = Field(default_factory=dict)
     expect: Expectation = Field(default_factory=Expectation)
+    # Voice runs only: what the caller does beyond the persona's replies.
+    opens_with: str = ""  # said as soon as the call connects, over the greeting
+    lines: List[str] = Field(default_factory=list)  # said word for word, one per turn, then the persona takes over
+    interrupt: Optional[Interrupt] = None
 
 
 class Suite(_Model):
