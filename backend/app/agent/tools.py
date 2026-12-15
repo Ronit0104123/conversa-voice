@@ -116,9 +116,23 @@ def too_early(tool: WebhookTool, turns: int) -> Optional[Dict[str, str]]:
 END_CALL_SCHEMA = FunctionSchema(
     name="end_call",
     description="End the call once its purpose is done and you've said goodbye, or the caller wants to go.",
-    properties={"farewell": {"type": "string", "description": "A short, warm goodbye to speak before hanging up."}},
+    properties={
+        "farewell": {
+            "type": "string",
+            "description": "A short, warm goodbye to speak before hanging up, in the language you've been speaking.",
+        }
+    },
     required=["farewell"],
 )
+
+
+def _tools_still_running(params: FunctionCallParams) -> List[str]:
+    """The other tools from the same reply that haven't finished. Pipecat
+    starts every call in a reply at once, so they're all registered by the
+    time any of them runs."""
+    running = getattr(params.llm, "_function_call_tasks", None) or {}
+    me = getattr(params, "tool_call_id", None)
+    return [item.function_name for task, item in running.items() if not task.done() and item.tool_call_id != me]
 
 
 async def end_call(params: FunctionCallParams) -> None:
@@ -126,8 +140,19 @@ async def end_call(params: FunctionCallParams) -> None:
 
     Models sometimes call end_call mid-conversation; the guard sends them back
     to ask whether there's anything else instead of cutting the caller off.
+    Nor does it hang up alongside another tool: the farewell was written
+    before that tool's result, so "your order is cancelled" could be a lie.
     """
     farewell = str(params.arguments.get("farewell") or "Thanks for calling. Goodbye!").strip()
+    busy = _tools_still_running(params)
+    if busy:
+        await params.result_callback(
+            {
+                "error": "tool_still_running",
+                "instruction": f"Do not hang up yet. Wait for the {busy[0]} result, tell the caller how it went, then end the call.",
+            }
+        )
+        return
     last = _last_caller_text(params)
     if last is not None and not caller_is_done(last):
         await params.result_callback(
