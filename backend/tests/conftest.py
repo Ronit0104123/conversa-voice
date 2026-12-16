@@ -52,6 +52,10 @@ def pytest_configure(config):
 def pytest_collection_modifyitems(config, items):
     if config._mongo_ok:
         return
+    if os.getenv("REQUIRE_MONGODB") == "1":
+        # CI runs with a MongoDB service: a missing database there is a broken
+        # setup, not a reason to pass with the database tests skipped.
+        raise pytest.UsageError(f"REQUIRE_MONGODB=1 but MongoDB at {os.environ.get('MONGODB_URI')!r} is not reachable")
     skip = pytest.mark.skip(reason="MongoDB at MONGODB_URI is not reachable")
     for item in items:
         if "db" in item.keywords:

@@ -1,10 +1,11 @@
-.PHONY: setup dev backend frontend keys check-keys test smoke evals lint build phone
+.PHONY: setup dev backend frontend keys check-keys test smoke evals lint build phone ci hooks
 
 # One-time install of backend (uv) and frontend (npm) dependencies.
 setup:
 	cd backend && uv sync
 	cd frontend && npm install
 	@test -f .env || cp .env.example .env
+	@$(MAKE) -s hooks
 	@echo "\n✓ Installed. Next: 'make keys' (optional, for live models) then 'make dev'."
 
 # Run voice backend (:7860) and website (:3000) together. Ctrl-C stops both.
@@ -50,3 +51,16 @@ lint:
 
 build:
 	cd frontend && npm run build
+
+# What CI requires before a merge to main, minus the smoke test (that needs a
+# running server: make backend, then make smoke). Needs a reachable MongoDB.
+ci:
+	cd backend && REQUIRE_MONGODB=1 uv run pytest -q
+	cd frontend && npx eslint src && npx tsc --noEmit && npm run build
+
+# Block direct pushes to main (changes go through a pull request and CI).
+# Copied into the shared hooks folder, so every worktree gets it.
+hooks:
+	@cp .githooks/pre-push "$$(git rev-parse --git-common-dir)/hooks/pre-push"
+	@chmod +x "$$(git rev-parse --git-common-dir)/hooks/pre-push"
+	@echo "✓ pre-push hook installed: direct pushes to main are blocked"
