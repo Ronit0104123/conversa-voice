@@ -1,4 +1,4 @@
-.PHONY: setup dev backend frontend keys check-keys test smoke evals lint build phone
+.PHONY: setup dev backend frontend keys check-keys test smoke evals lint build phone ci
 
 # One-time install of backend (uv) and frontend (npm) dependencies.
 setup:
@@ -50,3 +50,9 @@ lint:
 
 build:
 	cd frontend && npm run build
+
+# What CI requires before a merge to main, minus the smoke test (that needs a
+# running server: make backend, then make smoke). Needs a reachable MongoDB.
+ci:
+	cd backend && REQUIRE_MONGODB=1 uv run pytest -q
+	cd frontend && npx eslint src && npx tsc --noEmit && npm run build

@@ -1,0 +1,190 @@
+# Checks every pull request into main, and main itself after a merge.
+#
+# Required before merging (the "CI passed" job sums them up):
+#   backend   pytest against a real MongoDB; database tests may not skip
+#   smoke     the API server with mock providers: every HTTP route plus a
+#             real WebRTC call, persistence and the FLAC recording
+#   frontend  ESLint, TypeScript and the Next.js production build
+#
+# Optional, because they spend provider credits and the model's answers vary:
+#   live-evals  simulated-caller evals with real OpenAI calls. Runs when a PR
+#               has the "run-live-evals" label, or by hand from the Actions tab.
+#               Needs the OPENAI_API_KEY repository secret.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      live_evals:
+        description: Also run the live evals (uses OpenAI credits)
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGODB_URI: mongodb://localhost:27017
+      REQUIRE_MONGODB: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies (from the lock file)
+        run: uv sync --frozen
+      - name: Compile every module
+        run: uv run python -m compileall -q app scripts
+      - name: Run pytest
+        run: uv run pytest -q -rs
+
+  smoke:
+    name: Smoke test (API + WebRTC call)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mongo:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGODB_URI: mongodb://localhost:27017
+      MONGODB_DB: ci_smoke
+      PROVIDER_MODE: mock
+      ADMIN_TOKEN: ci-smoke-token
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+      - name: Start the server with mock providers
+        run: |
+          nohup uv run python -m app.server > server.log 2>&1 &
+          for i in $(seq 1 90); do
+            curl -sf http://localhost:7860/api/health && exit 0
+            sleep 1
+          done
+          echo "Server did not become healthy"; tail -100 server.log; exit 1
+      - name: Run the smoke test
+        run: uv run python scripts/smoke_test.py
+      - name: Server log
+        if: failure()
+        run: tail -300 server.log
+
+  frontend:
+    name: Frontend lint, types and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: ESLint
+        run: npx eslint src
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: Next.js build
+        run: npm run build
+
+  # The one check to require in branch protection: it fails if any required
+  # job failed or was cancelled, so new jobs don't need new protection rules.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [backend, smoke, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every required job succeeded
+        run: |
+          echo '${{ toJSON(needs) }}'
+          [ "${{ needs.backend.result }}" = success ] &&
+          [ "${{ needs.smoke.result }}" = success ] &&
+          [ "${{ needs.frontend.result }}" = success ]
+
+  live-evals:
+    name: Live evals (optional)
+    needs: [backend]
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.live_evals) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-live-evals'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mongo:
+        image: mongo:8
+        ports: ["27017:27017"]
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping: 1})'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      MONGODB_URI: mongodb://localhost:27017
+      MONGODB_DB: ci_evals
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: uv sync --frozen
+      - name: Check the secret
+        run: test -n "$OPENAI_API_KEY" || { echo "Add the OPENAI_API_KEY repository secret to run live evals"; exit 1; }
+      - name: Order confirmation evals
+        run: uv run python -m app.evals evals/cod_confirmation.yaml --runs 1 --min-pass-rate 0.8
+      - name: Lead qualification evals
+        run: uv run python -m app.evals evals/lead_qualification.yaml --runs 1 --min-pass-rate 0.8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-reports
+          path: backend/data/evals/
+          if-no-files-found: ignore
