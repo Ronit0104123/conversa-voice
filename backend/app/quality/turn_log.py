@@ -165,6 +165,9 @@ class TurnLog:
         self._agent_start = None
 
     def tool_started(self, call_id: str, name: str, t: float) -> None:
+        # Upstream and downstream copies can have different frame ids.
+        if call_id in self._tools:
+            return
         row = {"name": name, "start": _r(t), "end": None}
         self._tools[call_id] = row
         target = self._awaiting_reply or (self.turns[-1] if self.turns else None)

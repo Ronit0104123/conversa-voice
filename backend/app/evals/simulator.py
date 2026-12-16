@@ -12,16 +12,16 @@ voice latency. Those are measured on real calls.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
 from app import llm
+from app.agent.order_privacy import private_reply, protected_customer
 from app.agent.sanitizer import clean_chunk, limit_reply
-from app.agent.tools import agent_turns, call_webhook, caller_is_done, too_early, transcript_arguments
-from app.agents.prompting import call_variables, render_first_message, render_system_prompt
+from app.agent.tools import agent_turns, call_webhook, caller_is_done, mutual_goodbye, too_early, transcript_arguments
+from app.agents.prompting import builtin_variables, call_variables, render_first_message, render_system_prompt
 from app.agents.schema import AgentConfig
 
 ChatFn = Callable[..., Awaitable[llm.ChatResult]]
@@ -34,7 +34,6 @@ CALLER_ATTEMPTS = 3
 def _words(caller_reply: str) -> str:
     return caller_reply.replace(HANGUP, "").strip()
 MAX_TOOL_ROUNDS = 3
-_FAREWELL = re.compile(r"\b(goodbye|bye|have a (great|good|nice) day|take care)\b|धन्यवाद|अलविदा", re.I)
 
 CALLER_RULES = """You are role-playing a person on a phone call, to test a voice agent. Stay in character.
 
@@ -43,10 +42,12 @@ Who you are and what you want:
 
 Rules:
 - Reply with only the words you say out loud: usually one short sentence, like a real phone call.
+- If your persona specifies English, speak only English throughout. Otherwise follow the language specified by your persona.
 - Write them the way the agent's speech-to-text would: Hindi words in Devanagari, English words in English
   letters ("मुझे कल का appointment चाहिए"), never Hindi in English letters.
 - Say one turn, then stop and wait for the agent. Never write more than one turn or the agent's lines.
 - React the way this person would. Don't make the agent's job easier than the person would.
+- Stick to the stated facts and goal. Do not invent conflicting details such as a different address or an order you never placed. Treat a requested opening line as something to say once.
 - Never mention that this is a test or that you are an AI.
 - Always say something first; a real person answers before hanging up. Answer the agent's questions the way
   this person would, even if you want to keep the call short.
@@ -167,7 +168,7 @@ class Simulation:
         call_id: str = "eval",
     ) -> None:
         self.config = config
-        self.persona = persona
+        self.persona = f"{persona}\nToday is {builtin_variables(config)['today']}. Use this date for all relative days."
         self.overrides = variables or {}
         self.max_turns = max_turns
         self.chat = chat_fn
@@ -218,7 +219,7 @@ class Simulation:
             if not caller_is_done(self._last_caller_text()):
                 result = {
                     "error": "caller_not_done",
-                    "instruction": "Don't hang up: the caller hasn't said they're finished. Ask if there's anything else.",
+                    "instruction": "Do not hang up yet. Respond briefly to the last request. If the task is finished, thank them and pause without asking more questions.",
                 }
                 self._tool_result(call_id, name, args, result, ok=False)
                 return None
@@ -256,6 +257,13 @@ class Simulation:
         self.agent_messages.append({"role": "tool", "tool_call_id": call_id, "content": json.dumps(result)})
 
     async def _agent_turn(self) -> None:
+        reply = private_reply(self.agent_messages, protected_customer(self.config, self.call["variables"]))
+        if reply:
+            words, done = reply
+            self._say(words)
+            if done and self.config.call.end_call_enabled:
+                self.conversation.ended_by = "end_call"
+            return
         for _ in range(MAX_TOOL_ROUNDS + 1):
             reply = await self.chat(
                 self.agent_messages,
@@ -268,8 +276,9 @@ class Simulation:
             self.conversation.agent_latencies_ms.append(reply.latency_ms)
             if not reply.tool_calls:
                 text = spoken(self.config, reply.content)
-                if text:
-                    self._say(text)
+                if not text:
+                    raise llm.LLMUnavailable("the agent gave no speakable reply")
+                self._say(text)
                 return
             self.agent_messages.append(
                 {"role": "assistant", "content": reply.content or "", "tool_calls": reply.tool_calls}
@@ -280,6 +289,7 @@ class Simulation:
             if spoken_now:
                 self._say(*spoken_now)
                 return
+        raise llm.LLMUnavailable("the agent exhausted its tool rounds without replying")
 
     # ── the call ──────────────────────────────────────────────────────────────
     async def run(self) -> Conversation:
@@ -304,7 +314,7 @@ class Simulation:
                 if convo.ended_by in ("end_call", "caller_hangup"):
                     break
                 last = convo.agent_lines()[-1] if convo.agent_lines() else ""
-                if _FAREWELL.search(last) and caller_is_done(caller):
+                if self.config.call.end_call_enabled and mutual_goodbye(last, caller):
                     convo.ended_by = "goodbye"
                     break
         except llm.LLMUnavailable as e:

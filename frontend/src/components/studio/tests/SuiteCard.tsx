@@ -20,8 +20,11 @@ scenarios:
   - id: happy_path
     caller: |
       Who the simulated caller is, what they want and how they talk.
+    # Voice runs can add lines: ["Hello", "Wait | I need to check"]
+    # or interrupt: {on_turn: 1, after_secs: 1.5, line: "Wait!"}
     expect:
       tools: []            # e.g. [{name: update_order, arguments: {action: confirm}, reason: why, optional}]
+      must_say: []         # regexes that must each match an agent reply
       never_says: []       # regexes the agent must never say, or {pattern, reason}
       max_agent_turns: 8
 `;
@@ -32,7 +35,9 @@ function expectations(e: EvalExpectation): string[] {
   return [
     ...e.tools.map((t) => `calls ${t.name}${Object.keys(t.arguments).length ? `(${args(t.arguments)})` : ""}`),
     ...e.no_tools.map((t) => `never calls ${t}`),
+    ...(e.never_calls ?? []).map((t) => `never calls ${t.name}(${args(t.arguments)})`),
     ...Object.entries(e.analysis).map(([k, v]) => `${humanize(k)}: ${String(v)}`),
+    ...(e.must_say ?? []).map((pattern) => `says /${pattern}/`),
     ...(e.never_says.length ? [`never says ${e.never_says.length} pattern${e.never_says.length > 1 ? "s" : ""}`] : []),
     ...Object.entries(e.max_says ?? {}).map(([p, n]) => `/${p}/ at most ${n}×`),
     ...(e.max_agent_turns ? [`≤ ${e.max_agent_turns} turns`] : []),
@@ -47,6 +52,9 @@ function Scenario({ s }: { s: EvalScenario }) {
         {s.description || s.caller}
       </p>
       <div className="mt-1.5 flex flex-wrap gap-1">
+        {s.opens_with && <Badge>Speaks over greeting</Badge>}
+        {!!s.lines?.length && <Badge>{s.lines.length} scripted voice turns</Badge>}
+        {s.interrupt && <Badge>Interrupts after {s.interrupt.after_secs}s</Badge>}
         {expectations(s.expect).map((x) => (
           <Badge key={x}>{x}</Badge>
         ))}

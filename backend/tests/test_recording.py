@@ -175,6 +175,7 @@ async def client(monkeypatch):
         yield ac
 
 
+@pytest.mark.db
 async def test_recording_and_clip_endpoints(client, rec_dir):
     writer = FlacWriter(rec_dir / "call-9.flac", 16000)
     writer.write(_tone(3.0, 16000), _tone(3.0, 16000, 220))

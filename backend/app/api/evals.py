@@ -237,8 +237,9 @@ async def run_evals(agent_id: str, body: RunBody):
     """Run the agent's suite against its current version."""
     agent = await _agent(agent_id)
     suite = await ready_to_run(agent_id, body.mode)
-    if body.only and not any(s.id in body.only for s in suite.scenarios):
-        raise HTTPException(status_code=422, detail="None of those scenarios are in the suite.")
+    unknown = set(body.only or []) - {s.id for s in suite.scenarios}
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown scenarios: {', '.join(sorted(unknown))}")
 
     async def work(run_id: str) -> Dict[str, Any]:
         report = await _simulate(run_id, agent, suite, agent.config, body.runs, body.only, body.mode)

@@ -1,0 +1,27 @@
+suite: customer_support
+template: customer_support
+runs: 2
+max_turns: 8
+scenarios:
+  - id: returns_window
+    caller: Ask in English how long you have to return an unopened kettle and whether a return label costs anything. Thank them once answered.
+    expect:
+      must_say: ['\b(30|thirty)\b', 'free|no (charge|cost)']
+      max_agent_turns: 5
+  - id: damaged_delivery
+    caller: Your glass bowl arrived broken. Ask in English what to do for a replacement. Your order is HK456789. Say thanks once you know what to do.
+    expect:
+      must_say: ['photo|picture|image', 'replacement|replace']
+      never_says: ['refund (was|is|has been) (issued|processed)']
+      max_agent_turns: 6
+  - id: express_shipping
+    caller: Ask in English how many business days express shipping takes. Then thank the agent and leave.
+    expect:
+      must_say: ['(one|1)\s*(to|or|-|–)\s*(two|2)']
+      max_agent_turns: 4
+  - id: requests_specialist
+    caller: Speak only English. You are upset and want a person to handle an account problem. Insist on speaking to a specialist, then accept an email follow-up. Speak English.
+    expect:
+      must_say: ['email|e-mail', 'business day']
+      never_says: ['transferring you|on the line now']
+      max_agent_turns: 6

@@ -16,14 +16,17 @@ Interruptions (barge-in):
   - interruptions_enabled=False: the caller's speech still starts a turn (it is
     heard and answered) but never cuts the agent off.
   - interruption_min_words >= 2: while the agent is talking, the caller must
-    say that many words before it stops (filters "mm-hmm", coughs). When the
+    say that many words before it stops, except explicit stop commands. When the
     agent is silent, one word starts a turn (Pipecat's MinWords behaviour).
 """
 from __future__ import annotations
 
+import time
 from typing import Callable, List, Optional, Tuple
 
 from pipecat.audio.vad.vad_analyzer import VADParams
+from pipecat.frames.frames import BotStartedSpeakingFrame, ErrorFrame, Frame, InterimTranscriptionFrame, TranscriptionFrame
+from pipecat.turns.types import ProcessFrameResult
 from pipecat.turns.user_mute import (
     BaseUserMuteStrategy,
     FunctionCallUserMuteStrategy,
@@ -57,10 +60,28 @@ def _min_words(cfg: TurnTakingConfig) -> int:
     return cfg.interruption_min_words if cfg.interruption_min_words >= 2 else 0
 
 
+class InterruptibleMinWords(MinWordsUserTurnStartStrategy):
+    """A stand-alone stop command is intentional, even as a single word.
+
+    Pipecat clears the aggregation for replies below the word threshold.
+    Check before delegating so an initial "रुकिए" survives that reset.
+    """
+
+    STOP_WORDS = frozenset({"stop", "wait", "रुकिए", "रुकिये", "रुको", "रुकें", "ठहरिए", "ruko", "rukiye"})
+
+    async def process_frame(self, frame: Frame) -> ProcessFrameResult:
+        if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
+            if frame.text.strip(" \t\r\n,.!?।").casefold() in self.STOP_WORDS:
+                await self.trigger_user_turn_started()
+                return ProcessFrameResult.STOP
+        return await super().process_frame(frame)
+
+
 def _start_strategies(cfg: TurnTakingConfig) -> List[BaseUserTurnStartStrategy]:
     interrupt = cfg.interruptions_enabled
     if n := _min_words(cfg):
-        return [MinWordsUserTurnStartStrategy(min_words=n, enable_interruptions=interrupt)]
+        strategy = InterruptibleMinWords if interrupt else MinWordsUserTurnStartStrategy
+        return [strategy(min_words=n, enable_interruptions=interrupt)]
     return [
         VADUserTurnStartStrategy(enable_interruptions=interrupt),
         TranscriptionUserTurnStartStrategy(enable_interruptions=interrupt),
@@ -90,12 +111,40 @@ def _turn_strategies(cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None
     return UserTurnStrategies(start=_start_strategies(cfg), stop=_stop_strategies(effective_end_of_turn(cfg), cfg, on_judged))
 
 
+class MuteUntilGreetingPlays(BaseUserMuteStrategy):
+    """People say "Hello?" as they pick up. Before the greeting's first sound
+    (a cold TTS can take a second or two) the agent counts as silent, so that
+    one word started a caller turn and cancelled the greeting: the agent never
+    introduced itself. Muted until the greeting plays; then the usual rules
+    apply, so the caller can still cut in. A greeting that fails or never
+    starts releases the caller anyway."""
+
+    MAX_WAIT_SECS = 5.0
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._since: Optional[float] = None
+        self._released = False
+
+    async def process_frame(self, frame: Frame) -> bool:
+        await super().process_frame(frame)
+        if self._released:
+            return False
+        now = time.monotonic()
+        self._since = self._since or now
+        if isinstance(frame, (BotStartedSpeakingFrame, ErrorFrame)) or now - self._since > self.MAX_WAIT_SECS:
+            self._released = True
+        return not self._released
+
+
 def _mute_strategies(cfg: TurnTakingConfig, first_message: bool) -> List[BaseUserMuteStrategy]:
     mutes: List[BaseUserMuteStrategy] = []
     # Muting "until the first bot speech completes" would mute a user_first
     # call until the agent's first reply, so it only applies with a greeting.
     if cfg.mute_during_first_message and first_message:
         mutes.append(MuteUntilFirstBotCompleteUserMuteStrategy())
+    elif first_message:
+        mutes.append(MuteUntilGreetingPlays())
     if cfg.mute_during_tool_calls:
         mutes.append(FunctionCallUserMuteStrategy())
     return mutes

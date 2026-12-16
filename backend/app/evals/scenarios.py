@@ -68,14 +68,29 @@ class Expectation(_Model):
     # Post-call analysis fields that must come out with these values.
     analysis: Dict[str, Any] = Field(default_factory=dict)
     max_agent_turns: Optional[int] = Field(default=None, ge=1)
-    # Regexes the agent must never say (case-insensitive), e.g. "OTP".
-    # Or {pattern, reason} to say why, e.g. "Hindi in English letters".
+    # Each required regex must match at least one agent line.
+    must_say: List[str] = Field(default_factory=list)
+    # Forbidden patterns may include a reason, e.g. "Hindi in English letters".
     never_says: List[Union[str, Phrase]] = Field(default_factory=list)
     # Regexes the agent may say in at most this many replies, e.g. the
     # caller's name: a person doesn't open every sentence with it.
     max_says: Dict[str, int] = Field(default_factory=dict)
     # The call should end on its own (end_call or a goodbye) before max turns.
     ends_call: bool = True
+
+    @model_validator(mode="after")
+    def _check_patterns(self) -> "Expectation":
+        forbidden = [p if isinstance(p, str) else p.pattern for p in self.never_says]
+        for pattern in [*self.must_say, *forbidden, *self.max_says]:
+            if not pattern.strip():
+                raise ValueError("an empty phrase pattern would match every reply")
+            try:
+                re.compile(pattern, re.I)
+            except (re.error, OverflowError) as exc:
+                raise ValueError(f"invalid phrase pattern {pattern!r}: {exc}") from exc
+        if any(limit < 0 for limit in self.max_says.values()):
+            raise ValueError("max_says limits must be non-negative")
+        return self
 
 
 class Interrupt(_Model):
@@ -104,7 +119,7 @@ class Suite(_Model):
     agent_id: Optional[str] = None
     runs: int = Field(default=1, ge=1, le=20)
     max_turns: int = Field(default=12, ge=2, le=40)
-    scenarios: List[Scenario]
+    scenarios: List[Scenario] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _one_agent_source(self) -> "Suite":

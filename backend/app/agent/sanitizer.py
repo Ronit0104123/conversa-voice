@@ -27,6 +27,8 @@ from pipecat.frames.frames import (
     LLMFullResponseStartFrame,
     LLMTextFrame,
     TranscriptionFrame,
+    UserStoppedSpeakingFrame,
+    VADUserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -41,7 +43,7 @@ def limit_reply(chunk: str, said_so_far: str, max_words: int = 0, one_question: 
     for i, ch in enumerate(chunk):
         if ch == "?" and one_question:
             return chunk[: i + 1], True
-        if max_words and ch in ".!?" and len((said_so_far + chunk[:i]).split()) >= max_words:
+        if max_words and ch in ".!?।॥" and len((said_so_far + chunk[:i]).split()) >= max_words:
             # Don't cut inside numbers / abbreviations ("4.5", "Dr.") – need a space or end next.
             nxt = chunk[i + 1 : i + 2]
             if nxt in ("", " ", "\n"):
@@ -121,8 +123,26 @@ class TranscriptFilter(FrameProcessor):
     """Sits right after STT; swallows noise-only transcripts so the agent
     never answers (or acts on) a cough or a clipped syllable."""
 
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._after_turn = False
+        self._speech_detected = False
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
-        if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)) and is_noise_transcript(frame.text):
+        # The user aggregator broadcasts VAD and turn events back upstream.
+        # A trailing interim after a completed turn can interrupt the answer
+        # with no new speech. Still accept finals if VAD missed a short reply.
+        if isinstance(frame, UserStoppedSpeakingFrame):
+            self._after_turn = True
+            self._speech_detected = False
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            self._after_turn = False
+            self._speech_detected = True
+        elif isinstance(frame, InterimTranscriptionFrame) and self._after_turn:
             return
+        elif isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)) and is_noise_transcript(frame.text):
+            # A spoken party size, time or address fragment can be just "4".
+            if not (self._speech_detected and re.fullmatch(r"\s*\d{1,2}[.,!?।]?\s*", frame.text)):
+                return
         await self.push_frame(frame, direction)

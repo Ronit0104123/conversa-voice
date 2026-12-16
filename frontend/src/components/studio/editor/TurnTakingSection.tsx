@@ -24,8 +24,7 @@ export function effectiveEndOfTurn(cfg: TurnTakingConfig): Exclude<EndOfTurnMode
 function minWordsHelp(n: number, enabled: boolean): string {
   if (!enabled) return "Interruptions are off: the agent always finishes what it's saying.";
   if (n <= 1) return "Any speech stops the agent, even a cough or “mm-hmm”.";
-  if (n <= 3) return `The caller must say ${n} words. Ignores backchannels like “mm-hmm”, “okay” and coughs.`;
-  return `The caller must say ${n} words. Only deliberate interruptions stop the agent.`;
+  return `Waits for ${n} words. A clear “stop”, “wait” or “रुकिए” interrupts immediately.`;
 }
 
 /** Section 3: barge-in, end-of-turn detection and voice activity detection. */

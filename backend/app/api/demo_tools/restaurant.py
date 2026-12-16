@@ -25,7 +25,8 @@ def reset() -> None:
 
 def _party_size(args: Dict[str, Any]) -> int:
     try:
-        return int(float(common.text(args, "party_size") or 0))
+        size = float(common.text(args, "party_size") or 0)
+        return int(size) if size.is_integer() else 0
     except ValueError:
         return 0
 

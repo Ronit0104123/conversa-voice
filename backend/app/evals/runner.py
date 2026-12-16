@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 import httpx
 
 from app import llm
+from app.agents.prompting import agent_date
 from app.agents.schema import AgentConfig
 from app.agents.templates import get_template
 from app.analysis import analyze_call
@@ -109,6 +110,7 @@ async def run_scenario(
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> RunResult:
     started = time.perf_counter()
+    today = agent_date(config)
     sim = Simulation(
         config,
         scenario.caller,
@@ -123,7 +125,7 @@ async def run_scenario(
     analysis = None
     if scenario.expect.analysis and not convo.error:
         analysis = await analyze_call(config, convo.transcript, sim.call["variables"])
-    checks: List[Check] = evaluate(scenario.expect, convo, analysis)
+    checks: List[Check] = evaluate(scenario.expect, convo, analysis, today=today)
     return RunResult(
         scenario=scenario.id,
         run=run,
@@ -146,6 +148,8 @@ Play = Callable[[Scenario, int], Awaitable[RunResult]]
 async def run_many(scenarios: List[Scenario], runs: int, play: Play, *, concurrency: int, on_result=None) -> List[RunResult]:
     """Every scenario `runs` times, `concurrency` at once, in scenario order.
     `on_result` (may be async) hears each result as it lands."""
+    if runs < 1 or concurrency < 1:
+        raise ValueError("runs and concurrency must be positive")
     gate = asyncio.Semaphore(concurrency)
     results: List[RunResult] = []
 
@@ -190,7 +194,7 @@ async def run_suite(
         )
 
     try:
-        report.runs = await run_many(pick(suite, only), runs or suite.runs, play, concurrency=concurrency, on_result=on_result)
+        report.runs = await run_many(pick(suite, only), suite.runs if runs is None else runs, play, concurrency=concurrency, on_result=on_result)
     finally:
         await transport.aclose()
     return report

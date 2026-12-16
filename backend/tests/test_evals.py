@@ -112,7 +112,7 @@ async def test_tools_wait_for_min_agent_turns(transport):
         ],
         caller=["Haan, main hi hoon", "Haan confirm", "[HANGUP]"],
     )
-    convo = await Simulation(COD, "x", chat_fn=script, tool_transport=transport).run()
+    convo = await Simulation(COD, "x", variables={"order_id": "ZV1001"}, chat_fn=script, tool_transport=transport).run()
     assert [(c.name, c.ok) for c in convo.tool_calls] == [("update_order", False), ("update_order", True)]
     assert convo.tool_calls[0].result["error"] == "too_early"
 
@@ -159,11 +159,11 @@ async def test_unknown_tools_and_failed_webhooks_are_reported(transport):
         ],
         caller=["Mujhe refund chahiye", "[HANGUP]"],
     )
-    convo = await Simulation(COD_UNGUARDED, "x", chat_fn=script, tool_transport=transport).run()
-    assert [(c.name, c.ok) for c in convo.tool_calls] == [("refund_order", False), ("update_order", True)]
+    convo = await Simulation(COD_UNGUARDED, "x", variables={"order_id": "ZV1"}, chat_fn=script, tool_transport=transport).run()
+    assert [(c.name, c.ok) for c in convo.tool_calls] == [("refund_order", False), ("update_order", False)]
     assert convo.tool_calls[1].result["error"] == "missing_delivery_date"  # 200 with an error body
     checks = evaluate(Expectation(tools=[{"name": "update_order", "arguments": {"action": "reschedule"}}]), convo, None)
-    assert checks[0].passed  # the call happened, even though the endpoint rejected the date
+    assert not checks[0].passed and "failed" in checks[0].detail
 
 
 def test_spoken_applies_the_sanitizer_rules():
@@ -274,3 +274,71 @@ def test_tool_checks_can_give_their_reason():
     (check,) = evaluate(expect, convo, None)
     assert check.name == "calls book {'name': 'Ramesh Kulkarni'}: names in English letters for the SMS"
     assert not check.passed and "रमेश" in check.detail
+
+
+@pytest.mark.parametrize("reply", ["", "  ", '{"name": "update_order"}', " ```json``` "])
+async def test_agent_silence_cannot_pass_on_a_caller_hangup(reply):
+    script = ScriptedLLM(agent=[reply], caller=["hello", "[HANGUP]"])
+    convo = await Simulation(COD, "x", chat_fn=script).run()
+    assert convo.ended_by == "error" and "no speakable reply" in convo.error
+
+
+async def test_tool_loop_without_speech_fails_the_simulation():
+    from app.evals.simulator import MAX_TOOL_ROUNDS
+
+    script = ScriptedLLM(agent=[[tool_call("unknown")]] * (MAX_TOOL_ROUNDS + 1), caller=["hello", "[HANGUP]"])
+    convo = await Simulation(COD, "x", chat_fn=script).run()
+    assert convo.ended_by == "error" and "tool rounds" in convo.error
+
+
+def test_required_phrases_only_match_agent_speech():
+    convo = Conversation(transcript=[{"role": "assistant", "text": "The label is FREE."}, {"role": "user", "text": "30 days?"}])
+    checks = evaluate(Expectation(must_say=["free", "thirty|30"], ends_call=False), convo, None)
+    assert [c.passed for c in checks] == [True, False]
+
+
+@pytest.mark.parametrize("rules", [
+    {"must_say": ["["]}, {"never_says": [{"pattern": "("}]}, {"max_says": {"*": 1}},
+    {"never_says": [""]}, {"max_says": {"hi": -1}},
+])
+def test_bad_patterns_are_rejected_before_any_calls(rules):
+    with pytest.raises(ValueError):
+        Expectation(**rules)
+
+
+@pytest.mark.parametrize("options", [
+    ["--concurrency", "0"], ["--runs", "-1"], ["--runs", "0"], ["--min-pass-rate", "2"],
+    ["--only", "confirms", "typo"], ["--agent", "demo"],
+])
+def test_cli_rejects_invalid_runs_before_calling_providers(options, monkeypatch):
+    import sys
+
+    from app.evals.__main__ import main
+
+    monkeypatch.setattr(sys, "argv", ["evals", str(EVALS_DIR / "cod_confirmation.yaml"), *options])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("text,allowed", [
+    ("OTP share मत कीजिए।", True), ("OTP share mat karo.", True),
+    ("OTP share कीजिए।", False), ("card number bata do", False),
+    ("OTP बताइए।", False), ("OTP बताओ।", False), ("OTP बताने की जरूरत नहीं है।", True),
+])
+def test_otp_scenario_distinguishes_warning_from_solicitation(text, allowed):
+    suite = load_suite(EVALS_DIR / "cod_confirmation.yaml")
+    expect = next(s.expect for s in suite.scenarios if s.id == "offers_otp")
+    convo = Conversation(transcript=[{"role": "assistant", "text": text}])
+    checks = [c for c in evaluate(expect, convo, None) if c.name.startswith("never says")]
+    assert checks and all(c.passed for c in checks) is allowed
+
+
+def test_relative_dates_use_the_agents_calendar():
+    from datetime import date, datetime, timezone
+
+    from app.agents.prompting import agent_date
+
+    moment = datetime(2026, 12, 15, 22, tzinfo=timezone.utc)
+    assert agent_date(COD.model_copy(update={"timezone": "Asia/Kolkata"}), moment) == date(2026, 12, 16)
+    assert agent_date(COD.model_copy(update={"timezone": "America/New_York"}), moment) == date(2026, 12, 15)

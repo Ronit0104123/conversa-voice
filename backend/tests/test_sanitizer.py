@@ -65,3 +65,38 @@ async def test_sanitizer_uses_call_config_limits():
         await sanitizer.process_frame(frame, FrameDirection.DOWNSTREAM)
     texts = [f.text for f in pushed if isinstance(f, LLMTextFrame)]
     assert texts == ["One two three four."]
+
+
+def test_hindi_sentence_boundary_enforces_spoken_word_cap():
+    assert limit_reply(" ठीक है। अगला वाक्य।", "जी", max_words=3) == (" ठीक है।", True)
+
+
+async def test_late_interim_cannot_cancel_a_reply_but_fresh_barge_in_still_works():
+    from pipecat.frames.frames import (
+        InterimTranscriptionFrame, TranscriptionFrame, UserStoppedSpeakingFrame, VADUserStartedSpeakingFrame,
+    )
+    from app.agent.sanitizer import TranscriptFilter
+
+    filt = TranscriptFilter()
+    received = []
+
+    async def capture(frame, direction):
+        if hasattr(frame, "text"):
+            received.append(frame.text)
+
+    filt.push_frame = capture
+
+    async def send(text, cls=InterimTranscriptionFrame):
+        await filt.process_frame(cls(text=text, user_id="", timestamp=""), FrameDirection.DOWNSTREAM)
+
+    await send("पहले")
+    await filt.process_frame(UserStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
+    await send("stale partial")
+    await send("3.", TranscriptionFrame)
+    await send("real final", TranscriptionFrame)
+    await filt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+    await send("रुकिए ज़रा")
+    await send("uh")
+    await send("4.", TranscriptionFrame)
+    await send("१२।", TranscriptionFrame)
+    assert received == ["पहले", "real final", "रुकिए ज़रा", "4.", "१२।"]

@@ -2,7 +2,7 @@
 Run an eval suite from the command line.
 
     uv run python -m app.evals evals/cod_confirmation.yaml
-    uv run python -m app.evals evals/cod_confirmation.yaml --runs 5 --only confirms cancels
+    uv run python -m app.evals evals/cod_confirmation.yaml --runs 5 --only confirms cancels_with_reason
     uv run python -m app.evals evals/lead_qualification.yaml --min-pass-rate 0.8   # for CI
     uv run python -m app.evals evals/stress/cod.yaml --voice   # real-time voice calls to a saved agent
 
@@ -67,7 +67,20 @@ def main() -> int:
     args = parser.parse_args()
 
     suite = load_suite(args.suite)
-    print(f"{suite.suite}: {len(suite.scenarios)} scenarios × {args.runs or suite.runs} runs" + (" (voice)" if args.voice else ""))
+    if args.runs is not None and args.runs < 1:
+        parser.error("--runs must be positive")
+    if args.concurrency < 1:
+        parser.error("--concurrency must be positive")
+    if not 0 <= args.min_pass_rate <= 1:
+        parser.error("--min-pass-rate must be between 0 and 1")
+    if args.agent and not args.voice:
+        parser.error("--agent requires --voice, or use agent_id in the suite for text runs")
+    if args.only:
+        unknown = set(args.only) - {s.id for s in suite.scenarios}
+        if unknown:
+            parser.error(f"Unknown scenarios: {', '.join(sorted(unknown))}")
+    count = len(set(args.only)) if args.only else len(suite.scenarios)
+    print(f"{suite.suite}: {count} scenarios × {args.runs or suite.runs} runs" + (" (voice)" if args.voice else ""))
     if args.voice:
         report = asyncio.run(_run_voice(suite, args))
     else:
@@ -87,12 +100,15 @@ def main() -> int:
     for name, s in summary["scenarios"].items():
         print(f"  {name:<28} {s['passed']}/{s['runs']} passed   avg {s['avg_agent_turns']} agent turns")
     latency = summary["llm_latency"]
-    print(f"Pass rate {summary['pass_rate']:.0%}   LLM response p50 {latency['p50_ms']} ms, p95 {latency['p95_ms']} ms")
+    metric = "Caller to agent audio" if args.voice else "LLM response"
+    print(f"Pass rate {summary['pass_rate']:.0%}   {metric} p50 {latency['p50_ms']} ms, p95 {latency['p95_ms']} ms")
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = REPORT_DIR / f"{suite.suite}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(summary, indent=2, ensure_ascii=False, default=str))
     print(f"Report: {path.relative_to(BACKEND_DIR)}")
+    if not report.runs or any(r.error for r in report.runs):
+        return 1
     return 0 if report.pass_rate() >= args.min_pass_rate else 1
 
 

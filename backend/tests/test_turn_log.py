@@ -109,6 +109,7 @@ async def test_tools_attach_to_the_turn_being_answered():
     await push(obs, clock, 2.0, VADUserStoppedSpeakingFrame())
     await push(obs, clock, 2.1, UserStoppedSpeakingFrame())
     await push(obs, clock, 2.8, FunctionCallInProgressFrame(function_name="update_order", tool_call_id="t1", arguments={}))
+    await push(obs, clock, 2.9, FunctionCallInProgressFrame(function_name="update_order", tool_call_id="t1", arguments={}))
     await push(obs, clock, 3.4, FunctionCallResultFrame(function_name="update_order", tool_call_id="t1", arguments={}, result={}))
     await push(obs, clock, 3.9, BotStartedSpeakingFrame())
     assert record.turn_log["turns"][0]["tools"] == [{"name": "update_order", "start": 2.8, "end": 3.4}]

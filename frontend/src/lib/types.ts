@@ -542,8 +542,10 @@ export type AgentAsr = {
 export type EvalExpectation = {
   tools: { name: string; arguments: Record<string, unknown>; reason?: string }[];
   no_tools: string[];
+  never_calls?: { name: string; arguments: Record<string, unknown>; reason?: string }[];
   analysis: Record<string, unknown>;
   max_agent_turns: number | null;
+  must_say?: string[];
   never_says: (string | { pattern: string; reason: string })[];
   max_says?: Record<string, number>;
   ends_call: boolean;
@@ -555,6 +557,9 @@ export type EvalScenario = {
   caller: string;
   variables: Record<string, string>;
   expect: EvalExpectation;
+  opens_with?: string;
+  lines?: string[];
+  interrupt?: { on_turn: number; after_secs: number; line: string } | null;
 };
 
 export type EvalSuiteView = {

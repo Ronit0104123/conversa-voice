@@ -87,6 +87,10 @@ def evaluate(
         ok = convo.agent_turns <= expect.max_agent_turns
         checks.append(Check(f"≤ {expect.max_agent_turns} agent turns", ok, f"{convo.agent_turns} turns"))
 
+    for pattern in expect.must_say:
+        hit = any(re.search(pattern, line, re.I) for line in convo.agent_lines())
+        checks.append(Check(f"says /{pattern}/", hit, "" if hit else "missing from agent replies"))
+
     for rule in expect.never_says:
         pattern, reason = (rule, "") if isinstance(rule, str) else (rule.pattern, rule.reason)
         said = [line for line in convo.agent_lines() if re.search(pattern, line, re.I)]

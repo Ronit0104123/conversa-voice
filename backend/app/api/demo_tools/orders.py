@@ -65,9 +65,12 @@ def _validate(action: str, args: Dict[str, Any]) -> Dict[str, Any]:
 @router.post("/update_order")
 async def update_order(request: Request):
     body = await common.read_body(request)
-    args = body.get("arguments", body)
-    args = args if isinstance(args, dict) else {}
-    order_id = common.text(args, "order_id") or common.call_variables(body).get("order_id", "")
+    args = common.arguments_of(body)
+    assigned = common.call_variables(body).get("order_id", "").strip()
+    requested = common.text(args, "order_id")
+    if assigned and requested and assigned.casefold() != requested.casefold():
+        return common.error("wrong_order", "Only the order from the call details can be updated.")
+    order_id = assigned or requested
     if not order_id:
         return common.error("missing_order_id", "Pass the order_id from the call details.")
     action = common.text(args, "action").lower()
@@ -88,4 +91,5 @@ async def update_order(request: Request):
     if "delivery_date" in changes:
         result["delivery_date"] = changes["delivery_date"]
         result["delivery_spoken"] = changes["delivery_spoken"]
+        result["instruction"] = "The order is already confirmed for the new day. Tell them the date and thank them. Do not request another confirmation."
     return result

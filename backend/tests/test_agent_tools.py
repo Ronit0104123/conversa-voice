@@ -269,3 +269,32 @@ async def test_webhook_refused_before_min_agent_turns(state):
     params.context.messages.insert(2, {"role": "assistant", "content": "Your order is 1299 rupees. Confirm?"})
     await handler(params)
     assert results[-1] == {"ok": True} and len(calls) == 1
+
+
+@pytest.mark.parametrize("body", [{"error": "invalid_slot"}, {"success": False}, {"ok": False}])
+async def test_application_rejections_are_failures_even_on_http_200(state, body):
+    llm = FakeLLM()
+    reply = {**body, "say": "Should not be spoken"}
+    handler = tools.make_webhook_handler(tool(), transport=httpx.MockTransport(lambda r: httpx.Response(200, json=reply)))
+    params, results = make_params(state, {}, llm)
+    await handler(params)
+    assert results[-1] == reply and not llm.frames
+    assert state.record.has_stage("tool_failed") and not state.record.has_stage("tool_called")
+    assert state.record.transcript[-1]["data"]["ok"] is False
+    assert state.actions[-1]["detail"].startswith("Rejected")
+
+
+@pytest.mark.parametrize("text", [
+    "No, change it to Saturday.", "नहीं, पता बदलना है।", "मुझे नहीं चाहिए, क्यों भेज रहे हो?",
+    "Thanks, I still have a question", "No delivery today", "धन्यवाद, लेकिन रुकिए", "बायपास रोड पर",
+])
+def test_corrections_are_not_hangups(text):
+    assert not tools.caller_is_done(text)
+    assert not tools.mutual_goodbye("Goodbye!", text)
+
+
+@pytest.mark.parametrize("text", ["no", "No, that's all, thanks.", "नहीं जी।", "बस इतना ही।", "अलविदा!", "जी शुक्रिया।"])
+def test_signoffs_end_a_call_only_after_a_farewell(text):
+    assert tools.caller_is_done(text)
+    assert tools.mutual_goodbye("धन्यवाद।", text)
+    assert not tools.mutual_goodbye("धन्यवाद। कुछ और चाहिए?", text)

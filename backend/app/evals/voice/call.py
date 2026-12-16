@@ -23,6 +23,7 @@ from pipecat.transports.base_transport import TransportParams
 
 from app import llm
 from app.agent.state import CallState
+from app.agents.prompting import agent_date, builtin_variables
 from app.agents.repo import AgentRecord
 from app.core.store import TEST_CHANNEL, CallRepo
 from app.evals.checks import evaluate
@@ -74,6 +75,7 @@ class VoiceCall:
         # What the caller knows: their own words, and the agent's.
         self.dialogue: List[Dict[str, str]] = []
         self.agent_lines_heard = 0
+        self.caller_done_at = 0.0
 
     @property
     def call_id(self) -> str:
@@ -88,7 +90,14 @@ class VoiceCall:
         tool runs (a caller waits through that), and has gone quiet."""
         lines = self._new_agent_lines()
         holding = bool(lines) and (lines[-1].get("data") or {}).get("filler")
-        return bool(lines) and not holding and self.transport.output().quiet_for() >= QUIET_SECS
+        output = self.transport.output()
+        return (
+            bool(lines)
+            and not holding
+            and not lines[-1].get("interrupted")
+            and output.last_audio_at > self.caller_done_at
+            and output.quiet_for() >= QUIET_SECS
+        )
 
     async def _agent_turn(self, bot: asyncio.Task) -> bool:
         """Wait until the agent has said something new and gone quiet; False
@@ -97,7 +106,7 @@ class VoiceCall:
         while time.monotonic() < deadline:
             if bot.done():
                 return False
-            if self._agent_done():
+            if self._agent_done() and not self.state.ending:
                 lines = self._new_agent_lines()
                 self.dialogue.extend({"role": "assistant", "text": line["text"]} for line in lines)
                 self.agent_lines_heard += len(lines)
@@ -111,22 +120,32 @@ class VoiceCall:
         source.say(await self.speak(text, self.voice))
         while source.speaking and not bot.done():  # the agent may hang up mid-sentence
             await asyncio.sleep(POLL_SECS)
+        # Ignore fragments that played during the caller's line. Treating
+        # them as the reply makes the next caller line interrupt the real one.
+        self.caller_done_at = time.monotonic()
 
     async def _talk(self, bot: asyncio.Task, max_turns: int) -> str:
         """Play the caller until someone hangs up; how the call ended."""
         await asyncio.wait_for(self.transport.input().ready.wait(), 30)
         await self.transport.connect()
+        persona = f"{self.scenario.caller}\nToday is {builtin_variables(self.agent.config)['today']}. Use this date for all relative days."
         agent_first = self.agent.config.first_message_mode == "assistant_first"
         for turn in range(max_turns):
             if (turn or agent_first) and not await self._agent_turn(bot):
                 return "end_call" if self.state.record.has_stage("ended_by_agent") else "agent_hangup"
-            line = await caller_reply(self.chat, self.scenario.caller, self.dialogue, model=self.caller_model)
+            line = await caller_reply(self.chat, persona, self.dialogue, model=self.caller_model)
             words = line.replace(HANGUP, "").strip()
             if words:
                 await self._say(words, bot)
-            if HANGUP in line:
-                await asyncio.sleep(1.0)  # let the last words land
-                return "caller_hangup"
+            if HANGUP in line or turn == max_turns - 1:
+                # The last utterance may contain the decision that triggers
+                # a tool. Give the pipeline the same reply window as usual.
+                if words:
+                    await self._agent_turn(bot)
+                if self.state.record.has_stage("ended_by_agent"):
+                    return "end_call"
+                if HANGUP in line:
+                    return "caller_hangup"
         return "max_turns"
 
     async def run(self, max_turns: int) -> Conversation:
@@ -147,8 +166,13 @@ class VoiceCall:
                 await self.transport.disconnect()
             try:
                 await asyncio.wait_for(bot, WRAP_UP_SECS)
-            except Exception:
+            except Exception as exc:
                 log.exception("voice_test_wrap_up_failed", call_id=self.call_id)
+                error = error or str(exc) or type(exc).__name__
+        if self.state.record.outcome == "error" or self.state.record.has_stage("error"):
+            error = error or "the voice pipeline failed"
+        if error:
+            ended_by = "error"
         return conversation(self.state.record.transcript, ended_by, error)
 
 
@@ -163,11 +187,12 @@ async def run_voice_scenario(
     caller_model: Optional[str] = None,
 ) -> RunResult:
     started = time.perf_counter()
+    today = agent_date(agent.config)
     call = VoiceCall(agent, scenario, chat_fn=chat_fn, speak=speak, caller_model=caller_model)
     convo = await call.run(max_turns)
     saved = await CallRepo.get(call.call_id)
     analysis = saved.analysis if saved else None
-    checks = evaluate(scenario.expect, convo, analysis)
+    checks = evaluate(scenario.expect, convo, analysis, today=today)
     metrics = (saved.metrics if saved else None) or {}
     return RunResult(
         scenario=scenario.id,

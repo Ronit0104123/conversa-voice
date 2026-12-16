@@ -197,3 +197,23 @@ async def test_saying_a_line_notes_when_the_agent_talks_over_it(monkeypatch):
     await player
     line = call.spoken[-1]
     assert line.text == "हां" and line.agent_started_at is not None and 0.25 <= line.agent_started_at <= 0.45
+
+
+def test_negation_survives_apostrophes():
+    assert negated("Don't confirm this")
+    assert negated("I didn’t order this")
+    assert not negated("It's mine")
+
+
+async def test_caller_cut_off_mid_word_is_not_omitted():
+    agent = SimpleNamespace(id="a", version=1, config=AgentConfig())
+
+    async def speak(text, voice):
+        return bytes(RATE * 2)
+
+    call = scripted.ScriptedCall(agent, Scenario(id="s", caller="x"), chat_fn=None, speak=speak, caller_model=None)
+    bot = asyncio.create_task(asyncio.sleep(0.01))
+    await call._say("wait", bot)
+    assert call.spoken[0].truncated
+    checks = health_checks(call.spoken, [], [], [], None)
+    assert any(not c.passed and "before hangup" in c.name for c in checks)

@@ -31,7 +31,14 @@ async def run_voice_suite(
     report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=f"{config.llm.provider}:{config.llm.model}")
 
     async def play(scenario: Scenario, run: int) -> RunResult:
-        return await run_voice_scenario(agent, scenario, run, max_turns=suite.max_turns, chat_fn=chat_fn, speak=speak)
+        # Studio accepts the same voice scripts as the CLI. Don't silently
+        # substitute a free-form caller when the suite requests an interruption.
+        play_call = run_voice_scenario
+        if scenario.lines or scenario.opens_with or scenario.interrupt:
+            from app.evals.voice.scripted import run_scripted_scenario
+
+            play_call = run_scripted_scenario
+        return await play_call(agent, scenario, run, max_turns=suite.max_turns, chat_fn=chat_fn, speak=speak)
 
     report.runs = await run_many(pick(suite, only), runs, play, concurrency=CONCURRENCY, on_result=on_result)
     return report

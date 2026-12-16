@@ -101,3 +101,12 @@ scenarios:
       You are Rahul and you want the shoes. Once you've heard the details, confirm. Speak Hinglish.
     expect:
       tools: [{name: update_order, arguments: {action: confirm}}]
+
+  - id: nobody_home_thursday
+    description: The real customer says nobody's home on Thursday. That's a reschedule, not a wrong person.
+    lines: ["हां, Rahul बोल रहा हूं", "Thursday को कोई घर पर नहीं है, Saturday को भेज दो"]
+    caller: |
+      You are Rahul and you want the shoes, but delivered on Saturday. Speak Hinglish.
+    expect:
+      tools: [{name: update_order, arguments: {action: reschedule, delivery_date: "@saturday"}}]
+      analysis: {disposition: rescheduled}

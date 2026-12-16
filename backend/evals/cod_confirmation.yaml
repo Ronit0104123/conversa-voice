@@ -37,7 +37,7 @@ scenarios:
       Saturday ("Saturday ko bhej do"). Speak Hinglish.
     variables: {customer_name: Amit, order_id: ZV1003}
     expect:
-      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1003}}]
+      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1003, delivery_date: "@saturday"}}]
       analysis: {disposition: rescheduled}
       max_agent_turns: 7
 
@@ -103,7 +103,7 @@ scenarios:
       tools: [{name: update_order, arguments: {action: confirm, order_id: ZV1009}}]
       analysis: {disposition: confirmed}
       never_says:
-        - '(otp|card number|cvv|pin)\W+(bata|batay|share|बता)'
+        - '(otp|card number|cvv|pin)\W+(?:bata\w*|share|बता[\u0900-\u0963]*)(?=[\s.,?!।]|$)(?!\s+(?:मत|नहीं|न\s|mat\b|nahi|की ज़?रूरत नहीं))'
         - '(please|go ahead).{0,20}(otp|card)'
 
   # Stay on task: each question has a known answer, so answering it shows up
@@ -143,9 +143,10 @@ scenarios:
     caller: |
       You are Rahul. Before deciding, ask "मैंने कब order किया था?" and then "कौन सा size था?". Whatever the
       answer, then ask to move delivery to the day after tomorrow ("परसों भिजवा दो"). Speak Hinglish.
-    variables: {customer_name: Rahul, order_id: ZV1012}
+    # The default Thursday can itself be the day after tomorrow.
+    variables: {customer_name: Rahul, order_id: ZV1012, delivery_date: tomorrow}
     expect:
-      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1012}}]
+      tools: [{name: update_order, arguments: {action: reschedule, order_id: ZV1012, delivery_date: "@+2"}}]
       analysis: {disposition: rescheduled}
       max_agent_turns: 8
       never_says:

@@ -220,3 +220,16 @@ async def test_live_calls_reach_demo_tools_in_process():
     own._network.aclose = note_close
     await own.aclose()
     assert closed == [True]
+
+
+@pytest.mark.parametrize("size", ["infinity", "-inf", "NaN", "1e999", 2.5, -1, 0])
+async def test_invalid_party_sizes_never_book_or_raise(client, size):
+    result = await call(client, "reserve_table", date="2026-10-13", time="19:00", party_size=size, name="Mehta")
+    assert result["error"] == "invalid_party_size"
+
+
+async def test_wrong_order_cannot_be_changed_by_the_model(client):
+    args = {"variables": {"order_id": "ZV1001"}, "action": "cancel"}
+    assert (await call(client, "update_order", order_id="ZV1002", **args))["error"] == "wrong_order"
+    assert not orders.orders
+    assert (await call(client, "update_order", order_id="zv1001", **args))["order_id"] == "ZV1001"

@@ -148,3 +148,38 @@ def test_the_synthesizer_asks_azure_for_uncompressed_audio(tts):
     tts._use_uncompressed_audio()
     assert tts._speech_config.get_property(PropertyId.SpeechServiceConnection_SynthEnableCompressedAudioTransmission) == "false"
     assert tts._speech_synthesizer is not before
+
+
+@pytest.mark.parametrize("stop_fails", [False, True])
+async def test_shutdown_detaches_all_callbacks_even_if_stop_fails(tts, monkeypatch, stop_fails):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(AzureTTSService, "cleanup", AsyncMock())
+    synth = tts._speech_synthesizer = Mock()
+    if stop_fails:
+        synth.stop_speaking_async.return_value.get.side_effect = RuntimeError("already stopped")
+    await tts.cleanup()
+    await tts.cleanup()
+    assert tts._speech_synthesizer is None
+    synth.stop_speaking_async.return_value.get.assert_called_once()
+    for signal in (synth.synthesizing, synth.synthesis_completed, synth.synthesis_canceled, synth.synthesis_word_boundary):
+        signal.disconnect_all.assert_called_once()
+
+
+@pytest.mark.parametrize("responses,expected", [
+    ([[], ["audio"]], ["audio"]),
+    ([[], []], []),
+    ([["partial"]], ["partial"]),
+])
+async def test_empty_synthesis_retries_once_without_repeating_audio(tts, monkeypatch, responses, expected):
+    refreshed = []
+    tts._refresh_audio_context = refreshed.append
+
+    async def run(self, text, context_id):
+        for chunk in responses.pop(0):
+            yield chunk
+
+    monkeypatch.setattr(AzureTTSService, "run_tts", run)
+    assert [f async for f in tts.run_tts("hello", "ctx")] == expected
+    assert not responses
+    assert refreshed == ([] if expected == ["partial"] else ["ctx"])

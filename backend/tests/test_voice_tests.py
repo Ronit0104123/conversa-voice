@@ -106,6 +106,7 @@ async def _agent_with_suite(client) -> str:
     return agent_id
 
 
+@pytest.mark.db
 async def test_voice_runs_need_live_speech(client, monkeypatch):
     agent_id = await _agent_with_suite(client)
     monkeypatch.setattr(evals_api, "voice_blocker", lambda: "Voice tests need the live speech-to-text.")
@@ -114,6 +115,7 @@ async def test_voice_runs_need_live_speech(client, monkeypatch):
     assert (await client.get(f"/api/agents/{agent_id}/evals")).json()["voice"]["blocker"]
 
 
+@pytest.mark.db
 async def test_voice_runs_keep_each_calls_id(client, monkeypatch):
     agent_id = await _agent_with_suite(client)
     monkeypatch.setattr(evals_api, "voice_blocker", lambda: None)
@@ -137,6 +139,7 @@ async def test_voice_runs_keep_each_calls_id(client, monkeypatch):
     assert seen["agent"].id == agent_id and seen["runs"] == 1
 
 
+@pytest.mark.db
 async def test_test_calls_stay_out_of_quality_review_and_datasets():
     from app.core.store import TEST_CHANNEL, CallRepo
 
@@ -152,3 +155,88 @@ async def test_test_calls_stay_out_of_quality_review_and_datasets():
     ):
         assert [r["_id"] if "_id" in r else r.get("id") for r in rows] == [f"real-{agent_id}"]
     assert {c.id for c in await CallRepo.recent(agent_id=agent_id)} == {f"real-{agent_id}", f"test-{agent_id}"}
+
+
+@pytest.mark.parametrize("line,agent_ends,expected", [
+    ("confirm", False, "max_turns"), ("confirm [HANGUP]", False, "caller_hangup"),
+    ("confirm [HANGUP]", True, "end_call"), ("confirm", True, "end_call"),
+])
+async def test_last_spoken_turn_waits_for_the_agent(monkeypatch, line, agent_ends, expected):
+    from types import SimpleNamespace
+
+    from app.agents.schema import AgentConfig
+    from app.evals.scenarios import Scenario
+    from app.evals.voice import call
+    from app.llm import ChatResult
+
+    agent = SimpleNamespace(id="a", version=1, config=AgentConfig(first_message_mode="user_first"))
+    events = []
+
+    async def scripted(*args, **kwargs):
+        return ChatResult(message={"content": line}, latency_ms=1)
+
+    async def say(text, bot):
+        events.append(text)
+
+    async def reply(bot):
+        events.append("answered")
+        if agent_ends:
+            voice.state.record.mark_stage("ended_by_agent")
+        return not agent_ends
+
+    voice = call.VoiceCall(agent, Scenario(id="one", caller="yes"), chat_fn=scripted, speak=None, caller_model=None)
+    voice.transport.input().ready.set()
+    monkeypatch.setattr(voice, "_say", say)
+    monkeypatch.setattr(voice, "_agent_turn", reply)
+    assert await voice._talk(asyncio.current_task(), 1) == expected
+    assert events == ["confirm", "answered"]
+
+
+def test_interrupted_fragments_dont_trigger_another_caller_turn():
+    from types import SimpleNamespace
+
+    from app.agents.schema import AgentConfig
+    from app.evals.scenarios import Scenario
+    from app.evals.voice.call import VoiceCall
+
+    agent = SimpleNamespace(id="demo", version=1, config=AgentConfig())
+    call = VoiceCall(agent, Scenario(id="split", caller="x"), chat_fn=None, speak=None, caller_model=None)
+    output = call.transport.output()
+    call.caller_done_at = time.monotonic() - 3
+    output.last_audio_at = call.caller_done_at - 1
+    call.state.record.add_line("assistant", "Sorry")
+    assert not call._agent_done()
+    output.last_audio_at = call.caller_done_at + 1
+    call.state.record.add_line("assistant", "Sorry, I was", interrupted=True)
+    assert not call._agent_done()
+    call.state.record.add_line("assistant", "One moment", data={"filler": True})
+    assert not call._agent_done()
+    call.state.record.add_line("assistant", "Can I speak with Daniel?")
+    assert call._agent_done()
+
+
+async def test_studio_voice_runs_honor_scripts_in_mixed_suites(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.agents.schema import AgentConfig
+    from app.evals.scenarios import Suite
+    from app.evals.voice import scripted, suite
+
+    agent = SimpleNamespace(id="a", version=1, config=AgentConfig())
+    scenarios = [
+        {"id": "normal", "caller": "shopper"},
+        {"id": "silent", "caller": "shopper", "lines": [""]},
+        {"id": "greeting", "caller": "shopper", "opens_with": "Hello?"},
+        {"id": "barge", "caller": "shopper", "interrupt": {"line": "Stop!"}},
+    ]
+    plan = Suite(suite="mixed", agent_id="a", scenarios=scenarios)
+    def result(agent, scenario, run, **kwargs):
+        return SimpleNamespace(scenario=scenario.id, run=run)
+
+    normal, stress = AsyncMock(side_effect=result), AsyncMock(side_effect=result)
+    monkeypatch.setattr(suite, "run_voice_scenario", normal)
+    monkeypatch.setattr(scripted, "run_scripted_scenario", stress)
+    await suite.run_voice_suite(agent, plan, runs=1)
+    assert [c.args[1].id for c in normal.await_args_list] == ["normal"]
+    assert {c.args[1].id for c in stress.await_args_list} == {"silent", "greeting", "barge"}

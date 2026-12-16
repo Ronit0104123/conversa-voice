@@ -1,0 +1,133 @@
+from unittest.mock import AsyncMock
+
+import pytest
+from pipecat.frames.frames import EndWorkerFrame, LLMContextFrame, TTSSpeakFrame
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.frame_processor import FrameDirection
+
+from app import llm
+from app.agent.order_privacy import OrderTurnGuard, private_reply, protected_customer, wrong_recipient
+from app.agent.state import CallState
+from app.agents.templates import get_template
+from app.evals.simulator import Simulation
+
+
+@pytest.mark.parametrize("text", [
+    "I'm not Rahul.", "मैं Rahul नहीं हूँ", "main Rahul nahi hoon", "I'm his brother",
+    "This is Rahul’s sister", "मैं राहुल का भाई हूँ।", "राहुल अभी काम पर हैं।",
+    "आपने गलत नंबर मिलाया है", "Wrong number!", "Rahul is not available.",
+])
+def test_deny_identity(text):
+    assert wrong_recipient(text, "Rahul")
+    assert not wrong_recipient(text, "")
+
+
+@pytest.mark.parametrize("text", [
+    "Yes, this is Rahul.", "मैं Rahul बोल रहा हूँ", "I am not available today",
+    "मैं अभी काम पर हूं", "My brother will collect it.", "I am not sure about Saturday.",
+    "No, the order number is wrong.", "This is Rahul. It is not the wrong number.",
+])
+def test_no_denial(text):
+    assert not wrong_recipient(text, "Rahul")
+
+
+def test_only_for_order_calls():
+    config = get_template("cod_confirmation")["config"]
+    assert protected_customer(config, config.variables) == "Rahul"
+    assert not protected_customer(config, {"customer_name": "Rahul"})
+    assert not protected_customer(get_template("customer_support")["config"], config.variables)
+    assert private_reply([{"role": "assistant", "content": "wrong number"}], "Rahul") is None
+
+
+async def test_voice_guard_does_not_forward_denial_or_callback_to_llm():
+    state = CallState("test-guard")
+    guard = OrderTurnGuard("Rahul", state, True)
+    guard.push_frame = AsyncMock()
+    direction = FrameDirection.DOWNSTREAM
+    ctx = LLMContext()
+    ctx.add_message({"role": "user", "content": "I am his brother"})
+    await guard.process_frame(LLMContextFrame(context=ctx), direction)
+    assert "call back" in guard.push_frame.await_args.args[0].text
+    assert not state.ending
+    ctx.add_message({"role": "assistant", "content": guard.push_frame.await_args.args[0].text})
+    ctx.add_message({"role": "user", "content": "Yes, after seven."})
+    await guard.process_frame(LLMContextFrame(context=ctx), direction)
+    assert [type(c.args[0]) for c in guard.push_frame.await_args_list] == [TTSSpeakFrame, TTSSpeakFrame, EndWorkerFrame]
+    assert state.ending and state.record.has_stage("ended_by_agent")
+
+
+async def test_simulator_never_exposes_order_to_wrong_recipient():
+    turns = iter(["राहुल अभी काम पर हैं।", "हाँ, शाम के सात बजे के बाद।"])
+
+    async def caller_only(messages, **kwargs):
+        assert "role-playing" in messages[0]["content"]
+        return llm.ChatResult(message={"content": next(turns)}, latency_ms=0)
+
+    convo = await Simulation(get_template("cod_confirmation")["config"], "Brother", chat_fn=caller_only).run()
+    assert not convo.tool_calls and convo.ended_by == "end_call"
+    assert convo.agent_lines()[1:] == ["दोबारा कब कॉल करना ठीक रहेगा?", "धन्यवाद, अलविदा।"]
+
+def test_fragment_after_interrupted_question_is_not_a_callback_answer():
+    messages = [
+        {"role": "user", "content": "राहुल अभी काम पर हैं."},
+        {"role": "assistant", "content": "दोबारा कब"},
+        {"role": "user", "content": "मैं रोहित हूं उनका भाई."},
+    ]
+    assert private_reply(messages, "Rahul") == ("दोबारा कब कॉल करना ठीक रहेगा?", False)
+    assert private_reply([{"role": "user", "content": "ग़लत number मिलाया है"}], "Rahul")[1]
+
+
+@pytest.mark.parametrize("text,pause", [
+    ("नया address है.", True), ("मेरा नया पता है।", True), ("My PIN code is...", True),
+    ("My address is 32 Garden Way", False), ("पता बदल गया है.", False),
+    ("What is the address?", False), ("मेरा पता है?", False),
+])
+def test_only_incomplete_value_introductions_need_more_time(text, pause):
+    from app.agent.order_privacy import unfinished_detail
+
+    assert unfinished_detail([{"role": "user", "content": text}]) is pause
+    assert not unfinished_detail([{"role": "assistant", "content": text}])
+
+
+async def test_interruption_cancels_only_the_pending_model_request(monkeypatch):
+    import asyncio
+
+    state = CallState("test-gap")
+    guard = OrderTurnGuard("Rahul", state, True)
+    guard.push_frame = AsyncMock()
+    ctx = LLMContext()
+    ctx.add_message({"role": "user", "content": "नया address है."})
+    frame = LLMContextFrame(context=ctx)
+    task = asyncio.create_task(guard.process_frame(frame, FrameDirection.DOWNSTREAM))
+    await asyncio.sleep(0)
+    assert not task.done()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    guard.push_frame.assert_not_awaited()
+    ctx.add_message({"role": "user", "content": "B two zero four, Green Park."})
+    await guard.process_frame(frame, FrameDirection.DOWNSTREAM)
+    guard.push_frame.assert_awaited_once_with(frame, FrameDirection.DOWNSTREAM)
+    assert len(ctx.get_messages()) == 2
+
+
+@pytest.mark.parametrize("text", [
+    "Thursday को कोई घर पर नहीं है, Saturday को भेज दो", "मम्मी घर पर नहीं हैं, शाम को भेजना",
+    "हम अभी office में हैं, बाद में call करो", "मेरा भाई घर पर नहीं है तो parcel कौन लेगा",
+    "पिछली बार गलत नंबर पर call आया था",
+])
+def test_the_customer_saying_someone_is_away_is_not_a_wrong_recipient(text):
+    """Found by the stress suite: Rahul confirmed who he was, then said nobody
+    is home on Thursday; the guard asked for a callback time and hung up."""
+    greeting = {"role": "assistant", "content": "क्या मेरी बात Rahul जी से हो रही है?"}
+    messages = [greeting, {"role": "user", "content": "हाँ, Rahul बोल रहा हूँ"},
+                {"role": "assistant", "content": "आपके order में running shoes हैं।"}, {"role": "user", "content": text}]
+    assert private_reply(messages, "Rahul") is None
+
+
+def test_away_counts_only_while_answering_the_greeting():
+    greeting = {"role": "assistant", "content": "क्या मेरी बात Rahul जी से हो रही है?"}
+    assert private_reply([greeting, {"role": "user", "content": "वो घर पर नहीं हैं"}], "Rahul")
+    assert not wrong_recipient("हाँ, पर Thursday को कोई घर पर नहीं है", "Rahul")
+    later = [greeting, {"role": "user", "content": "हाँ"}, {"role": "assistant", "content": "आपके order में…"}]
+    for denial in ["मैं Rahul नहीं हूं", "मैं राहुल का भाई हूँ।", "Rahul is at work", "आपने गलत नंबर मिलाया है"]:
+        assert private_reply([*later, {"role": "user", "content": denial}], "Rahul"), denial

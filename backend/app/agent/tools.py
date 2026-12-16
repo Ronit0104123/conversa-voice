@@ -42,15 +42,30 @@ MAX_RESULT_CHARS = 4000
 
 # The caller is signing off: only then may the agent hang up.
 _CLOSING = re.compile(
-    r"\b(no|nope|nothing|that'?s (all|it|everything)|bye|goodbye|thank(s| you)|dhanyavad|shukriya)\b"
-    r"|धन्यवाद|शुक्रिया|बाय|नहीं",
+    r"(?:^|[\s,.!।])(?:bye(?: bye)?|goodbye|thank(?:s| you)(?: so much| very much)?|dhanyavaad|dhanyavad|"
+    r"shukriya|धन्यवाद|शुक्रिया|बाय|अलविदा|that['’]?s (?:all|it|everything)|nothing else|बस इतना ही|"
+    # "nothing more needed" and wishing the agent a good day back
+    r"(?:कुछ और|और कुछ|कुछ)(?: मदद| भी)? (?:नहीं|नही) चाहिए|(?:kuch aur|aur kuch|kuch)(?: madad| bhi)? nahi?n? chahiye|"
+    r"दिन शुभ हो|शुभ दिन|have a (?:good|nice|great|lovely) day(?: too)?|you too|take care|"
+    r"फिर मिलते हैं|फिर मिलेंगे|फिर बात (?:करेंगे|होगी)|see you)"
+    r"(?: जी| ji)?[\s.,!।]*$",
+    re.I,
+)
+_DECLINE = re.compile(r"(?:no|nope|nothing|nahi|नहीं|नही|और कुछ नहीं|बस)(?: जी| ji)?[\s.,!।]*", re.I)
+_FAREWELL = re.compile(
+    r"\b(goodbye|bye|have a (great|wonderful|good|nice|lovely) (day|evening)|take care)\b|धन्यवाद|अलविदा|शुक्रिया",
     re.I,
 )
 
 
 def caller_is_done(text: str) -> bool:
-    """True when the caller's last words sound like they're wrapping up."""
-    return bool(_CLOSING.search(text or ""))
+    """A negative answer inside a correction is not permission to hang up."""
+    text = (text or "").strip()
+    return bool(_CLOSING.search(text) or _DECLINE.fullmatch(text))
+
+
+def mutual_goodbye(reply: str, caller: str) -> bool:
+    return caller_is_done(caller) and "?" not in reply and bool(_FAREWELL.search(reply))
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -158,7 +173,7 @@ async def end_call(params: FunctionCallParams) -> None:
         await params.result_callback(
             {
                 "error": "caller_not_done",
-                "instruction": "Don't hang up: the caller hasn't said they're finished. Ask if there's anything else.",
+                "instruction": "Do not hang up yet. Respond briefly to the last request. If the task is finished, thank them and pause without asking more questions.",
             }
         )
         return
@@ -229,7 +244,12 @@ async def call_webhook(
         meta["status"] = response.status_code
         result = _parse_body(response)
         if response.is_success:
-            meta["ok"] = True
+            # Demo tools return actionable validation errors in a 200 body.
+            # Keep the result for a retry, but never report a rejected action as done.
+            if result.get("error") or result.get("ok") is False or result.get("success") is False:
+                meta["error"] = "tool_rejected"
+            else:
+                meta["ok"] = True
         else:
             result = {"error": f"The tool returned HTTP {response.status_code}.", "response": result}
             meta["error"] = f"http_{response.status_code}"
@@ -265,6 +285,8 @@ def _card_detail(meta: Dict[str, Any]) -> str:
     ms = f"{meta['duration_ms']} ms"
     if meta["ok"]:
         return f"{meta['status']} · {ms}"
+    if meta.get("error") == "tool_rejected":
+        return f"Rejected · {ms}"
     if meta.get("error") == "timeout":
         return f"Timed out · {ms}"
     if meta.get("status"):

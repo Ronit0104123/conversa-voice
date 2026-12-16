@@ -37,7 +37,8 @@ def _words(text: str) -> List[str]:
 
 
 def negated(text: str) -> bool:
-    return any(w in NEGATIONS for w in _words(text))
+    # Tokenization splits apostrophes. Preserve English negative contractions.
+    return any(w in NEGATIONS for w in _words(re.sub(r"n['’]t\b", " not", text, flags=re.I)))
 
 
 @dataclass
@@ -51,6 +52,7 @@ class Spoken:
     cuts_in: bool = False  # said over the agent on purpose
     agent_started_at: Optional[float] = None  # secs into the line the agent began talking over it
     agent_stopped_at: Optional[float] = None  # secs into the line the agent went quiet (None: it didn't)
+    truncated: bool = False
 
 
 def _at(line: Dict[str, Any]) -> datetime:
@@ -88,6 +90,9 @@ def health_checks(
     errors = [s for s in stages if s.get("code") == "error"]
     checks.append(Check("no pipeline errors", not errors, "; ".join(str(s.get("detail", "")) for s in errors)[:300]))
 
+    truncated = [s.text for s in spoken if s.truncated]
+    if truncated:
+        checks.append(Check("caller finished speaking before hangup", False, "; ".join(truncated)))
     heard = heard_for(spoken, transcript)
     pairs = [(s, h) for s, h in zip(spoken, heard) if s.expect_heard]
     missed = [s.text for s, h in pairs if not h.strip()]
@@ -106,12 +111,12 @@ def health_checks(
     if cut_ins:
         late = [s for s in cut_ins if s.agent_stopped_at is None or s.agent_stopped_at > STOP_WITHIN_SECS]
         detail = "; ".join(
-            f'kept talking through "{s.text}"' if s.agent_stopped_at is None else f"stopped after {s.agent_stopped_at:.1f} s"
+            f'kept talking through "{s.text}"' if s.agent_stopped_at is None else f"stopped after {s.agent_stopped_at * 1000:.0f} ms"
             for s in late
         )
         checks.append(Check(f"agent stopped within {STOP_WITHIN_SECS:.0f} s when cut off", not late, detail))
 
     slow = [ms for ms in latencies_ms if ms > MAX_REPLY_MS]
-    detail = ", ".join(f"{ms / 1000:.1f} s" for ms in slow) if slow else ""
+    detail = ", ".join(f"{ms:g} ms" for ms in slow) if slow else ""
     checks.append(Check(f"every reply within {MAX_REPLY_MS / 1000:.1f} s", not slow, detail))
     return checks

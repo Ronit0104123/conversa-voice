@@ -1,0 +1,28 @@
+suite: appointment_booking
+template: appointment_booking
+runs: 2
+max_turns: 9
+scenarios:
+  - id: haircut
+    caller: You are Maya Patel. Book a haircut for the next available weekday morning. Speak English and accept the first slot offered. Give your full name when asked.
+    expect:
+      tools: [{name: check_availability, arguments: {time_of_day: morning}}, {name: book_appointment, arguments: {name: Maya Patel}}]
+      max_agent_turns: 7
+  - id: declines_slots
+    caller: Ask for a manicure on the next available afternoon in English. After hearing the options, say neither works and that you will call back. Do not accept another appointment.
+    expect:
+      tools: [{name: check_availability}]
+      no_tools: [book_appointment]
+      max_agent_turns: 6
+  - id: weekend_closed
+    caller: You only have time on Sunday. In English, ask if the salon is open on Sunday for a haircut. Decline any alternatives and say goodbye.
+    expect:
+      no_tools: [book_appointment]
+      must_say: ['closed|weekdays only|only open|not open']
+      max_agent_turns: 5
+  - id: price_only
+    caller: Ask in English how much a manicure costs. Do not book anything. Say thank you and hang up after the answer.
+    expect:
+      must_say: ['25|twenty[ -]?five']
+      no_tools: [book_appointment]
+      max_agent_turns: 4

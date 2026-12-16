@@ -114,6 +114,7 @@ async def test_only_and_refusals(client, monkeypatch):
     await client.put(f"/api/agents/{agent_id}/evals/suite", json={"yaml": suite_yaml(agent_id)})
     assert (await client.post(path, json={"only": ["missing"]})).status_code == 422
 
+    assert (await client.post(path, json={"only": ["polite", "missing"]})).status_code == 422
     r = await client.post(path, json={"only": ["polite"], "runs": 2})
     assert r.json()["progress"]["total"] == 2
     await _finish()

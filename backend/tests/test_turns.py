@@ -11,7 +11,7 @@ from pipecat.turns.user_start import (
 from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy, TurnAnalyzerUserTurnStopStrategy
 
 from app.agents.schema import TurnTakingConfig
-from app.agents.turns import build_turn_params, effective_end_of_turn
+from app.agents.turns import MuteUntilGreetingPlays, build_turn_params, effective_end_of_turn
 
 
 def types(strategies):
@@ -70,7 +70,10 @@ def test_mute_strategies():
     # user_first: there is no first message to protect, so never mute for it.
     _, mutes, _ = build_turn_params(cfg, first_message=False)
     assert types(mutes) == [FunctionCallUserMuteStrategy]
+    # Not muted for the whole greeting: only until it starts playing.
     _, mutes, _ = build_turn_params(TurnTakingConfig(mute_during_tool_calls=False))
+    assert types(mutes) == [MuteUntilGreetingPlays]
+    _, mutes, _ = build_turn_params(TurnTakingConfig(mute_during_tool_calls=False), first_message=False)
     assert mutes == []
 
 
@@ -89,3 +92,53 @@ def test_fresh_strategies_per_call():
 def test_smart_turn_wait_is_configurable():
     strategies, _, _ = build_turn_params(TurnTakingConfig(smart_turn_max_wait_secs=1.6))
     assert strategies.stop[0]._turn_analyzer.params.stop_secs == 1.6
+
+
+@pytest.mark.parametrize("interim", [True, False])
+@pytest.mark.parametrize("words,interrupts", [
+    ("रुकिए।", True), ("रुको", True), ("Stop!", True), ("WAIT.", True),
+    ("हाँ", False), ("okay", False), ("stopwatch", False), ("one second", True),
+])
+async def test_explicit_stop_survives_min_words(interim, words, interrupts):
+    from unittest.mock import AsyncMock
+
+    from pipecat.frames.frames import BotStartedSpeakingFrame, InterimTranscriptionFrame, TranscriptionFrame
+    from pipecat.turns.types import ProcessFrameResult
+
+    strategies, _, _ = build_turn_params(TurnTakingConfig(end_of_turn="silence", interruption_min_words=2))
+    strategy = strategies.start[0]
+    strategy.trigger_user_turn_started = AsyncMock()
+    strategy.trigger_reset_aggregation = AsyncMock()
+    await strategy.process_frame(BotStartedSpeakingFrame())
+    frame = InterimTranscriptionFrame if interim else TranscriptionFrame
+    result = await strategy.process_frame(frame(text=words, user_id="caller", timestamp=""))
+    assert (result == ProcessFrameResult.STOP) is interrupts
+    assert strategy.trigger_user_turn_started.await_count == int(interrupts)
+    assert strategy.trigger_reset_aggregation.await_count == int(not interrupts)
+
+
+async def test_hello_before_the_greeting_plays_is_muted(monkeypatch):
+    """Found by the stress suite: "Hello?" 0.3 s after pick-up, before a slow
+    warm-up let the greeting play, cancelled the greeting."""
+    from pipecat.frames.frames import BotStartedSpeakingFrame, ErrorFrame, TranscriptionFrame
+
+    from app.agents import turns
+
+    hello = TranscriptionFrame("Hello?", "caller", "2026-12-15T00:00:00Z")
+    clock = [100.0]
+    monkeypatch.setattr(turns.time, "monotonic", lambda: clock[0])
+    mute = MuteUntilGreetingPlays()
+    assert await mute.process_frame(hello)
+    clock[0] += 1.5
+    assert await mute.process_frame(hello)
+    assert not await mute.process_frame(BotStartedSpeakingFrame())
+    assert not await mute.process_frame(hello)  # playing: the usual interruption rules decide
+
+    failed = MuteUntilGreetingPlays()
+    assert await failed.process_frame(hello)
+    assert not await failed.process_frame(ErrorFrame("TTS failed"))
+
+    stuck = MuteUntilGreetingPlays()
+    assert await stuck.process_frame(hello)
+    clock[0] += MuteUntilGreetingPlays.MAX_WAIT_SECS + 0.1
+    assert not await stuck.process_frame(hello)  # never left unheard

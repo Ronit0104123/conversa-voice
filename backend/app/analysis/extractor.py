@@ -67,9 +67,13 @@ def build_messages(cfg: AnalysisConfig, transcript: str, variables: Dict[str, st
         "Return one JSON object with exactly these keys:\n" + "\n".join(keys) + "\n\n"
         "Rules: use only what the transcript says. If something wasn't said or settled, use null. "
         "The caller may speak Hindi, English or a mix; write text values in English. "
-        
         "Dates as YYYY-MM-DD when the transcript gives a day."
     )
+    if any({"wrong_person", "callback_requested"}.issubset(f.choices) for f in cfg.fields):
+        system += (
+            " First identify who answered. If someone else answered and offered a callback time, "
+            "choose wrong_person. Only the intended customer can request a callback_requested outcome."
+        )
     user = (f"Call context:\n{context}\n\n" if context else "") + f"Transcript:\n{transcript}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 

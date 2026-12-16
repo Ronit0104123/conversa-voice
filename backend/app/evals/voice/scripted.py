@@ -15,14 +15,13 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import asdict
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
-from zoneinfo import ZoneInfo
 
 import numpy as np
 
 from app import llm
-from app.agents.prompting import builtin_variables
+from app.agents.prompting import agent_date, builtin_variables
 from app.agents.repo import AgentRecord
 from app.core.store import CallRepo
 from app.evals.checks import evaluate
@@ -55,14 +54,6 @@ def _trim(pcm: bytes) -> bytes:
     samples = np.frombuffer(pcm, dtype="<i2")
     loud = np.flatnonzero(np.abs(samples) > SILENCE_FLOOR)
     return samples[loud[0] : loud[-1] + 1].tobytes() if len(loud) else pcm
-
-
-def agent_today(agent: AgentRecord) -> date:
-    try:
-        zone = ZoneInfo(agent.config.timezone)
-    except (KeyError, ValueError, TypeError):  # unknown or empty zone name
-        zone = ZoneInfo("UTC")
-    return datetime.now(zone).date()
 
 
 class ScriptedCall(VoiceCall):
@@ -104,6 +95,8 @@ class ScriptedCall(VoiceCall):
         source, output = self.transport.input(), self.transport.output()
         line = Spoken(plain(text), _now(), _now(), expect_heard, cuts_in)
         pcm = await self._speech(text)
+        if bot.done():
+            return  # hung up before synthesis finished, nothing played
         line.start, began = _now(), time.monotonic()
         talking = output.quiet_for() < AUDIBLE_SECS
         source.say(pcm)
@@ -116,9 +109,9 @@ class ScriptedCall(VoiceCall):
                 line.agent_stopped_at = into
             talking = now_talking
         self.caller_done_at = time.monotonic()
-        if not source.speaking:  # said in full; the agent didn't hang up mid-line
-            line.end = _now()
-            self.spoken.append(line)
+        line.truncated = source.speaking
+        line.end = _now()
+        self.spoken.append(line)
 
     async def _watch_greeting(self) -> None:
         output = self.transport.output()
@@ -215,6 +208,7 @@ class ScriptedCall(VoiceCall):
             watch.cancel()
             for clip in self._clips.values():
                 clip.cancel()
+            await asyncio.gather(watch, *self._clips.values(), return_exceptions=True)
 
     def _agent_ending(self) -> str:
         return "end_call" if self.state.record.has_stage("ended_by_agent") else "agent_hangup"
@@ -231,13 +225,14 @@ async def run_scripted_scenario(
     caller_model: Optional[str] = None,
 ) -> RunResult:
     started = time.perf_counter()
+    today = agent_date(agent.config)
     call = ScriptedCall(agent, scenario, chat_fn=chat_fn, speak=speak, caller_model=caller_model)
     convo = await call.run(max_turns)
     saved = await CallRepo.get(call.call_id)
     analysis = saved.analysis if saved else None
     metrics = (saved.metrics if saved else None) or {}
     latencies = list(metrics.get("user_to_bot_ms") or [])
-    checks = evaluate(scenario.expect, convo, analysis, today=agent_today(agent))
+    checks = evaluate(scenario.expect, convo, analysis, today=today)
     if not convo.error:
         checks += health_checks(
             call.spoken,

@@ -67,6 +67,26 @@ class WarmAzureTTSService(AzureTTSService):
         self._speech_synthesizer.synthesis_canceled.connect(self._handle_canceled)
         self._speech_synthesizer.synthesis_word_boundary.connect(self._handle_word_boundary)
 
+    async def cleanup(self):
+        # SDK signals hold bound methods. Leaving them attached until Python
+        # finalization can deadlock the SDK callback thread on a mid-reply hangup.
+        try:
+            await super().cleanup()
+        finally:
+            synth, self._speech_synthesizer = self._speech_synthesizer, None
+            if synth is not None:
+                await asyncio.to_thread(self._release_synthesizer, synth)
+
+    @staticmethod
+    def _release_synthesizer(synth: SpeechSynthesizer) -> None:
+        try:
+            synth.stop_speaking_async().get()
+        except Exception as exc:
+            logger.warning(f"Azure stop failed during cleanup: {type(exc).__name__}")
+        finally:
+            for signal in (synth.synthesizing, synth.synthesis_completed, synth.synthesis_canceled, synth.synthesis_word_boundary):
+                signal.disconnect_all()
+
     # ── Warming ───────────────────────────────────────────────────────────────
     async def start(self, frame: StartFrame):
         await super().start(frame)
@@ -120,8 +140,19 @@ class WarmAzureTTSService(AzureTTSService):
         await self._wait_for_warm_up(context_id)
         self._synthesizing = True
         try:
-            async for frame in super().run_tts(text, context_id):
-                yield frame
+            # A late completion after barge-in can leave the next request
+            # with no frames at all. Only retry an entirely empty stream.
+            # Never repeat even a partial reply or retry a provider error.
+            for attempt in range(2):
+                received = False
+                async for frame in super().run_tts(text, context_id):
+                    received = True
+                    yield frame
+                if received or not text.strip() or self._speech_synthesizer is None:
+                    break
+                if attempt == 0:
+                    logger.warning("Azure returned an empty stream, retrying once")
+                    self._refresh_audio_context(context_id)
         finally:
             self._synthesizing = False
 

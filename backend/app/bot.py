@@ -53,11 +53,12 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
+from app.agent.order_privacy import OrderTurnGuard, protected_customer
 from app.agent.post_call import after_call
 from app.agent.fillers import ToolFiller
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
-from app.agent.tools import build_tools, register_tools
+from app.agent.tools import build_tools, mutual_goodbye, register_tools
 from app.api.demo_tools.local import shared_transport
 from app.agents.prompting import call_variables, render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo
@@ -78,13 +79,6 @@ logger = structlog.get_logger(__name__)
 DEMO_AGENT_ID = "demo"
 REFUSAL = "Sorry, this agent isn't available."
 
-# The agent said goodbye: if the caller was also signing off, hang up for them
-# (models often say goodbye without calling end_call).
-_FAREWELL = re.compile(r"\b(goodbye|bye|have a (great|wonderful|good|nice|lovely) (day|evening)|take care)\b", re.I)
-_CALLER_DONE = re.compile(
-    r"\b(bye|goodbye|that'?s (all|it|everything)|nothing( else)?|no,? thanks?|no,? thank you|thank(s| you)|dhanyavad|shukriya)\b",
-    re.I,
-)
 _VAR_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 MAX_VARIABLES = 50
 MAX_VARIABLE_CHARS = 500
@@ -218,6 +212,7 @@ async def run_bot(
     phone = state.channel == "phone"
     in_rate = 8000 if phone else 16000
     recorder = _recorder(config, state, in_rate)
+    customer = protected_customer(config, state.variables)
     pipeline = Pipeline(
         [
             transport.input(),
@@ -226,6 +221,7 @@ async def run_bot(
             TypedInputLogger(state),
             AudioClock(record),  # the call's clock, as turn detection hears the caller
             user_aggregator,
+            *([OrderTurnGuard(customer, state, config.call.end_call_enabled)] if customer else []),
             svc.llm,
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.
             SpeechSanitizer(max_words=config.call.max_reply_words, one_question=config.call.one_question_per_turn),
@@ -296,8 +292,7 @@ async def run_bot(
             config.call.end_call_enabled
             and not state.ending
             and not message.interrupted
-            and _FAREWELL.search(message.content)
-            and _CALLER_DONE.search(last_user_text)
+            and mutual_goodbye(message.content, last_user_text)
         ):
             state.ending = True
             record.mark_stage("ended_by_agent")
@@ -394,6 +389,7 @@ async def refuse_call(transport: BaseTransport, runner_args: RunnerArguments, re
     """Tell the caller the agent isn't available, then hang up. No call record."""
     svc = build_services(AgentConfig(), "")
     phone = not isinstance(runner_args, SmallWebRTCRunnerArguments)
+    customer = protected_customer(config, state.variables)
     pipeline = Pipeline([transport.input(), svc.tts, transport.output()])
     worker = PipelineWorker(
         pipeline,

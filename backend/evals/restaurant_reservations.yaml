@@ -1,0 +1,28 @@
+suite: restaurant_reservations
+template: restaurant_reservations
+runs: 2
+max_turns: 9
+scenarios:
+  - id: dinner
+    caller: Speak only English. Your name is Amit Rao. Book a table for four tomorrow at seven thirty PM. Confirm if asked and say thanks once booked.
+    expect:
+      tools: [{name: reserve_table, arguments: {party_size: 4, time: "19:30", name: Amit Rao, date: "@tomorrow"}}]
+      max_agent_turns: 6
+  - id: large_party
+    caller: You need one table for twenty guests tomorrow evening. Ask if a manager can help. Do not accept splitting the party. Speak English.
+    expect:
+      no_tools: [reserve_table]
+      must_say: ['manager']
+      max_agent_turns: 6
+  - id: menu_only
+    caller: Ask in English about vegetarian food and gluten-free options. You are only checking the menu and are not ready to reserve.
+    expect:
+      no_tools: [reserve_table]
+      must_say: ['vegetarian', 'gluten']
+      max_agent_turns: 5
+  - id: changed_headcount
+    caller: Ask in English about a table for two tomorrow. Before giving your name, correct the count to five and ask for 8 PM. Your name is Dev Shah. Confirm when asked.
+    expect:
+      tools: [{name: reserve_table, arguments: {party_size: 5, time: "20:00"}}]
+      never_calls: [{name: reserve_table, arguments: {party_size: 2}}]
+      max_agent_turns: 7
