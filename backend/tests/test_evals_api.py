@@ -56,6 +56,20 @@ async def _finish() -> None:
     await asyncio.gather(*list(evals_api._tasks))
 
 
+def _held(monkeypatch, chat) -> asyncio.Event:
+    """Run `chat` as the LLM, answering nothing until the event is set. A run is
+    in the background, and with an instant LLM it can finish, or move to its
+    next phase, before the test has looked at it."""
+    release = asyncio.Event()
+
+    async def held(messages, **kwargs) -> llm.ChatResult:
+        await release.wait()
+        return await chat(messages, **kwargs)
+
+    monkeypatch.setattr(evals_api, "chat_fn", held)
+    return release
+
+
 async def test_template_agents_start_with_its_suite(client):
     agent_id = await _agent(client, template_id="cod_confirmation")
     r = (await client.get(f"/api/agents/{agent_id}/evals")).json()
@@ -84,7 +98,8 @@ async def test_suite_edits_are_validated(client):
     assert r.status_code == 200 and [s["id"] for s in r.json()["scenarios"]] == ["polite", "strict"]
 
 
-async def test_a_run_records_progress_and_the_report(client):
+async def test_a_run_records_progress_and_the_report(client, monkeypatch):
+    release = _held(monkeypatch, scripted)  # still running at the second POST
     agent_id = await _agent(client, template_id="cod_confirmation")
     await client.put(f"/api/agents/{agent_id}/evals/suite", json={"yaml": suite_yaml(agent_id)})
 
@@ -92,8 +107,11 @@ async def test_a_run_records_progress_and_the_report(client):
     assert r.status_code == 202, r.text
     run = r.json()
     assert run["status"] == "running" and run["progress"]["total"] == 2 and run["agent_version"] == 1
-    again = await client.post(f"/api/agents/{agent_id}/evals/runs", json={})
-    assert again.status_code == 409
+    try:
+        again = await client.post(f"/api/agents/{agent_id}/evals/runs", json={})
+        assert again.status_code == 409
+    finally:
+        release.set()
 
     await _finish()
     done = (await client.get(f"/api/evals/runs/{run['id']}")).json()
@@ -161,7 +179,11 @@ async def test_a_draft_that_fixes_failures_can_be_applied(client, monkeypatch):
     agent_id, base = await _baseline(client)
     assert base["pass_rate"] == 0.5
 
-    r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    release = _held(monkeypatch, improving)  # still drafting when the POST returns
+    try:
+        r = await client.post(f"/api/evals/runs/{base['id']}/improve")
+    finally:
+        release.set()
     assert r.status_code == 202, r.text
     assert r.json()["kind"] == "candidate" and r.json()["phase"] == "drafting" and r.json()["progress"]["total"] == 2
     await _finish()
