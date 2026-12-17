@@ -27,7 +27,6 @@ import uuid
 from typing import Any, Dict, Optional
 
 import structlog
-from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
     EndWorkerFrame,
     ErrorFrame,
@@ -53,9 +52,9 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
-from app.agent.order_privacy import OrderTurnGuard, protected_customer
+from app.agent.order_privacy import OrderTurnGuard, private_reply, protected_customer, unfinished_detail
 from app.agent.post_call import after_call
-from app.agent.fillers import ToolFiller
+from app.agent.fillers import ToolFiller, fixed_lines
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, mutual_goodbye, register_tools
@@ -64,6 +63,8 @@ from app.agents.prompting import call_variables, render_first_message, render_sy
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
+from app.agents.early_pause import EarlyPauseVAD
+from app.agents.speculation import SpeculativeSmartTurnStopStrategy
 from app.config import get_app_config
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
@@ -166,6 +167,15 @@ def _recorder(config: AgentConfig, state: CallState, sample_rate: int) -> Option
     return CallRecorder(state.record, path, sample_rate) if path else None
 
 
+def _early_pause(strategy: SpeculativeSmartTurnStopStrategy, stt):
+    async def paused() -> None:
+        if hasattr(stt, "finalize_early"):
+            await stt.finalize_early()
+        await strategy.early_pause()
+
+    return paused
+
+
 # ── the call ──────────────────────────────────────────────────────────────────
 
 async def run_bot(
@@ -192,17 +202,39 @@ async def run_bot(
 
     tools, handlers = build_tools(config, transport=shared_transport()) if not svc.llm_is_mock else (None, {})
     register_tools(svc.llm, config, handlers)
+    if hasattr(svc.tts, "keep_ready"):
+        svc.tts.keep_ready(fixed_lines(config))
     context = LLMContext(tools=tools) if tools else LLMContext()
+
+    customer = protected_customer(config, state.variables)
+
+    def answered_without_llm(text: str) -> bool:
+        """The order guard answers this turn itself: speculating a reply would
+        leave it nothing to answer if the speculation were confirmed."""
+        if not customer:
+            return False
+        messages = [*context.get_messages(), {"role": "user", "content": text}]
+        return private_reply(messages, customer) is not None or unfinished_detail(messages)
 
     turn_strategies, mute_strategies, vad_params = build_turn_params(
         config.turn_taking,
         first_message=config.first_message_mode == "assistant_first",
         on_judged=record.note_judged,  # the turn log's heard_until
+        veto=answered_without_llm,
+        on_speculation=record.note_speculation,
     )
+    vad = EarlyPauseVAD(params=vad_params)
+    for strategy in turn_strategies.stop or []:
+        if not isinstance(strategy, SpeculativeSmartTurnStopStrategy):
+            continue
+        if hasattr(svc.llm, "on_speculation_withdrawn"):
+            svc.llm.on_speculation_withdrawn = strategy.withdrawn_downstream
+        vad.on_pause = _early_pause(strategy, svc.stt)
+        vad.on_resume = strategy.resumed
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=vad_params),
+            vad_analyzer=vad,
             user_turn_strategies=turn_strategies,
             user_mute_strategies=mute_strategies,
             user_idle_timeout=config.call.idle_timeout_secs,
@@ -212,7 +244,6 @@ async def run_bot(
     phone = state.channel == "phone"
     in_rate = 8000 if phone else 16000
     recorder = _recorder(config, state, in_rate)
-    customer = protected_customer(config, state.variables)
     pipeline = Pipeline(
         [
             transport.input(),
@@ -389,7 +420,6 @@ async def refuse_call(transport: BaseTransport, runner_args: RunnerArguments, re
     """Tell the caller the agent isn't available, then hang up. No call record."""
     svc = build_services(AgentConfig(), "")
     phone = not isinstance(runner_args, SmallWebRTCRunnerArguments)
-    customer = protected_customer(config, state.variables)
     pipeline = Pipeline([transport.input(), svc.tts, transport.output()])
     worker = PipelineWorker(
         pipeline,

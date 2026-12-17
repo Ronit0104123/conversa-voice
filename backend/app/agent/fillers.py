@@ -14,7 +14,9 @@ doesn't repeat them, and the next reply with words starts over. None of these
 lines joins the LLM context; all go on the call transcript marked as fillers.
 
 Sits right before TTS, after the sanitizer: it sees exactly the reply text the
-caller will hear, and each FunctionCallInProgressFrame queued behind it.
+caller will hear, and each FunctionCallInProgressFrame queued behind it. The
+opening line goes out on ToolStartingFrame, as soon as the model names the
+tool, rather than once its arguments have streamed in.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from app.agent.tool_start import ToolStartingFrame
 from app.agent.tools import agent_turns, too_early
 from app.agents.schema import AgentConfig
 from app.core.call_record import CallRecord
@@ -54,6 +57,13 @@ def opening_line(config: AgentConfig, tool_name: str, *, quiet: bool, turns: int
     return own or (filler if quiet else "") or None
 
 
+def fixed_lines(config: AgentConfig) -> list[str]:
+    """Everything ToolFiller may say, so it can be synthesized before it's needed."""
+    lines = [config.call.tool_filler, config.call.tool_wait_message]
+    lines += [t.speak_on_start for t in config.tools if t.enabled]
+    return list(dict.fromkeys(line.strip() for line in lines if line.strip()))
+
+
 class ToolFiller(FrameProcessor):
     """Between the sanitizer and TTS: fill the silence while tools run."""
 
@@ -64,6 +74,7 @@ class ToolFiller(FrameProcessor):
         self._filled = False  # the caller was asked to hold during this wait
         self._waited = False  # the wait message was said during this wait
         self._running: Set[str] = set()
+        self._opened: Set[str] = set()  # tool calls whose opening line was decided
         self._timer: Optional[asyncio.Task] = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -76,6 +87,8 @@ class ToolFiller(FrameProcessor):
         elif isinstance(frame, LLMTextFrame) and _WORD.search(frame.text):
             self._said_something = True
             self._filled = self._waited = False
+        elif isinstance(frame, ToolStartingFrame) and frame.function_name != "end_call":
+            await self._open(frame.tool_call_id, frame.function_name)
         elif isinstance(frame, FunctionCallInProgressFrame) and frame.function_name != "end_call":
             await self._tool_started(frame)
         elif isinstance(frame, (FunctionCallResultFrame, FunctionCallCancelFrame)):
@@ -89,14 +102,21 @@ class ToolFiller(FrameProcessor):
         await self._stop_timer()
         await super().cleanup()
 
-    async def _tool_started(self, frame: FunctionCallInProgressFrame) -> None:
-        self._running.add(frame.tool_call_id)
+    async def _open(self, tool_call_id: str, function_name: str) -> None:
+        """Say the tool's opening line, once per call."""
+        if tool_call_id in self._opened:
+            return
+        self._opened.add(tool_call_id)
         turns = agent_turns(self._context.get_messages()) if self._context is not None else 0
         quiet = not (self._said_something or self._filled)
-        line = opening_line(self._config, frame.function_name, quiet=quiet, turns=turns)
+        line = opening_line(self._config, function_name, quiet=quiet, turns=turns)
         if line:
             self._filled = True
             await self._say(line)
+
+    async def _tool_started(self, frame: FunctionCallInProgressFrame) -> None:
+        self._running.add(frame.tool_call_id)
+        await self._open(frame.tool_call_id, frame.function_name)
         message = self._config.call.tool_wait_message.strip()
         if message and not self._waited and self._timer is None:
             self._timer = self.create_task(self._wait_then_say(message))
