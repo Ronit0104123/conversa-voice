@@ -10,6 +10,8 @@ from pipecat.turns.user_start import (
 )
 from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy, TurnAnalyzerUserTurnStopStrategy
 
+from app.agents.early_turn import EarlyReplyTurnStop
+
 from app.agents.schema import TurnTakingConfig
 from app.agents.turns import MuteUntilGreetingPlays, build_turn_params, effective_end_of_turn
 
@@ -30,7 +32,8 @@ def test_effective_end_of_turn(mode, expected):
 def test_smart_turn_by_default():
     strategies, _, _ = build_turn_params(TurnTakingConfig())
     assert types(strategies.start) == [VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy]
-    assert types(strategies.stop) == [TurnAnalyzerUserTurnStopStrategy]
+    assert types(strategies.stop) == [EarlyReplyTurnStop]
+    assert isinstance(strategies.stop[0], TurnAnalyzerUserTurnStopStrategy)
     assert isinstance(strategies.stop[0]._turn_analyzer, LocalSmartTurnAnalyzerV3)
     # Unsure turns end after the agent's cap, not Pipecat's 3 s default.
     assert strategies.stop[0]._turn_analyzer.params.stop_secs == 1.0

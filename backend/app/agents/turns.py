@@ -41,7 +41,6 @@ from pipecat.turns.user_start import (
 from pipecat.turns.user_stop import (
     BaseUserTurnStopStrategy,
     SpeechTimeoutUserTurnStopStrategy,
-    TurnAnalyzerUserTurnStopStrategy,
 )
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
@@ -98,13 +97,16 @@ def _stop_strategies(mode: str, cfg: TurnTakingConfig, on_judged: Optional[OnJud
     # ONNX model on construction, so only build it when it is used.
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 
+    from app.agents.early_turn import EarlyReplyTurnStop
     from app.agents.smart_turn import TimedSmartTurn
 
     analyzer = TimedSmartTurn(
         params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
         on_judged=on_judged,
     )
-    return [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)]
+    # The early reply is held until this turn actually ends, so the timer has
+    # to outlive the longest silence Smart Turn is willing to wait through.
+    return [EarlyReplyTurnStop(turn_analyzer=analyzer, speculation_timeout=cfg.smart_turn_max_wait_secs + 2.0)]
 
 
 def _turn_strategies(cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None) -> UserTurnStrategies:

@@ -125,17 +125,28 @@ def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
 
 def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     from pipecat.services.deepgram.stt import DeepgramSTTService
+    from pipecat.services.stt_latency import DEEPGRAM_TTFS_P99
 
-    # Our VAD + Smart Turn end the caller's turn; Pipecat sends Deepgram a
-    # Finalize at each VAD stop, so the final transcript arrives right away.
+    # Our VAD + Smart Turn end the caller's turn. Deepgram's own endpointing
+    # would wait out a second silence window, so it is off; Pipecat sends a
+    # Finalize at each VAD stop. Interims stay on: the turn strategy starts
+    # the reply from them and checks the finalized text when it arrives.
+    # ttfs is Deepgram's measured speech-end to final transcript, so a late
+    # final releases the turn in ~0.35 s instead of the 1 s fallback.
     settings: Dict[str, Any] = dict(
         model=cfg.get("model") or "nova-3",
         language=cfg.get("language") or "hi",
         punctuate=bool(cfg.get("punctuate", True)),
+        interim_results=True,
+        endpointing=False,
     )
     if cfg.get("keyterms"):
         settings["keyterm"] = list(cfg["keyterms"])
-    return DeepgramSTTService(api_key=_key(provider), settings=DeepgramSTTService.Settings(**settings))
+    return DeepgramSTTService(
+        api_key=_key(provider),
+        ttfs_p99_latency=DEEPGRAM_TTFS_P99,
+        settings=DeepgramSTTService.Settings(**settings),
+    )
 
 
 # ── LLM: OpenAI ───────────────────────────────────────────────────────────────
@@ -150,16 +161,17 @@ def llm_settings(cfg: LLMConfig) -> Dict[str, Any]:
 
 
 def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> FrameProcessor:
-    from pipecat.services.openai.llm import OpenAILLMService
+    from app.agent.openai_llm import PrimedOpenAILLMService, prompt_cache_key
 
     settings: Dict[str, Any] = dict(
         model=cfg.get("model") or "gpt-4.1-mini",
         max_completion_tokens=int(cfg.get("max_tokens", 400)),
         system_instruction=system_instruction,
+        extra={"prompt_cache_key": prompt_cache_key(system_instruction)},
     )
     if cfg.get("temperature") is not None:
         settings["temperature"] = float(cfg["temperature"])
-    return OpenAILLMService(api_key=_key(provider), settings=OpenAILLMService.Settings(**settings))
+    return PrimedOpenAILLMService(api_key=_key(provider), settings=PrimedOpenAILLMService.Settings(**settings))
 
 
 # ── TTS: Azure Neural ─────────────────────────────────────────────────────────

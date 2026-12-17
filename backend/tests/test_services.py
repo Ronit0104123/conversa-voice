@@ -38,7 +38,14 @@ def test_the_stack(keys, monkeypatch):
     svc = build_services(AgentConfig(), "prompt")
     assert type(svc.stt).__name__ == "DeepgramSTTService"
     assert svc.stt._settings.model == "nova-3" and str(svc.stt._settings.language) == "hi"
-    assert type(svc.llm).__name__ == "OpenAILLMService"
+    assert svc.stt._settings.endpointing is False and svc.stt._settings.interim_results is True
+    assert svc.stt._ttfs_p99_latency == 0.35
+    from pipecat.services.openai.llm import OpenAILLMService
+
+    assert isinstance(svc.llm, OpenAILLMService)
+    assert svc.llm._settings.extra["prompt_cache_key"]
+    again = build_services(AgentConfig(), "another prompt")
+    assert again.llm._client._client is svc.llm._client._client
     assert type(svc.tts).__name__ == "WarmAzureTTSService" and svc.tts._settings.language == "hi-IN"
     assert svc.tts._settings.voice == "hi-IN-SwaraNeural" and svc.tts._region == "centralindia"
     stack = svc.record_stack()
@@ -94,6 +101,41 @@ def test_missing_provider_package(monkeypatch, keys):
     monkeypatch.setenv("LLM_MODE", "live")
     with pytest.raises(ImportError):
         build_services(AgentConfig(), "prompt")
+
+
+async def test_prime_sends_one_token_of_the_real_prompt(keys):
+    svc = build_services(AgentConfig(), "You are a receptionist.")
+    seen = {}
+
+    class _Stream:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if seen.get("item"):
+                raise StopAsyncIteration
+            seen["item"] = True
+            return object()
+
+        async def close(self):
+            seen["closed"] = True
+
+    async def create(**params):
+        seen["params"] = params
+        return _Stream()
+
+    svc.llm._client.chat.completions.create = create
+    await svc.llm.prime()
+    params = seen["params"]
+    assert params["model"] == "gpt-4.1-mini" and params["max_completion_tokens"] == 1
+    assert params["messages"][0] == {"role": "system", "content": "You are a receptionist."}
+    assert params["prompt_cache_key"] == svc.llm._settings.extra["prompt_cache_key"]
+    assert seen["closed"] is True
+
+    skipped = build_services(AgentConfig(), "  ")
+    skipped.llm._client.chat.completions.create = create
+    await skipped.llm.prime()
+    assert seen["params"]["messages"][0]["content"] == "You are a receptionist."
 
 
 def test_mock_llm_is_generic():

@@ -13,8 +13,11 @@ stt:
   default: deepgram
   providers:
     deepgram:
-      # Our VAD + Smart Turn decide when the caller has finished; at each VAD
-      # stop Pipecat asks Deepgram to finalize, so the transcript is ready.
+      # Our VAD + Smart Turn decide when the caller has finished. Deepgram
+      # endpointing is off; at each VAD stop Pipecat asks Deepgram to finalize.
+      # The reply starts from the interim transcript and is kept when the
+      # final one matches. The turn's safety net is Deepgram's measured 0.35 s
+      # speech-end to final transcript, not the 1 s unset fallback.
       model: nova-3
       # Nova-3's Hindi model transcribes Hindi-English code-switching and is
       # billed at the monolingual rate. "multi" switches among ten languages

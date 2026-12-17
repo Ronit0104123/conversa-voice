@@ -7,10 +7,12 @@ is often long ("जी राहुल, आपके नाम एक running sh
 …"). Waiting for it was a median 0.38 s of every reply across our calls.
 
 Here a reply's first chunk ends at its first clause break (a comma, colon or
-dash followed by a space) once it has a couple of words; everything after
-goes by sentence as before, since Azure phrases whole sentences better. A
-one-word opener ("जी,") isn't split off: its audio would end before the next
-chunk's audio is ready.
+dash followed by a space) once it has a couple of words. A sentence with no
+break is cut after a handful of words instead, so a long Hinglish line still
+reaches the voice before the model has finished it. Everything after goes by
+sentence as before, since Azure phrases whole sentences better. A one-word
+opener ("जी,") isn't split off: its audio would end before the next chunk's
+audio is ready.
 """
 from __future__ import annotations
 
@@ -20,6 +22,8 @@ from pipecat.utils.text.simple_text_aggregator import SimpleTextAggregator
 
 CLAUSE_BREAKS = frozenset(",:—–")
 MIN_FIRST_CLAUSE_WORDS = 2
+# Long enough that the first chunk is still playing when the next one is ready.
+FIRST_CHUNK_WORDS = 6
 
 
 class FirstClauseTextAggregator(SimpleTextAggregator):
@@ -28,7 +32,7 @@ class FirstClauseTextAggregator(SimpleTextAggregator):
         self._first_chunk_sent = False
 
     async def _check_sentence_with_lookahead(self, char: str) -> Aggregation | None:
-        if not self._first_chunk_sent and self._ends_first_clause(char):
+        if not self._first_chunk_sent and (self._ends_first_clause(char) or self._ends_word_chunk(char)):
             clause = self._text.strip()
             await super().reset()
             self._first_chunk_sent = True
@@ -43,6 +47,11 @@ class FirstClauseTextAggregator(SimpleTextAggregator):
         if not char.isspace() or len(self._text) < 2 or self._text[-2] not in CLAUSE_BREAKS:
             return False
         return len(self._text.split()) >= MIN_FIRST_CLAUSE_WORDS
+
+    def _ends_word_chunk(self, char: str) -> bool:
+        # No comma yet. Send the words we already have once there are enough
+        # of them to cover the next synthesis, instead of waiting for the period.
+        return char.isspace() and len(self._text.split()) >= FIRST_CHUNK_WORDS
 
     # Each reply starts over: flush() ends a reply, an interruption abandons one.
     async def flush(self) -> Aggregation | None:

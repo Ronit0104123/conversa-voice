@@ -184,6 +184,9 @@ async def run_bot(
     first_message = render_first_message(config, overrides) if config.first_message_mode == "assistant_first" else ""
 
     svc: BuiltServices = build_services(config, system_prompt)
+    # While the pipeline and the greeting come up, open the model connection
+    # and warm its prompt cache. The caller is not waiting on this task.
+    prime_task = asyncio.create_task(svc.llm.prime()) if not svc.llm_is_mock and hasattr(svc.llm, "prime") else None
     end_of_turn = effective_end_of_turn(config.turn_taking)
     # The call report lives in memory and is saved by an ordered background
     # writer: the call never waits on a database round trip.
@@ -377,6 +380,8 @@ async def run_bot(
         record.set_outcome("error")
     finally:
         cap_task.cancel()
+        if prime_task is not None and not prime_task.done():
+            prime_task.cancel()
         if recorder is not None:
             recorder.finish()
         turn_log.close()

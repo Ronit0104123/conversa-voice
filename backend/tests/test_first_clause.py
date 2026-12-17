@@ -31,6 +31,14 @@ async def test_a_comma_inside_a_number_isnt_a_clause():
     assert await chunks(FirstClauseTextAggregator(), "कीमत ₹1,299 है। ठीक है?") == ["कीमत ₹1,299 है।", "ठीक है?"]
 
 
+async def test_a_long_sentence_without_a_comma_starts_after_a_few_words():
+    agg = FirstClauseTextAggregator()
+    reply = "आपका order कल सुबह दस बजे घर पहुंचेगा और payment delivery पर होगी।"
+    spoken = await chunks(agg, reply)
+    assert spoken[0] == "आपका order कल सुबह दस बजे"
+    assert "".join(spoken).replace(" ", "") == reply.replace(" ", "")
+
+
 async def test_a_short_first_sentence_is_the_first_chunk():
     assert await chunks(FirstClauseTextAggregator(), "ठीक है। आपका order, confirm हो गया।") == ["ठीक है।", "आपका order, confirm हो गया।"]
 
