@@ -47,9 +47,14 @@ def dictated_address(text: str) -> bool:
 
 def readback_acknowledged(text: str) -> bool:
     """Allow the rest of 'yes that's right ... now confirm the order'."""
+    # A bare yes acknowledges the readback. It may precede an explicit
+    # order decision or correction after another breath.
+    words = re.sub(r"[\s,.!।]+", " ", text).strip()
+    if re.fullmatch(r"(?:जी )?(?:हाँ|हां|yes|haan)(?: जी)?|जी|बिलकुल|बिल्कुल|correct|exactly", words, re.I):
+        return True
     return bool(re.search(
-        r"(?:सही है|ठीक है|sahi hai|that['’]s (?:right|correct)|that is (?:right|correct)|"
-        r"बिलकुल सही|बिल्कुल सही)[.!।, ]*$", text, re.I
+        r"(?:^| )(?:सही है|ठीक है|वही है|यही है|sahi hai|(?:that['’]s|that is) (?:right|correct|the one)|"
+        r"बिलकुल सही|बिल्कुल सही)$", words, re.I
     ))
 
 
@@ -57,7 +62,7 @@ def complete_readback_confirmation(text: str) -> bool:
     """Both halves are present, including an explicit, finished instruction."""
     words = re.sub(r"[\s,.!।]+", " ", text).strip()
     return bool(re.fullmatch(
-        r"(?:(?:जी )?(?:हाँ|हां) )?(?:(?:यह|ये|बिल्कुल|बिलकुल) )?सही है "
+        r"(?:(?:जी )?(?:हाँ|हां) )?(?:(?:यह|ये|बिल्कुल|बिलकुल) )?(?:सही|वही|यही) है "
         r"(?:(?:अब|कृपया) )?(?:इस )?order (?:को )?confirm (?:कर (?:दो|दीजिए|दें)|करें)|"
         r"(?:yes )?that(?: is|['’]s) (?:right|correct) (?:please )?confirm (?:the|my) order",
         words, re.I,
@@ -72,6 +77,8 @@ def pause_for(text: str, *, segments: int = 1, quiet: float = 0, after_address: 
     """
     if _INTRO.search(text):
         return 1.6
+    if after_address and readback_acknowledged(text):
+        return max(0.0, 2.1 - quiet)
     # The recognizer may deliver "हाँ जी," and "बोलिए" as adjacent
     # finals. Don't start a direct readout between the two.
     if re.fullmatch(r"(?:जी )?(?:हाँ|हां)(?: जी)?,", text.strip()):
@@ -86,8 +93,14 @@ def pause_for(text: str, *, segments: int = 1, quiet: float = 0, after_address: 
     # Callers can introduce themselves, take a breath and then ask
     # why we called. Never use this timing hint to verify their identity.
     if re.fullmatch(
-        r"(?:(?:जी )?(?:हाँ|हां|yes)[,. ]+)?मैं [a-zA-Z\u0900-\u097f ]{1,45} "
+        r"(?:(?:जी )?(?:हाँ|हां|yes)[,. ]+)?(?:मैं )?[a-zA-Z\u0900-\u097f ]{1,45} "
         r"बोल (?:रहा|रही) (?:हूं|हूँ)[,.!। ]*", text.strip(), re.I,
+    ):
+        return max(0.0, 1.5 - quiet)
+    # A caller reiterating a dispute may pause before adding a request
+    # or signing off. A closing or correction already attached needs no hold.
+    if re.search(r"फिर भी|ध्यान रखें|ध्यान रखिए", text) and re.search(
+        r"(?:नहीं|नही) (?:(?:किया|दिया|मंगाया) )?(?:था|थी|है)[,.!। ]*$", text
     ):
         return max(0.0, 1.5 - quiet)
     # An unavailable delivery day often precedes an alternative date.
@@ -96,8 +109,6 @@ def pause_for(text: str, *, segments: int = 1, quiet: float = 0, after_address: 
     length = pin_length(text)
     if length is not None:
         return 1.2 if length < 6 else 0.0
-    if after_address and readback_acknowledged(text):
-        return max(0.0, 2.1 - quiet)
     # A caller may finish "I'm not Rahul" with "you have the wrong
     # number". Keep listening before asking for a callback time.
     if re.fullmatch(r"(?:रुकिए|रुकिये|रुको|stop|wait)[.,!। ]*", text.strip(), re.I):

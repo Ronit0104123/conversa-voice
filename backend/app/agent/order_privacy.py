@@ -11,7 +11,7 @@ import re
 from typing import Callable
 
 from pipecat.adapters.schemas.tools_schema import ToolsSchema
-from pipecat.frames.frames import EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
+from pipecat.frames.frames import EagerEndOfTurnCancelFrame, EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from app.agent.dictation import dictated_number, pause_for
@@ -145,13 +145,31 @@ class OrderTurnGuard(FrameProcessor):
         self.select_tools = select_tools
         self.customer, self.state, self.can_end = customer, state, can_end
 
+    def _routine(self, messages: list) -> str | None:
+        if self.greeting and not self.state.ending and not self.state.order.lock.locked():
+            return routine_reply(
+                messages, self.greeting, self.state.variables, self.state.order.last_action,
+                self.state.order.delivery_date,
+            )
+        return None
+
+    def veto_speculation(self, messages: list) -> bool:
+        return bool(private_reply(messages, self.customer) or unfinished_detail(messages) or self._routine(messages))
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
             messages = frame.context.get_messages()
             reply = private_reply(messages, self.customer)
+            routine = None if reply else self._routine(messages)
+            if frame.speculation and (reply or routine or unfinished_detail(messages)):
+                # Answered here, not by the model. The turn strategy normally
+                # doesn't speculate these; if one gets through, withdraw it
+                # so the committed turn takes the ordinary path below.
+                await self.broadcast_frame(EagerEndOfTurnCancelFrame)
+                return
             if reply:
-                if self.state.ending or frame.speculation:
+                if self.state.ending:
                     return
                 # These fixed replies bypass the usual model latency. Give
                 # another fragment of the same caller turn time to interrupt
@@ -167,14 +185,9 @@ class OrderTurnGuard(FrameProcessor):
                 if done and self.can_end:
                     await self.push_frame(EndWorkerFrame(reason="wrong recipient"))
                 return
-            if self.greeting and not frame.speculation and not self.state.ending and not self.state.order.lock.locked():
-                words = routine_reply(
-                    messages, self.greeting, self.state.variables, self.state.order.last_action,
-                    self.state.order.delivery_date,
-                )
-                if words:
-                    await self.push_frame(TTSSpeakFrame(words))
-                    return
+            if routine:
+                await self.push_frame(TTSSpeakFrame(routine))
+                return
             if not self.smart_turn and unfinished_detail(messages):
                 # Fixed-silence agents lack the Smart Turn dictation delay.
                 await asyncio.sleep(1.6)

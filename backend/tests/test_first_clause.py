@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 from pipecat.services.azure.tts import AzureTTSService
 
 from app.agent.first_clause import FirstClauseTextAggregator, speak_first_clause_early
@@ -52,3 +55,20 @@ def test_the_tts_uses_it_and_keeps_its_language():
     speak_first_clause_early(tts)
     assert isinstance(tts._text_aggregator, FirstClauseTextAggregator)
     assert tts._text_aggregator.language == language
+
+
+async def test_held_text_is_spoken_when_the_reply_is_cut():
+    from app.agent.first_clause import speak_held_text
+
+    spoken = []
+    tts = SimpleNamespace(
+        _text_aggregator=FirstClauseTextAggregator(),
+        stop_text_aggregation_metrics=AsyncMock(),
+        _push_tts_frames=AsyncMock(side_effect=lambda frame: spoken.append(frame.text)),
+    )
+    held = [a async for a in tts._text_aggregator.aggregate("आप Rahul जी हैं क्या?")]
+    assert held == []  # waiting for a character after "?" that won't come
+    await speak_held_text(tts)
+    assert spoken == ["आप Rahul जी हैं क्या?"]
+    await speak_held_text(tts)  # nothing left: nothing sent
+    assert spoken == ["आप Rahul जी हैं क्या?"]

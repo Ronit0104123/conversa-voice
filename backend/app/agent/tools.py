@@ -60,6 +60,13 @@ _CALL_BACK_LATER = re.compile(
     r"(?:(?:thanks|thank you)[.,! ]+)?i(?:['’]ll| will) call (?:you )?back later"
     r"(?: when you have (?:more |the )?(?:details|information))?[.! ]*", re.I,
 )
+# An explicit thanks and a decision to ask in person can close a menu
+# enquiry. Require the whole statement so an extra question keeps the call open.
+_CHECK_IN_PERSON = re.compile(
+    r"(?:(?:okay|ok|alright)[.,! ]+)?(?:thanks|thank you)(?: for (?:your |the )?help)?[.,! ]+"
+    r"i(?:['’]ll| will) (?:ask|check with) the (?:kitchen|staff|manager) (?:when I (?:visit|arrive)|in person)[.! ]*",
+    re.I,
+)
 _FAREWELL = re.compile(
     r"\b(goodbye|bye|have a (great|wonderful|good|nice|lovely) (day|evening)|take care)\b|धन्यवाद|अलविदा|शुक्रिया",
     re.I,
@@ -69,7 +76,10 @@ _FAREWELL = re.compile(
 def caller_is_done(text: str) -> bool:
     """A negative answer inside a correction is not permission to hang up."""
     text = (text or "").strip()
-    return bool(_CLOSING.search(text) or _DECLINE.fullmatch(text) or _CALL_BACK_LATER.fullmatch(text))
+    return bool(
+        _CLOSING.search(text) or _DECLINE.fullmatch(text)
+        or _CALL_BACK_LATER.fullmatch(text) or _CHECK_IN_PERSON.fullmatch(text)
+    )
 
 
 def order_tool_selector(tools: ToolsSchema) -> Callable[[str], ToolsSchema]:

@@ -81,7 +81,13 @@ def unfinished_thanks(text: str) -> bool:
         return False
     if re.search(rf" (?:{_GOODBYE}|{_WISH})$", text, re.I):
         return False
-    return len(text.split()) <= 4 or bool(re.search(r"इंतज़?ार|\bwait(?:ing)?\b", text, re.I))
+    # A courtesy can span languages and several clauses before a sign-off.
+    # Its word count is a poor endpoint signal. Keep listening unless the
+    # caller has moved on to an order request or a question.
+    return not re.search(
+        r"\b(?:cancel|confirm|reschedule|change|update|stop|wait a minute|why|how|when|where)\b"
+        r"|रद्द|बदल|रुकिए|रुको|कब|क्यों|कैसे|कहां|कहाँ|क्या", text, re.I,
+    )
 
 
 def complete_order_phrase(text: str) -> bool:
@@ -130,6 +136,10 @@ def caller_turn(messages: list) -> tuple[dict, str]:
     return previous, text
 
 
+CONFIRMED = "आपका order confirm हो गया है। धन्यवाद!"
+CANCELLED = "आपका order cancel कर दिया गया है। धन्यवाद!"
+
+
 def receipt(messages: list, action: str, delivery_date: str | None = None) -> str | None:
     """A simple decision needs only its result. Leave follow-ups to the model."""
     end = next((i + 1 for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), 0)
@@ -143,11 +153,11 @@ def receipt(messages: list, action: str, delivery_date: str | None = None) -> st
         if day.strftime("%A").casefold() == request["day"].casefold():
             return f"आपकी delivery {day:%A}, {day.day} {day:%B} के लिए confirm हो गई है। धन्यवाद!"
     if action == "confirm" and (_CONFIRM.fullmatch(text) or _REVERSE_CANCEL.fullmatch(text) or text in ("हां", "हाँ")):
-        return "आपका order confirm हो गया है। धन्यवाद!"
+        return CONFIRMED
     if action == "cancel" and (_CANCEL.fullmatch(text) or _CANCEL_REQUEST.fullmatch(text) or re.fullmatch(
         r"(?:(?:रुको|रुकिए) )*मैंने (?:कोई )?order नहीं किया(?: है)?", text
     )):
-        return "आपका order cancel कर दिया गया है। धन्यवाद!"
+        return CANCELLED
     return None
 
 

@@ -312,3 +312,22 @@ def test_simple_split_decision_keeps_receipt_free_of_unverified_promises(action,
     assert words and action in words and "कल" not in words
     assert not receipt([*messages, user("पैसे कब मिलेंगे?")], action)
     assert not receipt([user("मत करो"), *messages], action)
+
+
+@pytest.mark.parametrize("answer", ["हां जी, बोलिए.", "Wrong number!"])
+async def test_order_guard_withdraws_speculation_before_speaking(answer):
+    from pipecat.frames.frames import EagerEndOfTurnCancelFrame
+
+    config = demo_agent_config()
+    greeting = render_first_message(config)
+    state = CallState("order", variables=config.variables)
+    guard = OrderTurnGuard("Rahul", state, True, greeting=greeting)
+    guard.push_frame = AsyncMock()
+    guard.broadcast_frame = AsyncMock()
+    messages = [assistant(greeting), user(answer)]
+    assert guard.veto_speculation(messages)
+    frame = LLMContextFrame(context=LLMContext(messages=messages), speculation=True)
+    await guard.process_frame(frame, FrameDirection.DOWNSTREAM)
+    guard.broadcast_frame.assert_awaited_once_with(EagerEndOfTurnCancelFrame)
+    guard.push_frame.assert_not_awaited()
+    assert not state.order.last_action and not state.ending

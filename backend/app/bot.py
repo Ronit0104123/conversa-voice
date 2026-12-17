@@ -27,7 +27,6 @@ import uuid
 from typing import Any, Dict, Optional
 
 import structlog
-from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import (
     EndWorkerFrame,
     ErrorFrame,
@@ -54,9 +53,9 @@ from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
 from app.agent.order_privacy import OrderTurnGuard, protected_customer
-from app.agent.order_replies import stock_order
+from app.agent.order_replies import local_receipts, order_readout, stock_order
 from app.agent.post_call import after_call
-from app.agent.fillers import ToolFiller
+from app.agent.fillers import ToolFiller, fixed_lines
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, mutual_goodbye, order_tool_selector, register_tools
@@ -65,6 +64,8 @@ from app.agents.prompting import call_variables, render_first_message, render_sy
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
+from app.agents.early_pause import EarlyPauseVAD
+from app.agents.speculation import SpeculativeSmartTurnStopStrategy
 from app.config import get_app_config
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
@@ -167,6 +168,15 @@ def _recorder(config: AgentConfig, state: CallState, sample_rate: int) -> Option
     return CallRecorder(state.record, path, sample_rate) if path else None
 
 
+def _early_pause(strategy: SpeculativeSmartTurnStopStrategy, stt):
+    async def paused() -> None:
+        if hasattr(stt, "finalize_early"):
+            await stt.finalize_early()
+        await strategy.early_pause()
+
+    return paused
+
+
 # ── the call ──────────────────────────────────────────────────────────────────
 
 async def run_bot(
@@ -193,20 +203,56 @@ async def run_bot(
 
     tools, handlers = build_tools(config, transport=shared_transport()) if not svc.llm_is_mock else (None, {})
     register_tools(svc.llm, config, handlers)
+    if hasattr(svc.tts, "keep_ready"):
+        svc.tts.keep_ready(fixed_lines(config))
     context = LLMContext(tools=tools) if tools else LLMContext()
 
     customer = protected_customer(config, state.variables)
     stock = not svc.llm_is_mock and stock_order(config)
+
+    if customer and stock and hasattr(svc.tts, "keep_readout") and (readout := order_readout(state.variables)):
+        svc.tts.keep_readout(readout)
+
+    guard = OrderTurnGuard(
+        customer, state, config.call.end_call_enabled, smart_turn=end_of_turn == "smart_turn",
+        greeting=first_message if stock else "",
+        select_tools=order_tool_selector(tools) if stock and tools and config.call.end_call_enabled else None,
+    ) if customer else None
+
+    def answered_without_llm(text: str) -> bool:
+        if guard is None:
+            return False
+        return guard.veto_speculation([*context.get_messages(), {"role": "user", "content": text}])
+
+    hold_orders = bool(guard and local_receipts(config) and hasattr(svc.llm, "settle_order"))
+    if hold_orders:
+        svc.llm.hold_local_orders = True
+
+    def on_speculation(verdict: str) -> None:
+        record.note_speculation(verdict)
+        if hold_orders:
+            svc.llm.settle_order(verdict)
+
     turn_strategies, mute_strategies, vad_params = build_turn_params(
         config.turn_taking,
         first_message=config.first_message_mode == "assistant_first",
         order_call=bool(customer),
         on_judged=record.note_judged,  # the turn log's heard_until
+        veto=answered_without_llm,
+        on_speculation=on_speculation,
     )
+    vad = EarlyPauseVAD(params=vad_params)
+    for strategy in turn_strategies.stop or []:
+        if not isinstance(strategy, SpeculativeSmartTurnStopStrategy):
+            continue
+        if hasattr(svc.llm, "on_speculation_withdrawn"):
+            svc.llm.on_speculation_withdrawn = strategy.withdrawn_downstream
+        vad.on_pause = _early_pause(strategy, svc.stt)
+        vad.on_resume = strategy.resumed
     user_aggregator, assistant_aggregator = LLMContextAggregatorPair(
         context,
         user_params=LLMUserAggregatorParams(
-            vad_analyzer=SileroVADAnalyzer(params=vad_params),
+            vad_analyzer=vad,
             user_turn_strategies=turn_strategies,
             user_mute_strategies=mute_strategies,
             user_idle_timeout=config.call.idle_timeout_secs,
@@ -224,11 +270,7 @@ async def run_bot(
             TypedInputLogger(state),
             AudioClock(record),  # the call's clock, as turn detection hears the caller
             user_aggregator,
-            *([OrderTurnGuard(
-                customer, state, config.call.end_call_enabled, smart_turn=end_of_turn == "smart_turn",
-                greeting=first_message if stock else "",
-                select_tools=order_tool_selector(tools) if stock and tools and config.call.end_call_enabled else None,
-            )] if customer else []),
+            *([guard] if guard else []),
             svc.llm,
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.
             SpeechSanitizer(max_words=config.call.max_reply_words, one_question=config.call.one_question_per_turn),

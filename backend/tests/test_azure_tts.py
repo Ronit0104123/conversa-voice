@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from pipecat.frames.frames import InterruptionFrame
+from pipecat.frames.frames import InterruptionFrame, TTSAudioRawFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.azure.tts import AzureTTSService
 from pipecat.services.tts_service import TTSService
@@ -250,3 +250,55 @@ def test_swara_reduces_only_initial_padding_with_provider_timestamps(tts):
 def test_other_voices_keep_default_spacing(tts):
     tts._settings.voice = "en-US-JennyNeural"
     assert tts._construct_ssml("Hello") == AzureTTSService._construct_ssml(tts, "Hello")
+
+
+def _pcm(*parts):
+    """(milliseconds, level) runs of 16-bit mono audio at 8 kHz."""
+    return b"".join(int(level).to_bytes(2, "little", signed=True) * (8 * ms) for ms, level in parts)
+
+
+async def _spoken(tts, monkeypatch, context_id, *chunks):
+    async def azure_run_tts(self, text, context_id):
+        for chunk in chunks:
+            yield TTSAudioRawFrame(audio=chunk, sample_rate=8000, num_channels=1, context_id=context_id)
+
+    monkeypatch.setattr(AzureTTSService, "run_tts", azure_run_tts)
+    return [f async for f in tts.run_tts("नमस्ते", context_id)]
+
+
+async def test_the_silence_before_a_reply_is_cut(tts, monkeypatch):
+    tts._cumulative_audio_offset = 1.0
+    frames = await _spoken(tts, monkeypatch, "a", _pcm((100, 0)), _pcm((50, 3), (20, 4000)), _pcm((40, 0)))
+    # 30 ms of the silence is kept; a pause after the first sound is untouched.
+    assert b"".join(f.audio for f in frames) == _pcm((30, 3), (20, 4000), (40, 0))
+    assert [f.num_frames for f in frames] == [400, 320]
+    assert tts._cumulative_audio_offset == pytest.approx(0.88)  # 120 ms fewer were played
+
+
+async def test_only_a_replys_first_clip_is_cut(tts, monkeypatch):
+    clip = _pcm((100, 0), (20, -4000))
+    first = await _spoken(tts, monkeypatch, "a", clip)
+    second = await _spoken(tts, monkeypatch, "a", clip)  # the next sentence: its pause stays
+    next_reply = await _spoken(tts, monkeypatch, "b", clip)
+    assert [len(f.audio) for f in first] == [len(next_reply[0].audio)] == [len(_pcm((30, 0), (20, 1)))]
+    assert [f.audio for f in second] == [clip]
+
+
+async def test_a_long_silence_is_not_all_cut(tts, monkeypatch):
+    frames = await _spoken(tts, monkeypatch, "a", *[_pcm((100, 0))] * 8)
+    played = sum(len(f.audio) for f in frames) // 16  # ms
+    assert 300 <= played < 500  # at most LEAD_MAX_TRIM_SECS of the 800 ms goes
+
+
+async def test_reconnecting_during_a_stall_keeps_prepared_clips(tts, monkeypatch):
+    from unittest.mock import Mock
+    from app.agent.prepared_speech import PreparedSynthesizer
+
+    live, spare, replacement = Mock(), Mock(), Mock()
+    prepared = PreparedSynthesizer(live, spare, {}, 8000)
+    tts._speech_synthesizer = prepared
+    monkeypatch.setattr(tts, "_use_uncompressed_audio", lambda: setattr(tts, "_speech_synthesizer", replacement))
+    tts._replace_synthesizer()
+    assert tts._speech_synthesizer is prepared and prepared.live is replacement
+    live.stop_speaking_async.assert_called_once()
+    spare.stop_speaking_async.assert_not_called()

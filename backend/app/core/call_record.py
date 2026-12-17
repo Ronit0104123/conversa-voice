@@ -87,6 +87,7 @@ class CallRecord:
         self.latencies_ms: List[float] = []
         self.stage_ms: Dict[str, List[float]] = defaultdict(list)
         self.turn_breakdowns: List[Dict[str, Any]] = []
+        self.speculations: Dict[str, int] = {}  # kept | redone | withdrawn (app/agents/speculation.py)
         self.usage: Dict[str, float] = defaultdict(float)
         self._writer: Optional["CallWriter"] = None
         self._save_queued = False
@@ -166,6 +167,9 @@ class CallRecord:
         turn detection, LLM, TTS… in order, summing to `total_ms`."""
         self.turn_breakdowns.append({"total_ms": round(total_ms, 1), "parts": {k: round(v, 1) for k, v in parts.items()}})
 
+    def note_speculation(self, how: str) -> None:
+        self.speculations[how] = self.speculations.get(how, 0) + 1
+
     def add_usage(self, **amounts: Optional[float]) -> None:
         for key, value in amounts.items():
             if value:
@@ -205,6 +209,8 @@ class CallRecord:
             out["p95_ms"] = _p95(self.latencies_ms)
         out["stages"] = {k: round(statistics.median(v), 1) for k, v in self.stage_ms.items() if v}
         out["turn_breakdowns"] = list(self.turn_breakdowns)
+        if self.speculations:
+            out["speculations"] = dict(self.speculations)
         return out
 
     def duration_secs(self) -> Optional[float]:

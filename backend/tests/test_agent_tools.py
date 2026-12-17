@@ -511,3 +511,12 @@ def test_thanking_for_help_may_end_the_call_unless_the_caller_continues():
     assert tools.caller_is_done("Thanks for the help!")
     assert not tools.caller_is_done("Thank you for your help, could you check again?")
     assert not tools.mutual_goodbye("Thanks, which date?", "Thank you for your help.")
+
+
+def test_deciding_to_ask_in_person_closes_only_a_complete_thank_you():
+    assert tools.caller_is_done("Okay, thank you for your help. I will check with the kitchen when I visit.")
+    assert tools.caller_is_done("Thanks, I'll ask the staff in person.")
+    assert not tools.caller_is_done("Can I check with the kitchen when I visit?")
+    assert not tools.caller_is_done("I will check with the kitchen when I visit.")
+    assert not tools.caller_is_done("Thanks, I'll ask the staff in person. Can I book a table?")
+    assert not tools.caller_is_done("Please reserve for two. Thanks, I'll ask the staff in person.")

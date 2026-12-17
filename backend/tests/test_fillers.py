@@ -10,6 +10,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.tests.utils import SleepFrame, run_test
 
 from app.agent.fillers import ToolFiller, opening_line
+from app.agent.tool_start import ToolStartingFrame
 from app.agents.schema import AgentConfig, WebhookTool
 from app.core.call_record import CallRecord
 
@@ -67,6 +68,16 @@ async def test_silent_tool_call_gets_the_filler_then_the_wait_message():
     assert [(line["text"], line["data"]) for line in record.transcript] == [(FILLER, {"filler": True}), (WAIT, {"filler": True})]
 
 
+async def test_the_filler_starts_when_the_model_names_the_tool():
+    # The line goes out on the name, before the arguments finish, and the call
+    # that follows doesn't repeat it.
+    frames = [LLMFullResponseStartFrame(), ToolStartingFrame("lookup", "c1"), SleepFrame(sleep=0.05), _started(), _finished()]
+    down, _ = await run_test(ToolFiller(_config(), CallRecord("c")), frames_to_send=frames)
+    kinds = [type(f).__name__ for f in down if isinstance(f, (TTSSpeakFrame, ToolStartingFrame, FunctionCallInProgressFrame))]
+    assert kinds == ["ToolStartingFrame", "TTSSpeakFrame", "FunctionCallInProgressFrame"]
+    assert [f.text for f in down if isinstance(f, TTSSpeakFrame)] == [FILLER]
+
+
 async def test_a_quick_tool_after_the_agent_spoke_stays_quiet():
     frames = [LLMFullResponseStartFrame(), LLMTextFrame("मैं check करती हूँ।"), _started(), _finished(), SleepFrame(sleep=0.35)]
     spoken, record = await _spoken(_config(), frames)
@@ -121,7 +132,21 @@ async def test_only_local_direct_tool_receipts_skip_default_filler():
                 {"role": "assistant", "content": "Confirm?"}, {"role": "user", "content": "हां, confirm कर दो."}]
     frame = _started(name="update_order")
     frame.arguments = {"action": "confirm"}
-    frames = [frame, _finished(name="update_order")]
+    frames = [ToolStartingFrame("update_order", "c1"), frame, _finished(name="update_order")]
     assert (await _spoken(config, frames, LLMContext(messages=messages)))[0] == []
+    frame.arguments = {"action": "reschedule"}
+    assert (await _spoken(config, frames, LLMContext(messages=messages)))[0] == [FILLER]
+    frame.arguments = {"action": "confirm"}
     config.tools[0].url = "https://example.com/orders"
     assert (await _spoken(config, frames, LLMContext(messages=messages)))[0] == [FILLER]
+
+
+def test_only_stock_local_tools_prepare_receipts():
+    from app.agent.fillers import fixed_lines
+    from app.agent.order_replies import CANCELLED, CONFIRMED
+    from app.agents.templates import demo_agent_config
+
+    config = demo_agent_config()
+    assert {CONFIRMED, CANCELLED}.issubset(fixed_lines(config))
+    config.tools[0].url = "https://example.com/orders"
+    assert not {CONFIRMED, CANCELLED}.intersection(fixed_lines(config))

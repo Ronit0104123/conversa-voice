@@ -141,6 +141,8 @@ def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
 def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     from pipecat.services.deepgram.stt import DeepgramSTTService
 
+    from app.agent.deepgram_stt import FinalizingDeepgramSTTService
+
     # Our VAD + Smart Turn end the caller's turn; Pipecat sends Deepgram a
     # Finalize at each VAD stop, so the final transcript arrives right away.
     settings: Dict[str, Any] = dict(
@@ -152,11 +154,12 @@ def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     )
     if cfg.get("keyterms"):
         settings["keyterm"] = list(cfg["keyterms"])
-    # Hindi finals here arrive about 400–500 ms after speech ends. The
-    # 350 ms default can commit an earlier fragment while the PIN is in flight.
-    # A finalized transcript still ends the wait immediately.
-    return DeepgramSTTService(
-        api_key=_key(provider), settings=DeepgramSTTService.Settings(**settings), ttfs_p99_latency=0.65,
+    base_url = os.getenv("DEEPGRAM_BASE_URL", cfg.get("base_url") or "")
+    return FinalizingDeepgramSTTService(
+        api_key=_key(provider),
+        base_url=base_url.strip(),
+        settings=DeepgramSTTService.Settings(**settings),
+        ttfs_p99_latency=float(cfg.get("final_transcript_timeout_secs") or 0.9),
     )
 
 
@@ -172,7 +175,7 @@ def llm_settings(cfg: LLMConfig) -> Dict[str, Any]:
 
 
 def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> FrameProcessor:
-    from pipecat.services.openai.llm import OpenAILLMService
+    from app.agent.tool_start import ToolAnnouncingLLMService
 
     settings: Dict[str, Any] = dict(
         model=cfg.get("model") or "gpt-4.1-mini",
@@ -184,8 +187,8 @@ def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> Fr
     # A slow tool selection can take 2.5–3 seconds to open. Restarting
     # at 2.5 seconds can double that wait. Retry once on a longer stall
     # and never after speech or tool arguments have started arriving.
-    return OpenAILLMService(
-        api_key=_key(provider), settings=OpenAILLMService.Settings(**settings),
+    return ToolAnnouncingLLMService(
+        api_key=_key(provider), settings=ToolAnnouncingLLMService.Settings(**settings),
         retry_on_timeout=True, retry_timeout_secs=3.25,
     )
 

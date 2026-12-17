@@ -185,9 +185,9 @@ function from `TurnTakingConfig` to Pipecat 1.12 objects:
 | Setting | Pipecat |
 |---|---|
 | `end_of_turn: auto` | `smart_turn` (Deepgram's own turn detection, Flux, is English-only) |
-| `end_of_turn: smart_turn` | stop = `TurnAnalyzerUserTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))`: Pipecat's local Smart Turn v3 (the bundled ONNX model, CPU), reporting the end of the audio behind each verdict |
+| `end_of_turn: smart_turn` | stop = `SpeculativeSmartTurnStopStrategy(TimedSmartTurn(stop_secs=smart_turn_max_wait_secs))` (`app/agents/speculation.py`): Pipecat's local Smart Turn v3 (the bundled ONNX model, CPU), run off the frame path, plus a speculative reply started at VAD stop (see §6) |
 | `end_of_turn: silence` | stop = `SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=silence_timeout_secs)` |
-| `interruption_min_words ≥ 2` | start = `MinWordsUserTurnStartStrategy(min_words=n)` |
+| `interruption_min_words ≥ 2` | start = `InterruptibleMinWords(min_words=n)` when interruptions are on, else `MinWordsUserTurnStartStrategy`: the word count applies only while the agent speaks; when it is silent, speech starts a turn at once, so a pending reply is cancelled before it plays |
 | `interruption_min_words` 0/1 | start = `VADUserTurnStartStrategy` + `TranscriptionUserTurnStartStrategy` |
 | `interruptions_enabled: false` | `enable_interruptions=False` on the start strategies: the caller is still heard and answered, but never cuts the agent off |
 | `mute_during_first_message` | `MuteUntilFirstBotCompleteUserMuteStrategy` (only when the agent speaks first) |
@@ -256,6 +256,69 @@ Lessons from test calls, now defaults:
   time and barge-in confusion.
 
 Every call stores its real numbers; the Studio's call log shows them per turn.
+
+### Time from the caller stopping to the agent speaking
+
+gpt-4.1-mini takes about 0.6–0.8 s to its first token from this host and is the
+floor; the rest overlaps it:
+
+- **Speculative reply.** At VAD stop (0.2 s of silence) the transcript so far
+  goes to the LLM while Smart Turn decides. The reply is held by Pipecat's
+  speculation gate and released when the turn ends, if the committed final
+  transcript has the same words (punctuation aside; matras count). A new final
+  that differs withdraws it and starts another; so does the caller resuming.
+  Tools run only for confirmed turns. The order guard checks the provisional
+  and final transcripts for wrong recipients, incomplete details and routine
+  replies, even if the only change is a question mark. Calls store
+  `metrics.speculations` (kept / redone / withdrawn). Each speculation is an
+  extra LLM request: roughly one to two per caller turn.
+- **Smart Turn off the frame path.** Its 165–300 ms on two vCPUs no longer
+  blocks the transcripts behind it; a stale verdict (the caller spoke again)
+  is ignored.
+- **Finalize, then end the turn.** Pipecat sends Deepgram a Finalize at VAD
+  stop. `FinalizingDeepgramSTTService` counts finalize requests and ends the
+  turn when the answer arrives, even an empty one, instead of waiting the
+  fallback timeout. The fallback (`final_transcript_timeout_secs`, 0.9 s)
+  covers a lost answer; Pipecat's 0.35 s default ended turns before slow
+  finals, which then opened a phantom turn that cut the reply.
+- **Regional STT.** `deepgram.base_url: api.in.deepgram.com` (override with
+  `DEEPGRAM_BASE_URL`) halves the round trip from an India or Singapore host.
+  Use the endpoint nearest the server.
+- **No silence before a reply.** Azure starts each clip with 0.15–0.2 s of
+  silence. `WarmAzureTTSService` cuts it from a reply's first clip. Azure
+  sends that part faster than real time, so this is worth about 45 ms.
+- **Cut replies speak at once.** When the sanitizer cuts a reply at its first
+  question, `ReplyCutFrame` tells the TTS to speak the held text instead of
+  waiting for the LLM to finish.
+- **Early pause.** `EarlyPauseVAD` (`app/agents/early_pause.py`) reports a
+  0.1 s pause before VAD's 0.2 s stop. The bot sends Deepgram a Finalize and
+  speculates at once; if the caller goes on, the speculation is withdrawn.
+- **Finished sentences end sooner.** When Smart Turn calls a turn incomplete
+  but the final transcript ends in `.`, `?`, `!` or `।`, the turn ends 0.8 s
+  after speech instead of waiting the full `smart_turn_max_wait_secs`.
+  Fragments (an address being dictated) still wait the full cap.
+- **Remembered clips.** `PreparedSynthesizer` (`app/agent/prepared_speech.py`)
+  synthesizes fixed lines (fillers, hold and greeting lines) on a second Azure
+  connection at call start, and remembers short reply openings (≤ 8 words)
+  after they are spoken. Stock orders can prepare a personalized readout
+  in call-local memory. Only a matching turn can request playback. Generic
+  local receipts still require a successful matching order action. The spare
+  synthesizer prepares one line at a time because Azure can start concurrent
+  requests out of order. A clip with missing audio or different word boundaries
+  is discarded and the live voice handles the request.
+- **Tool choices during a pause.** For the stock local order handler, a
+  proposed `update_order` can wait up to one second for a matching final
+  transcript and Pipecat to release the turn. A correction, interruption or
+  cancellation discards the pending choice. If the wait expires before the
+  turn ends, Pipecat withdraws the proposal as it does for other tools. The
+  LLM tells the stop strategy directly (`on_speculation_withdrawn`) so the
+  committed turn gets a fresh inference. Neither the order nor its receipt
+  can be issued during the wait.
+- **Hold line on the tool name.** `ToolAnnouncingLLMService` pushes
+  `ToolStartingFrame` as soon as the model names a tool, so the filler starts
+  while the arguments stream (~170 ms earlier). The local order handler waits
+  for arguments before deciding whether a verified receipt can replace the
+  hold message.
 
 ## 7. Phone calls
 

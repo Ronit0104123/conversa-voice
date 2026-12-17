@@ -125,3 +125,26 @@ async def test_endpointed_final_only_skips_stt_wait_after_vad_stops():
     assert await final()
     await filt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
     assert not await final()
+
+
+async def test_a_cut_reply_tells_the_tts_to_speak_what_it_has():
+    """Nothing follows the kept "?" for the TTS to confirm the sentence with,
+    so without ReplyCutFrame the question waited for the LLM to finish the
+    part that's dropped (a median 0.6 s)."""
+    from app.agent.first_clause import ReplyCutFrame
+
+    async def frames(sanitizer, chunks):
+        pushed = []
+
+        async def capture(frame, direction=FrameDirection.DOWNSTREAM):
+            pushed.append(frame)
+
+        sanitizer.push_frame = capture
+        for frame in [LLMFullResponseStartFrame(), *map(LLMTextFrame, chunks)]:
+            await sanitizer.process_frame(frame, FrameDirection.DOWNSTREAM)
+        return [type(f).__name__ if not isinstance(f, LLMTextFrame) else f.text for f in pushed]
+
+    cut = await frames(SpeechSanitizer(), ["आप Rahul जी ", "हैं क्या? मैं ", "order के बारे में"])
+    assert cut == ["LLMFullResponseStartFrame", "आप Rahul जी ", "हैं क्या?", ReplyCutFrame.__name__]
+    whole = await frames(SpeechSanitizer(), ["जी, ठीक है।"])
+    assert ReplyCutFrame.__name__ not in whole
