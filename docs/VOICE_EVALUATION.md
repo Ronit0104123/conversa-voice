@@ -79,3 +79,63 @@ done
 ```
 
 Check the test call's caller channel, assistant channel, transcript, tool arguments and timestamps together. For an incorrect order, verify the final successful action as well as the model's post-call disposition. For a suspected interruption, distinguish caller speech, transcription arrival, VAD end, first actual agent sound and last agent sound.
+
+## Reply delay · 16 December 2026
+
+Goal: a median under 1.5 s from the caller stopping to the agent speaking,
+with the same models. First pass below; see the 17 December update.
+
+Measured on the simulated phone line: the last audible sound going into the
+agent to the first audible sound coming out, on one clock. The scripted COD
+suite (`evals/stress/cod.yaml`, 11 calls a round), live providers, two calls
+at a time on a 2-vCPU host.
+
+| | Original code (1 round) | This change, wait cap 0.8 s (3 rounds) |
+| --- | --- | --- |
+| Median | 2.11 s | 1.63 s (rounds: 1.60, 1.63, 1.73) |
+| Replies under 1.5 s | 0 of 42 | 42 of 119 |
+| Agent started while the caller was still going | 4 of 46 | 24 of 143 |
+| Scenarios passed per round | 6 of 11 | 7 of 11 |
+
+The default `smart_turn_max_wait_secs` is still 1.0; the runs above set 0.8 on
+a throwaway agent.
+
+- The turn log and the recording gave lower or different figures (a median of
+  1.48 s in one round). The turn log starts the gap where VAD says the caller
+  stopped and ends it at the first TTS frame, silent or not; the two
+  recording channels can drift by a few hundred milliseconds. Use the line
+  measurement for claims about delay.
+- Talk-overs are more frequent. The scripted caller's voice pauses about 0.9 s
+  between sentences, and a faster agent answers inside such a pause.
+  `hello_over_greeting` and `pauses_in_address` failed in every round.
+- OpenAI's priority tier gave no gain: median first token 775 ms against
+  667 ms on the default tier (24 requests each, alternating).
+- A real phone call adds the provider's and the network's delay to these
+  figures.
+
+## Reply delay · 17 December 2026
+
+Added remembered clips, early pause, finished-sentence turn end and the
+withdrawn-tool fix (see ARCHITECTURE.md §6). Same line measurement and suite.
+
+| | Original (1 round) | 16 Dec, cap 0.8 s (3 rounds) | Remembered clips, cap 0.8 s (3 rounds) | All changes, default cap 1.0 s (3 rounds) |
+| --- | --- | --- | --- | --- |
+| Median | 2.11 s | 1.63 s | 1.46 s | 1.52 s |
+| Replies under 1.5 s | 0 of 42 | 42 of 119 | 64 of 120 | 63 of 131 |
+| Talk-overs | 4 of 46 (9%) | 24 of 143 (17%) | 17 (12%) | 17 (11%) |
+| Scenarios passed | 6 of 11 | 7 of 11 | 21 of 33 | 21 of 33 |
+
+- With the default cap the median is 1.52 s; the turn log reads 1.34–1.38 s.
+  Run-to-run noise is about ±0.1 s.
+- Where the time goes (median, all changes): caller end → VAD stop 165 ms,
+  → turn confirmed 366 ms, LLM first token 729 ms, token → TTS 127 ms,
+  TTS → heard 178 ms. The LLM's first token is the floor; neither the India
+  endpoint, idle connections nor the priority tier lowered it.
+- A shorter cap (0.6 s) did not help: the LLM became the bottleneck and
+  talk-overs rose.
+- Still failing: `hello_over_greeting` (answers in the caller's pause),
+  `pauses_in_address` (answers inside long dictation pauses) and
+  `cuts_in_on_readout` (stops 1.07–1.14 s after the caller cuts in; limit
+  1.0 s, bound by Deepgram's ~1 s interim cadence). All three failed before
+  these changes.
+- No call went silent after the withdrawn-tool fix (it had once in 33 calls).

@@ -21,6 +21,16 @@ stt:
       # (Hindi and English included) at the multilingual rate.
       language: hi
       punctuate: true
+      # Deepgram's India region (ap-south-2) runs the same model as the
+      # default US host at half the round trip from Asia: about 0.1 s instead
+      # of 0.18-0.24 s, paid on every turn while the finalized transcript is
+      # awaited. DEEPGRAM_BASE_URL overrides it (empty = Deepgram's default).
+      base_url: api.in.deepgram.com
+      # The longest the turn waits for Deepgram to answer that Finalize, from
+      # the end of speech. The answer normally ends the wait (0.4-0.5 s from
+      # our servers); this only covers a lost one. Pipecat's 0.35 s default
+      # ended turns before the last words arrived (app/agent/deepgram_stt.py).
+      final_transcript_timeout_secs: 0.9
 
     mock:
       fake_delay_ms: 250

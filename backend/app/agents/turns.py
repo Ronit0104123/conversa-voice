@@ -8,7 +8,8 @@ keep per-call state.
 How the end of the caller's turn is decided (`end_of_turn`):
   smart_turn Pipecat Smart Turn v3 (the bundled ONNX model, on the CPU) on
              VAD pauses, waiting at most `smart_turn_max_wait_secs` when
-             it's unsure.
+             it's unsure. The reply is generated speculatively from each
+             VAD pause and held until the turn ends (app/agents/speculation.py).
   silence    end the turn after `silence_timeout_secs` without speech.
   auto       smart_turn (the STT doesn't decide turns).
 
@@ -17,7 +18,7 @@ Interruptions (barge-in):
     heard and answered) but never cuts the agent off.
   - interruption_min_words >= 2: while the agent is talking, the caller must
     say that many words before it stops, except explicit stop commands. When the
-    agent is silent, one word starts a turn (Pipecat's MinWords behaviour).
+    agent is silent, speech (VAD) starts a turn, as with no threshold.
 """
 from __future__ import annotations
 
@@ -25,7 +26,14 @@ import time
 from typing import Callable, List, Optional, Tuple
 
 from pipecat.audio.vad.vad_analyzer import VADParams
-from pipecat.frames.frames import BotStartedSpeakingFrame, ErrorFrame, Frame, InterimTranscriptionFrame, TranscriptionFrame
+from pipecat.frames.frames import (
+    BotStartedSpeakingFrame,
+    ErrorFrame,
+    Frame,
+    InterimTranscriptionFrame,
+    TranscriptionFrame,
+    VADUserStartedSpeakingFrame,
+)
 from pipecat.turns.types import ProcessFrameResult
 from pipecat.turns.user_mute import (
     BaseUserMuteStrategy,
@@ -38,14 +46,11 @@ from pipecat.turns.user_start import (
     TranscriptionUserTurnStartStrategy,
     VADUserTurnStartStrategy,
 )
-from pipecat.turns.user_stop import (
-    BaseUserTurnStopStrategy,
-    SpeechTimeoutUserTurnStopStrategy,
-    TurnAnalyzerUserTurnStopStrategy,
-)
+from pipecat.turns.user_stop import BaseUserTurnStopStrategy, SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.agents.schema import TurnTakingConfig
+from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto
 
 TurnParams = Tuple[Optional[UserTurnStrategies], List[BaseUserMuteStrategy], VADParams]
 
@@ -70,6 +75,14 @@ class InterruptibleMinWords(MinWordsUserTurnStartStrategy):
     STOP_WORDS = frozenset({"stop", "wait", "रुकिए", "रुकिये", "रुको", "रुकें", "ठहरिए", "ruko", "rukiye"})
 
     async def process_frame(self, frame: Frame) -> ProcessFrameResult:
+        if isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
+            # Nothing to talk over while the agent is silent (or still working
+            # on its reply): speech starts the turn, as without a threshold,
+            # so a caller who goes on after a pause cancels the pending reply.
+            # Waiting for a transcript (Deepgram interims come about once a
+            # second) let a fast reply start over them.
+            await self.trigger_user_turn_started()
+            return ProcessFrameResult.STOP
         if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
             if frame.text.strip(" \t\r\n,.!?।").casefold() in self.STOP_WORDS:
                 await self.trigger_user_turn_started()
@@ -91,7 +104,13 @@ def _start_strategies(cfg: TurnTakingConfig) -> List[BaseUserTurnStartStrategy]:
 OnJudged = Callable[[float], None]
 
 
-def _stop_strategies(mode: str, cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None) -> List[BaseUserTurnStopStrategy]:
+def _stop_strategies(
+    mode: str,
+    cfg: TurnTakingConfig,
+    on_judged: Optional[OnJudged] = None,
+    veto: Optional[Veto] = None,
+    on_speculation: Optional[OnSettled] = None,
+) -> List[BaseUserTurnStopStrategy]:
     if mode == "silence":
         return [SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=cfg.silence_timeout_secs)]
     # Imported lazily: loading the module is cheap, but the analyzer loads its
@@ -104,11 +123,17 @@ def _stop_strategies(mode: str, cfg: TurnTakingConfig, on_judged: Optional[OnJud
         params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
         on_judged=on_judged,
     )
-    return [TurnAnalyzerUserTurnStopStrategy(turn_analyzer=analyzer)]
+    return [SpeculativeSmartTurnStopStrategy(turn_analyzer=analyzer, veto=veto, on_settled=on_speculation)]
 
 
-def _turn_strategies(cfg: TurnTakingConfig, on_judged: Optional[OnJudged] = None) -> UserTurnStrategies:
-    return UserTurnStrategies(start=_start_strategies(cfg), stop=_stop_strategies(effective_end_of_turn(cfg), cfg, on_judged))
+def _turn_strategies(
+    cfg: TurnTakingConfig,
+    on_judged: Optional[OnJudged] = None,
+    veto: Optional[Veto] = None,
+    on_speculation: Optional[OnSettled] = None,
+) -> UserTurnStrategies:
+    stop = _stop_strategies(effective_end_of_turn(cfg), cfg, on_judged, veto, on_speculation)
+    return UserTurnStrategies(start=_start_strategies(cfg), stop=stop)
 
 
 class MuteUntilGreetingPlays(BaseUserMuteStrategy):
@@ -150,14 +175,23 @@ def _mute_strategies(cfg: TurnTakingConfig, first_message: bool) -> List[BaseUse
     return mutes
 
 
-def build_turn_params(cfg: TurnTakingConfig, *, first_message: bool = True, on_judged: Optional[OnJudged] = None) -> TurnParams:
+def build_turn_params(
+    cfg: TurnTakingConfig,
+    *,
+    first_message: bool = True,
+    on_judged: Optional[OnJudged] = None,
+    veto: Optional[Veto] = None,
+    on_speculation: Optional[OnSettled] = None,
+) -> TurnParams:
     """(user turn strategies, user mute strategies, VAD params) for one call.
 
     `first_message`: the agent speaks first (assistant_first with a message).
     `on_judged`: told the time.monotonic() of the end of the audio behind
     each Smart Turn verdict (CallRecord.note_judged).
+    `veto`: true for caller text another processor answers without the LLM;
+    no reply is speculated for it. `on_speculation`: kept | redone | withdrawn.
     The strategies are always explicit (never None), so the STT's own
     recommendation can't silently override the agent's settings.
     """
     vad = VADParams(confidence=cfg.vad_confidence, start_secs=cfg.vad_start_secs, stop_secs=cfg.vad_stop_secs)
-    return _turn_strategies(cfg, on_judged), _mute_strategies(cfg, first_message), vad
+    return _turn_strategies(cfg, on_judged, veto, on_speculation), _mute_strategies(cfg, first_message), vad

@@ -126,6 +126,8 @@ def stt_settings(cfg: STTConfig) -> Dict[str, Any]:
 def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     from pipecat.services.deepgram.stt import DeepgramSTTService
 
+    from app.agent.deepgram_stt import FinalizingDeepgramSTTService
+
     # Our VAD + Smart Turn end the caller's turn; Pipecat sends Deepgram a
     # Finalize at each VAD stop, so the final transcript arrives right away.
     settings: Dict[str, Any] = dict(
@@ -135,7 +137,13 @@ def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     )
     if cfg.get("keyterms"):
         settings["keyterm"] = list(cfg["keyterms"])
-    return DeepgramSTTService(api_key=_key(provider), settings=DeepgramSTTService.Settings(**settings))
+    base_url = os.getenv("DEEPGRAM_BASE_URL", cfg.get("base_url") or "")
+    return FinalizingDeepgramSTTService(
+        api_key=_key(provider),
+        base_url=base_url.strip(),
+        settings=DeepgramSTTService.Settings(**settings),
+        ttfs_p99_latency=float(cfg.get("final_transcript_timeout_secs") or 0.9),
+    )
 
 
 # ── LLM: OpenAI ───────────────────────────────────────────────────────────────
@@ -150,7 +158,7 @@ def llm_settings(cfg: LLMConfig) -> Dict[str, Any]:
 
 
 def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> FrameProcessor:
-    from pipecat.services.openai.llm import OpenAILLMService
+    from app.agent.tool_start import ToolAnnouncingLLMService
 
     settings: Dict[str, Any] = dict(
         model=cfg.get("model") or "gpt-4.1-mini",
@@ -159,7 +167,7 @@ def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> Fr
     )
     if cfg.get("temperature") is not None:
         settings["temperature"] = float(cfg["temperature"])
-    return OpenAILLMService(api_key=_key(provider), settings=OpenAILLMService.Settings(**settings))
+    return ToolAnnouncingLLMService(api_key=_key(provider), settings=ToolAnnouncingLLMService.Settings(**settings))
 
 
 # ── TTS: Azure Neural ─────────────────────────────────────────────────────────

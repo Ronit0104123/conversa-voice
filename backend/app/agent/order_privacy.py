@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 
-from pipecat.frames.frames import EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
+from pipecat.frames.frames import EagerEndOfTurnCancelFrame, EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from app.agent.state import CallState
@@ -109,8 +109,14 @@ class OrderTurnGuard(FrameProcessor):
         if isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
             messages = frame.context.get_messages()
             reply = private_reply(messages, self.customer)
+            if frame.speculation and (reply or unfinished_detail(messages)):
+                # Answered here, not by the model. The turn strategy normally
+                # doesn't speculate these; if one gets through, withdraw it
+                # so the committed turn takes the ordinary path below.
+                await self.broadcast_frame(EagerEndOfTurnCancelFrame)
+                return
             if reply:
-                if self.state.ending or frame.speculation:
+                if self.state.ending:
                     return
                 # These fixed replies bypass the usual model latency. Give
                 # another fragment of the same caller turn time to interrupt

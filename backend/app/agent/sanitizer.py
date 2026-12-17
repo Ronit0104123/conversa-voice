@@ -14,7 +14,8 @@ It also keeps replies voice-short no matter what the model writes, per the
 agent's CallConfig: a reply ends at its first question (one_question_per_turn)
 and/or at the first sentence end after `max_reply_words` words (0 = no cap).
 The rest is dropped, so the caller never hears a monologue and the
-conversation history holds only what was actually said.
+conversation history holds only what was actually said. A ReplyCutFrame then
+tells the TTS to speak the kept text without waiting for the LLM to finish.
 """
 from __future__ import annotations
 
@@ -31,6 +32,8 @@ from pipecat.frames.frames import (
     VADUserStartedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
+
+from app.agent.first_clause import ReplyCutFrame
 
 _DOT_RUN = re.compile(r"(?:\s*\.){3,}")
 _CONTROL_TOKENS = re.compile(r"<\|[^|>]*\|>|```(?:json)?")
@@ -96,10 +99,13 @@ class SpeechSanitizer(FrameProcessor):
             # Avoid ".." when a dot run was collapsed right after a period.
             if cleaned.startswith(".") and self._last_char == ".":
                 cleaned = cleaned[1:]
-            if not cleaned:
-                return
-            self._last_char = cleaned.rstrip()[-1:] or self._last_char
-            frame.text = cleaned
+            if cleaned:
+                self._last_char = cleaned.rstrip()[-1:] or self._last_char
+                frame.text = cleaned
+                await self.push_frame(frame, direction)
+            if self._done:
+                await self.push_frame(ReplyCutFrame(), direction)
+            return
         await self.push_frame(frame, direction)
 
 

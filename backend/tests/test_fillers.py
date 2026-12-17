@@ -10,6 +10,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.tests.utils import SleepFrame, run_test
 
 from app.agent.fillers import ToolFiller, opening_line
+from app.agent.tool_start import ToolStartingFrame
 from app.agents.schema import AgentConfig, WebhookTool
 from app.core.call_record import CallRecord
 
@@ -65,6 +66,16 @@ async def test_silent_tool_call_gets_the_filler_then_the_wait_message():
     spoken, record = await _spoken(_config(), frames)
     assert spoken == [FILLER, WAIT]
     assert [(line["text"], line["data"]) for line in record.transcript] == [(FILLER, {"filler": True}), (WAIT, {"filler": True})]
+
+
+async def test_the_filler_starts_when_the_model_names_the_tool():
+    # The line goes out on the name, before the arguments finish, and the call
+    # that follows doesn't repeat it.
+    frames = [LLMFullResponseStartFrame(), ToolStartingFrame("lookup", "c1"), SleepFrame(sleep=0.05), _started(), _finished()]
+    down, _ = await run_test(ToolFiller(_config(), CallRecord("c")), frames_to_send=frames)
+    kinds = [type(f).__name__ for f in down if isinstance(f, (TTSSpeakFrame, ToolStartingFrame, FunctionCallInProgressFrame))]
+    assert kinds == ["ToolStartingFrame", "TTSSpeakFrame", "FunctionCallInProgressFrame"]
+    assert [f.text for f in down if isinstance(f, TTSSpeakFrame)] == [FILLER]
 
 
 async def test_a_quick_tool_after_the_agent_spoke_stays_quiet():

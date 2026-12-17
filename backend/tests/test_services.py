@@ -36,9 +36,9 @@ def test_live_mode_without_key_is_an_error(monkeypatch):
 def test_the_stack(keys, monkeypatch):
     monkeypatch.delenv("AZURE_SPEECH_REGION", raising=False)
     svc = build_services(AgentConfig(), "prompt")
-    assert type(svc.stt).__name__ == "DeepgramSTTService"
+    assert type(svc.stt).__name__ == "FinalizingDeepgramSTTService"
     assert svc.stt._settings.model == "nova-3" and str(svc.stt._settings.language) == "hi"
-    assert type(svc.llm).__name__ == "OpenAILLMService"
+    assert type(svc.llm).__name__ == "ToolAnnouncingLLMService"
     assert type(svc.tts).__name__ == "WarmAzureTTSService" and svc.tts._settings.language == "hi-IN"
     assert svc.tts._settings.voice == "hi-IN-SwaraNeural" and svc.tts._region == "centralindia"
     stack = svc.record_stack()

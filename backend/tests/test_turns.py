@@ -11,6 +11,7 @@ from pipecat.turns.user_start import (
 from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy, TurnAnalyzerUserTurnStopStrategy
 
 from app.agents.schema import TurnTakingConfig
+from app.agents.speculation import SpeculativeSmartTurnStopStrategy
 from app.agents.turns import MuteUntilGreetingPlays, build_turn_params, effective_end_of_turn
 
 
@@ -30,7 +31,8 @@ def test_effective_end_of_turn(mode, expected):
 def test_smart_turn_by_default():
     strategies, _, _ = build_turn_params(TurnTakingConfig())
     assert types(strategies.start) == [VADUserTurnStartStrategy, TranscriptionUserTurnStartStrategy]
-    assert types(strategies.stop) == [TurnAnalyzerUserTurnStopStrategy]
+    assert types(strategies.stop) == [SpeculativeSmartTurnStopStrategy]
+    assert isinstance(strategies.stop[0], TurnAnalyzerUserTurnStopStrategy)
     assert isinstance(strategies.stop[0]._turn_analyzer, LocalSmartTurnAnalyzerV3)
     # Unsure turns end after the agent's cap, not Pipecat's 3 s default.
     assert strategies.stop[0]._turn_analyzer.params.stop_secs == 1.0
@@ -142,3 +144,23 @@ async def test_hello_before_the_greeting_plays_is_muted(monkeypatch):
     assert await stuck.process_frame(hello)
     clock[0] += MuteUntilGreetingPlays.MAX_WAIT_SECS + 0.1
     assert not await stuck.process_frame(hello)  # never left unheard
+
+
+async def test_speech_starts_a_turn_only_while_the_agent_is_silent():
+    """A caller who goes on after a pause must cancel the reply being prepared
+    without waiting for a transcript; a backchannel over the agent still needs
+    the word threshold."""
+    from unittest.mock import AsyncMock
+
+    from pipecat.frames.frames import BotStartedSpeakingFrame, BotStoppedSpeakingFrame, VADUserStartedSpeakingFrame
+    from pipecat.turns.types import ProcessFrameResult
+
+    strategies, _, _ = build_turn_params(TurnTakingConfig(interruption_min_words=2))
+    strategy = strategies.start[0]
+    strategy.trigger_user_turn_started = AsyncMock()
+    assert await strategy.process_frame(VADUserStartedSpeakingFrame()) == ProcessFrameResult.STOP
+    await strategy.process_frame(BotStartedSpeakingFrame())
+    assert await strategy.process_frame(VADUserStartedSpeakingFrame()) == ProcessFrameResult.CONTINUE
+    await strategy.process_frame(BotStoppedSpeakingFrame())
+    assert await strategy.process_frame(VADUserStartedSpeakingFrame()) == ProcessFrameResult.STOP
+    assert strategy.trigger_user_turn_started.await_count == 2
