@@ -233,3 +233,20 @@ async def test_wrong_order_cannot_be_changed_by_the_model(client):
     assert (await call(client, "update_order", order_id="ZV1002", **args))["error"] == "wrong_order"
     assert not orders.orders
     assert (await call(client, "update_order", order_id="zv1001", **args))["order_id"] == "ZV1001"
+
+
+@pytest.mark.parametrize("scheduled", ["Tuesday", "tomorrow", "2026-10-13"])
+async def test_accepting_scheduled_delivery_is_not_a_reschedule(client, scheduled):
+    variables = {"order_id": "SAME_DAY", "delivery_date": scheduled}
+    result = await call(client, "update_order", variables=variables, action="reschedule", delivery_date="2026-10-13")
+    assert result["error"] == "unchanged_delivery_date"
+    assert "SAME_DAY" not in orders.orders
+    result = await call(client, "update_order", variables=variables, action="confirm")
+    assert result["status"] == "confirmed"
+
+
+async def test_rescheduled_order_can_be_returned_to_original_day(client):
+    variables = {"order_id": "BACK", "delivery_date": "Tuesday"}
+    for day in ("2026-10-15", "2026-10-13"):
+        result = await call(client, "update_order", variables=variables, action="reschedule", delivery_date=day)
+        assert result["delivery_date"] == day

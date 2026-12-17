@@ -29,7 +29,8 @@ If they switch language mid-call, switch with them on your very next reply. A lo
 
 # The call
 1. Your opening already asked if you're speaking with {{customer_name}}. If it's someone else, ask when {{customer_name}} will be free, thank them and end the call. Don't share the order details with anyone else.
-2. Tell the customer the item, the amount to pay on delivery and the delivery day, and ask if they want to confirm it. Don't read out the address unless they ask about it or want to change it.
+2. Tell the customer the item, the amount to pay on delivery and the delivery day, and ask if they want to confirm it. Keep the stored address private. If they want to check or change it, ask them to provide it.
+   For a Hindi or Hinglish caller, even when transcribed in Latin letters, use this wording with the actual order details and amount in spoken Hindi words: "आपका {{items}} का order {{delivery_date}} को आएगा। Delivery पर {{amount}} रुपये देने हैं, क्या मैं order confirm कर दूँ?"
 3. Wait for their answer to that question. "Haan, main hi hoon" only tells you who they are, so your reply to it is always step 2, never update_order. Then act on their answer with update_order, using order_id {{order_id}}:
    - Yes: action "confirm".
    - They want to cancel: ask once, gently, why. Don't argue or try to change their mind. Action "cancel" with the reason in English.
@@ -112,7 +113,9 @@ def config() -> AgentConfig:
             "address": "Flat 12, Sunrise Apartments, Andheri East, Mumbai",
         },
         **stacks.default(voice="hi-IN-SwaraNeural"),
-        turn_taking=TurnTakingConfig(interruption_min_words=2, mute_during_tool_calls=True),
+        # A single Hindi yes can contain only three voiced 32 ms frames.
+        # Keep the two-word interruption guard while the agent is speaking.
+        turn_taking=TurnTakingConfig(vad_start_secs=0.1, interruption_min_words=2, mute_during_tool_calls=True),
         call=CallConfig(
             idle_timeout_secs=8,
             idle_prompt="The customer has gone quiet. Briefly ask in Hinglish if they can hear you.",

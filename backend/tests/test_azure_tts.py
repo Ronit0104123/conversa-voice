@@ -91,12 +91,17 @@ async def test_the_caller_starting_to_talk_keeps_the_connection(tts, monkeypatch
 
 
 async def test_a_barge_in_stops_azure_and_warms_a_new_connection(tts, monkeypatch):
-    azure_stop = AsyncMock()
-    monkeypatch.setattr(AzureTTSService, "_handle_interruption", azure_stop)
-    tts._synthesizing = True
+    from unittest.mock import Mock
 
+    monkeypatch.setattr(TTSService, "_handle_interruption", AsyncMock())
+    old = tts._speech_synthesizer = Mock()
+    replacement = FakeSynthesizer(tts)
+    monkeypatch.setattr(tts, "_use_uncompressed_audio", lambda: setattr(tts, "_speech_synthesizer", replacement))
+    tts._synthesizing = True
     await tts._handle_interruption(InterruptionFrame(), FrameDirection.DOWNSTREAM)
-    assert azure_stop.await_count == 1
+    old.stop_speaking_async.assert_called_once()
+    old.stop_speaking_async.return_value.get.assert_not_called()
+    old.synthesis_completed.disconnect_all.assert_called_once()
     await tts._wait_for_warm_up()
     assert ["<break" in r for r in tts._speech_synthesizer.requests] == [True]
 
@@ -125,6 +130,7 @@ async def test_the_warm_ups_late_completed_event_doesnt_end_the_next_reply(tts, 
 
 async def test_a_warm_up_whose_completed_event_never_comes_still_ends(tts, monkeypatch):
     monkeypatch.setattr("app.agent.azure_tts.WARM_UP_END_TIMEOUT_SECS", 0.05)
+    monkeypatch.setattr(tts, "_replace_synthesizer", lambda: None)
     tts._speech_synthesizer.completed_delay = None
     tts._warm_up()
     await tts._wait_for_warm_up()
@@ -180,6 +186,67 @@ async def test_empty_synthesis_retries_once_without_repeating_audio(tts, monkeyp
             yield chunk
 
     monkeypatch.setattr(AzureTTSService, "run_tts", run)
-    assert [f async for f in tts.run_tts("hello", "ctx")] == expected
+    frames = [f async for f in tts.run_tts("hello", "ctx")]
+    if expected:
+        assert frames == expected
+    else:
+        assert len(frames) == 1 and "no audio" in frames[0].error
     assert not responses
     assert refreshed == ([] if expected == ["partial"] else ["ctx"])
+
+
+async def test_stalled_first_audio_reconnects_and_retries(tts, monkeypatch):
+    from unittest.mock import Mock
+
+    reset = Mock()
+    monkeypatch.setattr(tts, "_replace_synthesizer", reset)
+    monkeypatch.setattr("app.agent.azure_tts.AUDIO_IDLE_TIMEOUT_SECS", 0.02)
+    tts._refresh_audio_context = Mock()
+
+    async def run(self, text, context_id):
+        if not reset.called:
+            await asyncio.Event().wait()
+        yield "audio"
+
+    monkeypatch.setattr(AzureTTSService, "run_tts", run)
+    assert [f async for f in tts.run_tts("hello", "ctx")] == ["audio"]
+    reset.assert_called_once()
+
+
+async def test_stalled_partial_audio_is_never_replayed(tts, monkeypatch):
+    from unittest.mock import Mock
+
+    reset = Mock()
+    monkeypatch.setattr(tts, "_replace_synthesizer", reset)
+    monkeypatch.setattr("app.agent.azure_tts.AUDIO_IDLE_TIMEOUT_SECS", 0.02)
+
+    async def run(self, text, context_id):
+        yield "first"
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(AzureTTSService, "run_tts", run)
+    frames = [f async for f in tts.run_tts("hello", "ctx")]
+    assert len(frames) == 2 and frames[0] == "first" and "partial audio" in frames[1].error
+    reset.assert_called_once()
+
+
+def test_swara_reduces_only_initial_padding_with_provider_timestamps(tts):
+    from xml.etree import ElementTree
+
+    text = "नमस्ते, A & B <test>"
+    original = AzureTTSService._construct_ssml(tts, text)
+    first = tts._construct_ssml(text)
+    root = ElementTree.fromstring(first)
+    leading = root.findall(".//{http://www.w3.org/2001/mstts}silence[@type='Leading-exact']")
+    assert len(leading) == 1 and leading[0].attrib["value"] == "5ms"
+    assert first.replace("<mstts:silence type='Leading-exact' value='5ms' />", "") == original
+    tts._current_sentence_base_offset = 2.0
+    assert tts._construct_ssml(text) == original
+    assert "Leading-exact" not in tts._warm_up_ssml()
+    tts._reset_state()
+    assert tts._construct_ssml(text) == first
+
+
+def test_other_voices_keep_default_spacing(tts):
+    tts._settings.voice = "en-US-JennyNeural"
+    assert tts._construct_ssml("Hello") == AzureTTSService._construct_ssml(tts, "Hello")

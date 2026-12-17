@@ -100,3 +100,28 @@ async def test_late_interim_cannot_cancel_a_reply_but_fresh_barge_in_still_works
     await send("4.", TranscriptionFrame)
     await send("१२।", TranscriptionFrame)
     assert received == ["पहले", "real final", "रुकिए ज़रा", "4.", "१२।"]
+
+
+async def test_endpointed_final_only_skips_stt_wait_after_vad_stops():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from pipecat.frames.frames import TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame
+    from app.agent.sanitizer import TranscriptFilter
+
+    filt = TranscriptFilter()
+    filt.push_frame = AsyncMock()
+
+    async def final(speech_final=True):
+        result = SimpleNamespace(is_final=True, speech_final=speech_final)
+        frame = TranscriptionFrame("hello", "user", "", result=result)
+        await filt.process_frame(frame, FrameDirection.DOWNSTREAM)
+        return frame.finalized
+
+    await filt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+    assert not await final()
+    await filt.process_frame(VADUserStoppedSpeakingFrame(), FrameDirection.UPSTREAM)
+    assert not await final(False)
+    assert await final()
+    await filt.process_frame(VADUserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+    assert not await final()

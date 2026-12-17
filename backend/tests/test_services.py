@@ -101,3 +101,13 @@ def test_mock_llm_is_generic():
     assert "mock" in llm._reply(None).lower()
     assert "mock" in llm._reply("What can you do?").lower()
     assert "goodbye" in llm._reply("No, that's everything. Thanks!").lower()
+
+
+async def test_warmup_uses_only_model_metadata_and_tolerates_restricted_keys(keys, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    svc = build_services(AgentConfig(), "prompt")
+    lookup = AsyncMock(side_effect=PermissionError)
+    monkeypatch.setattr(svc.llm._client.models, "retrieve", lookup)
+    await svc.warm_llm()
+    lookup.assert_awaited_once_with(svc.llm_model)

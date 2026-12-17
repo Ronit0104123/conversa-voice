@@ -1,10 +1,20 @@
 """Per-call state shared by every tool handler (passed as worker app_resources)."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from app.agent.booking import BookingGuard
 from app.core.call_record import CallRecord
+
+
+@dataclass
+class OrderUpdates:
+    """Serialize decisions about the single order assigned to this call."""
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    last_action: str = ""
+    delivery_date: str = ""
 
 
 @dataclass
@@ -23,6 +33,9 @@ class CallState:
     ending: bool = False
     # The call report (stages, transcript, metrics); saved in the background.
     record: Optional[CallRecord] = None
+
+    booking: BookingGuard = field(default_factory=BookingGuard)
+    order: OrderUpdates = field(default_factory=OrderUpdates)
 
     def __post_init__(self) -> None:
         if self.record is None:

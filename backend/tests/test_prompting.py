@@ -74,3 +74,25 @@ def test_persona_follows_the_voice():
     assert "बोल रही हूँ" in female and "woman's voice" in female
     assert "बोल रहा हूँ" in male and "man's voice" in male
     assert "# Your voice" not in render_system_prompt(agent(tts={"voice": "someone-custom"}))
+
+
+def test_order_prompt_and_greeting_keep_stored_address_out_of_speech():
+    from app.agents.templates import get_template
+
+    config = get_template("cod_confirmation")["config"].model_copy(
+        update={"first_message": "Your order goes to {{address}}."}
+    )
+    override = {"address": "Private flat 24, Test Lane"}
+    assert override["address"] not in render_system_prompt(config, override, NOW)
+    assert override["address"] not in render_first_message(config, override, NOW)
+    assert call_variables(config, override, NOW)["address"] == override["address"]
+
+
+def test_order_prompt_waits_for_the_result_before_hanging_up():
+    from app.agents.templates import demo_agent_config
+
+    config = demo_agent_config()
+    assert "Never combine end_call with update_order" in render_system_prompt(config)
+    config.call.end_call_enabled = False
+    assert "end_call" not in render_system_prompt(config)
+    assert "update_order" not in render_system_prompt(agent())

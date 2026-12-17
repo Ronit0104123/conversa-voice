@@ -80,7 +80,15 @@ class ScriptedCall(VoiceCall):
     async def _synthesize(self, line: str) -> bytes:
         parts = [p.strip() for p in line.split(PAUSE) if p.strip()]
         if len(parts) == 1:
-            return await self.speak(parts[0], self.voice)
+            pcm = await self.speak(parts[0], self.voice)
+            # Some voices append a second of zeros or faint quantization
+            # noise. Only trim the tail below both -66 dBFS and -60 dB
+            # relative to the clip peak. Retain 100 ms after the last sound.
+            samples = np.frombuffer(pcm, dtype="<i2")
+            levels = np.abs(samples.astype(np.int32))
+            floor = min(16, int(levels.max(initial=0)) // 1000)
+            sound = np.flatnonzero(levels > floor)
+            return samples[:sound[-1] + 1 + RATE // 10].tobytes() if len(sound) else pcm
         gap = bytes(int(RATE * PAUSE_SECS) * 2)
         clips = [_trim(await self.speak(p, self.voice)) for p in parts]
         return gap.join(clips)

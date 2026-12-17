@@ -34,10 +34,11 @@ from typing import AsyncGenerator, Optional
 from azure.cognitiveservices.speech import PropertyId, SpeechSynthesizer
 
 from loguru import logger
-from pipecat.frames.frames import Frame, InterruptionFrame, StartFrame
+from pipecat.frames.frames import ErrorFrame, Frame, InterruptionFrame, StartFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessorSetup
 from pipecat.services.azure.tts import AzureTTSService
 
+AUDIO_IDLE_TIMEOUT_SECS = 2.5
 WARM_UP_BREAK_MS = 50
 WARM_UP_END_TIMEOUT_SECS = 2.0
 WARM_UP_KEEPALIVE_SECS = 1.0  # well under Pipecat's 3 s stop_frame_timeout_s
@@ -108,11 +109,11 @@ class WarmAzureTTSService(AzureTTSService):
         self._muted = True
         started = time.perf_counter()
         try:
-            future = self._speech_synthesizer.speak_ssml_async(self._warm_up_ssml())
-            await asyncio.to_thread(future.get)
+            self._speech_synthesizer.speak_ssml_async(self._warm_up_ssml())
             await asyncio.wait_for(self._warm_up_ended.wait(), WARM_UP_END_TIMEOUT_SECS)
         except TimeoutError:
-            logger.warning(f"{self}: warm-up's completed event never came")
+            logger.warning(f"{self}: warm-up timed out")
+            self._replace_synthesizer()
         except Exception as e:  # a failed warm-up only costs the latency it was meant to save
             logger.warning(f"{self}: warm-up failed: {e}")
         finally:
@@ -120,6 +121,20 @@ class WarmAzureTTSService(AzureTTSService):
             self._warming = None
             if (secs := time.perf_counter() - started) > SLOW_WARM_UP_SECS:
                 logger.info(f"{self}: warm-up took {secs:.1f} s")
+
+    def _replace_synthesizer(self) -> None:
+        # Detach the old callbacks before retrying so a late completion
+        # cannot end the replacement stream.
+        old = self._speech_synthesizer
+        if old is None:
+            return
+        for signal in (old.synthesizing, old.synthesis_completed, old.synthesis_canceled, old.synthesis_word_boundary):
+            signal.disconnect_all()
+        try:
+            old.stop_speaking_async()
+        except Exception as exc:
+            logger.warning(f"Azure stop failed during replacement: {type(exc).__name__}")
+        self._use_uncompressed_audio()
 
     def _end_warm_up(self) -> None:
         """Called on Azure's thread when the warm-up's last event arrives."""
@@ -136,6 +151,19 @@ class WarmAzureTTSService(AzureTTSService):
                 self._refresh_audio_context(context_id)
 
     # ── Synthesis ─────────────────────────────────────────────────────────────
+    def _construct_ssml(self, text: str) -> str:
+        ssml = super()._construct_ssml(text)
+        # Swara starts with 50 ms of silence. Ask Azure to shorten only the
+        # initial padding so its word boundaries stay aligned with the PCM.
+        # Leave the spacing between streamed sentences and other voices alone.
+        if self._settings.voice != "hi-IN-SwaraNeural" or self._current_sentence_base_offset:
+            return ssml
+        return ssml.replace(
+            "<mstts:silence ",
+            "<mstts:silence type='Leading-exact' value='5ms' /><mstts:silence ",
+            1,
+        )
+
     async def run_tts(self, text: str, context_id: str) -> AsyncGenerator[Frame, None]:
         await self._wait_for_warm_up(context_id)
         self._synthesizing = True
@@ -144,31 +172,50 @@ class WarmAzureTTSService(AzureTTSService):
             # with no frames at all. Only retry an entirely empty stream.
             # Never repeat even a partial reply or retry a provider error.
             for attempt in range(2):
-                received = False
-                async for frame in super().run_tts(text, context_id):
-                    received = True
-                    yield frame
-                if received or not text.strip() or self._speech_synthesizer is None:
-                    break
+                stream = super().run_tts(text, context_id)
+                try:
+                    first = await asyncio.wait_for(anext(stream, None), AUDIO_IDLE_TIMEOUT_SECS)
+                except TimeoutError:
+                    self._replace_synthesizer()
+                    first = None
+                if first is not None:
+                    yield first
+                    while True:
+                        try:
+                            frame = await asyncio.wait_for(anext(stream, None), AUDIO_IDLE_TIMEOUT_SECS)
+                        except TimeoutError:
+                            self._replace_synthesizer()
+                            yield ErrorFrame(error="Azure stalled after partial audio")
+                            return
+                        if frame is None:
+                            break
+                        yield frame
+                    return
+                if not text.strip() or self._speech_synthesizer is None:
+                    return
                 if attempt == 0:
-                    logger.warning("Azure returned an empty stream, retrying once")
+                    logger.warning("Azure returned no audio, retrying once")
                     self._refresh_audio_context(context_id)
+            yield ErrorFrame(error="Azure returned no audio after two attempts")
         finally:
             self._synthesizing = False
 
     async def _handle_interruption(self, frame: InterruptionFrame, direction: FrameDirection):
-        if self._synthesizing:
-            await super()._handle_interruption(frame, direction)  # stops Azure, which drops its connection
-            self._warm_up()
-            return
-        # Nothing to stop: skip Azure's stop_speaking and keep the connection.
+        # Stop playback without waiting for the SDK's network stop acknowledgement.
+        # An idle connection can be reused; active requests have callbacks in flight.
+        active = self._synthesizing
         await super(AzureTTSService, self)._handle_interruption(frame, direction)
         await self.stop_all_metrics()
+        if active:
+            self._replace_synthesizer()
         self._reset_state()
         for queue in (self._audio_queue, self._word_boundary_queue):
             while not queue.empty():
                 queue.get_nowait()
                 queue.task_done()
+
+        if active:
+            self._warm_up()
 
     # ── Azure's callbacks, ignored while warming ──────────────────────────────
     def _handle_synthesizing(self, evt):

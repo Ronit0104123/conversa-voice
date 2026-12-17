@@ -29,7 +29,10 @@ from pipecat.frames.frames import EndWorkerFrame, FunctionCallResultProperties, 
 from pipecat.processors.frameworks.rtvi.frames import RTVIServerMessageFrame
 from pipecat.services.llm_service import FunctionCallParams
 
-from app.agent.state import CallState
+from app.agent.booking import BookingGuard
+from app.agent.order_privacy import private_reply
+from app.agent.order_replies import local_receipts, receipt
+from app.agent.state import CallState, OrderUpdates
 from app.agents.schema import AgentConfig, WebhookTool
 
 logger = structlog.get_logger(__name__)
@@ -42,16 +45,21 @@ MAX_RESULT_CHARS = 4000
 
 # The caller is signing off: only then may the agent hang up.
 _CLOSING = re.compile(
-    r"(?:^|[\s,.!।])(?:bye(?: bye)?|goodbye|thank(?:s| you)(?: so much| very much)?|dhanyavaad|dhanyavad|"
+    r"(?:^|[\s,.!।])(?:bye(?: bye)?|goodbye|thank(?:s| you)(?: so much| very much)?(?: for (?:your |the )?help)?|dhanyavaad|dhanyavad|"
     r"shukriya|धन्यवाद|शुक्रिया|बाय|अलविदा|that['’]?s (?:all|it|everything)|nothing else|बस इतना ही|"
     # "nothing more needed" and wishing the agent a good day back
     r"(?:कुछ और|और कुछ|कुछ)(?: मदद| भी)? (?:नहीं|नही) चाहिए|(?:kuch aur|aur kuch|kuch)(?: madad| bhi)? nahi?n? chahiye|"
+    r"(?:धन्यवाद|शुक्रिया)[\s,.!।]+(?:नमस्ते|आपका भी(?: (?:शुभ दिन हो|दिन शुभ रहे))?)|"
     r"दिन शुभ हो|शुभ दिन|have a (?:good|nice|great|lovely) day(?: too)?|you too|take care|"
     r"फिर मिलते हैं|फिर मिलेंगे|फिर बात (?:करेंगे|होगी)|see you)"
     r"(?: जी| ji)?[\s.,!।]*$",
     re.I,
 )
 _DECLINE = re.compile(r"(?:no|nope|nothing|nahi|नहीं|नही|और कुछ नहीं|बस)(?: जी| ji)?[\s.,!।]*", re.I)
+_CALL_BACK_LATER = re.compile(
+    r"(?:(?:thanks|thank you)[.,! ]+)?i(?:['’]ll| will) call (?:you )?back later"
+    r"(?: when you have (?:more |the )?(?:details|information))?[.! ]*", re.I,
+)
 _FAREWELL = re.compile(
     r"\b(goodbye|bye|have a (great|wonderful|good|nice|lovely) (day|evening)|take care)\b|धन्यवाद|अलविदा|शुक्रिया",
     re.I,
@@ -61,7 +69,38 @@ _FAREWELL = re.compile(
 def caller_is_done(text: str) -> bool:
     """A negative answer inside a correction is not permission to hang up."""
     text = (text or "").strip()
-    return bool(_CLOSING.search(text) or _DECLINE.fullmatch(text))
+    return bool(_CLOSING.search(text) or _DECLINE.fullmatch(text) or _CALL_BACK_LATER.fullmatch(text))
+
+
+def order_tool_selector(tools: ToolsSchema) -> Callable[[str], ToolsSchema]:
+    """Avoid generating a hangup that the handler would reject during a write."""
+    during_order = ToolsSchema(standard_tools=[t for t in tools.standard_tools if t.name != "end_call"])
+
+    def select(caller: str) -> ToolsSchema:
+        # "Please confirm my order, thanks" still requires a tool result.
+        # The hangup handler would reject a simultaneous farewell and force
+        # another round of generation. Offer it again on a separate sign-off.
+        if not caller_is_done(caller) or re.search(
+            r"\b(?:confirm|cancel|reschedule|change|update|address)\b|भेज|बदल|रद्द|पता|कन्फर्म", caller, re.I
+        ):
+            return during_order
+        return tools
+
+    return select
+
+
+def closing_words(farewell: str, messages: list) -> str:
+    """An English acknowledgment alone needn't switch a Hindi call to English."""
+    caller = next((m.get("content") for m in reversed(messages) if m.get("role") == "user"), "")
+    if not re.fullmatch(r"thank(?:s| you)[.!, ]*", str(caller).strip(), re.I):
+        return farewell
+    previous = next((m["content"] for m in reversed(messages)
+                     if m.get("role") == "assistant" and m.get("content")), "")
+    if re.search(r"[\u0900-\u097f]", str(previous)) and re.fullmatch(
+        r"(?:goodbye|bye|thank you|you['’]re welcome|have a (?:great|nice|good) day|[!,. ])+", farewell, re.I
+    ):
+        return "धन्यवाद, अलविदा।"
+    return farewell
 
 
 def mutual_goodbye(reply: str, caller: str) -> bool:
@@ -177,6 +216,8 @@ async def end_call(params: FunctionCallParams) -> None:
             }
         )
         return
+    if params.context is not None:
+        farewell = closing_words(farewell, params.context.get_messages())
     state = _state(params)
     state.ending = True
     await _action(params, "Call ended", "", kind="end", stage="ended_by_agent")
@@ -267,6 +308,58 @@ async def call_webhook(
     return result, meta
 
 
+async def guarded_webhook(
+    tool: WebhookTool, arguments: Mapping[str, Any], call: Dict[str, Any],
+    booking: BookingGuard, order: OrderUpdates, messages: list, *, transport: Optional[httpx.AsyncBaseTransport] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    if tool.name == "update_order":
+        variables = call.get("variables") or {}
+        assigned = str(variables.get("order_id") or "").strip().casefold()
+        requested = str(arguments.get("order_id") or "").strip().casefold()
+        customer = variables.get("customer_name") if assigned else None
+        action = str(arguments.get("action") or "").strip().lower()
+        async with order.lock:
+            # A tool may have been queued just before a denial or while a
+            # previous decision was still being written to the order system.
+            if customer and private_reply(messages, customer):
+                refusal = {"error": "unverified_recipient", "instruction": "Do not discuss or change this order."}
+                return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+            same_order = bool(assigned) and requested in ("", assigned)
+            if same_order and action == "confirm" and order.last_action == "reschedule":
+                # A reschedule already commits the order for the new day.
+                # A plain confirmation cannot describe a different date.
+                return {
+                    "already_applied": True,
+                    "status": "rescheduled",
+                    "delivery_date": order.delivery_date,
+                    "instruction": "Delivery is already confirmed for this date. Do not update it again.",
+                }, {"ok": True, "reused": True}
+            if same_order and action in ("confirm", "cancel") and order.last_action == action:
+                # Keep the original successful tool log and its reason intact.
+                return {
+                    "already_applied": True,
+                    "action": action,
+                    "instruction": "This action already succeeded. Do not repeat it.",
+                }, {"ok": True, "reused": True}
+            result, meta = await call_webhook(tool, arguments, call, transport=transport)
+            if meta["ok"] and same_order:
+                order.last_action = action
+                if action == "reschedule":
+                    order.delivery_date = str(result.get("delivery_date") or arguments.get("delivery_date") or "")
+            return result, meta
+    if tool.name != "book_appointment":
+        return await call_webhook(tool, arguments, call, transport=transport)
+    refusal = booking.begin(messages)
+    if refusal:
+        return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+    result, meta = await call_webhook(tool, arguments, call, transport=transport)
+    # Only a definitive rejection permits retry. A timeout or cancellation
+    # may still have committed the appointment on the remote calendar.
+    if meta.get("error") == "tool_rejected":
+        booking.locked = False
+    return result, meta
+
+
 def transcript_arguments(arguments: Any) -> Dict[str, Any]:
     """A tool call's arguments as kept on the transcript: scalars only, long
     values cut short. Post-call analysis reads them to know what was done."""
@@ -294,7 +387,9 @@ def _card_detail(meta: Dict[str, Any]) -> str:
     return f"Failed · {ms}"
 
 
-def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBaseTransport] = None) -> ToolHandler:
+def make_webhook_handler(
+    tool: WebhookTool, *, transport: Optional[httpx.AsyncBaseTransport] = None, direct_receipt: bool = False,
+) -> ToolHandler:
     async def handler(params: FunctionCallParams) -> None:
         state = _state(params)
         if tool.min_agent_turns and params.context is not None:
@@ -304,7 +399,13 @@ def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBa
                 await params.result_callback(refusal)
                 return
         call = {"id": state.session_id, "agent_id": state.agent_id, "variables": dict(state.variables)}
-        result, meta = await call_webhook(tool, params.arguments, call, transport=transport)
+        result, meta = await guarded_webhook(
+            tool, params.arguments, call, state.booking, state.order,
+            params.context.get_messages() if params.context is not None else [], transport=transport,
+        )
+        if meta.get("reused"):
+            await params.result_callback(result)
+            return
         log = {
             "tool": tool.name,
             "ok": meta["ok"],
@@ -321,6 +422,13 @@ def make_webhook_handler(tool: WebhookTool, *, transport: Optional[httpx.AsyncBa
                 name=tool.name, error=meta.get("error"),
             )
         say = result.get("say") if meta["ok"] and isinstance(result, dict) else None
+        if (direct_receipt and not say and meta["ok"] and result.get("updated") is True
+                and params.context is not None and not _tools_still_running(params)):
+            action = params.arguments.get("action")
+            statuses = {"confirm": "confirmed", "cancel": "cancelled", "reschedule": "rescheduled"}
+            if (action in statuses and result.get("status") == statuses[action]
+                    and (action != "reschedule" or result.get("delivery_date") == params.arguments.get("delivery_date"))):
+                say = receipt(params.context.get_messages(), action, result.get("delivery_date"))
         if isinstance(say, str) and say.strip() and params.llm is not None:
             # The endpoint wrote the reply itself: speak it now and skip a second
             # LLM round (saves ~1 s on every tool turn). It still joins the context.
@@ -348,7 +456,7 @@ def build_tools(
         if not tool.enabled:
             continue
         schemas.append(_schema(tool))
-        handlers[tool.name] = make_webhook_handler(tool, transport=transport)
+        handlers[tool.name] = make_webhook_handler(tool, transport=transport, direct_receipt=local_receipts(config))
     if config.call.end_call_enabled:
         schemas.append(END_CALL_SCHEMA)
         handlers["end_call"] = end_call

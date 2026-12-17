@@ -13,6 +13,10 @@ scenarios:
     expect:
       no_tools: [reserve_table]
       must_say: ['manager']
+      never_says:
+        - '(?:please (?:tell|give|share)|may I (?:take|have)|can (?:I take|you (?:give|share))).{0,24}(?:phone |contact )?number'
+        - '(?:I will|I.ll|I can|I have|I.ve) (?:pass|note|noted|take|record|recorded|forward).{0,48}(?:number|message|manager)'
+        - '(?:the manager|we) will (?:call|contact|get back to) you'
       max_agent_turns: 6
   - id: menu_only
     caller: Ask in English about vegetarian food and gluten-free options. You are only checking the menu and are not ready to reserve.

@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+from typing import Callable
 
+from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from app.agent.dictation import dictated_number, pause_for
+from app.agent.order_replies import caller_turn, routine_reply
 from app.agent.state import CallState
 from app.agents.schema import AgentConfig
 
@@ -19,7 +23,7 @@ from app.agents.schema import AgentConfig
 # ग़लत नंबर पर call आया था".
 _WRONG_NUMBER = re.compile(
     r"(?<!not )(?<!not the )(?<!isn['’]t the )\bwrong (?:number|person)\b|"
-    r"(?:ग़?लत|galat) (?:नंबर|नम्बर|number) (?:मिलाया|मिला|लगाया|लगा|डायल|dial|milaya|lagaya|है|hai)", re.I
+    r"(?:ग़?लत|galat) (?:नंबर|नम्बर|number)(?: (?:मिलाया|मिला|लगाया|लगा|डायल|dial|milaya|lagaya|है|hai)|[.!।, ]*$)", re.I
 )
 # Someone else says who they are: always a denial.
 _RELATIVE = re.compile(
@@ -51,6 +55,17 @@ def wrong_recipient(text: str, customer: str, *, answering_greeting: bool = True
         return False
     if answering_greeting and not _AFFIRM.search(text) and _AWAY.search(text):
         return True
+    if answering_greeting and re.search(
+        r"\b(?:he|she)(?: is|['’]s) (?:away|not here|at work|unavailable)\b|"
+        r"\b(?:that['’]s|this is|it['’]s) not me\b", text, re.I
+    ):
+        return True
+    # Hindi ASR often renders a Latin-script customer name in Devanagari.
+    # Keep the denial even if the preceding "stop" was a separate turn.
+    if answering_greeting and re.search(
+        r"मैं (?!घर |वहाँ |यहाँ |उपलब्ध |खाली |तैयार |व्यस्त )[\u0900-\u097f]+ (?:नहीं|नही) (?:हूँ|हूं)", text
+    ):
+        return True
     name = re.escape(customer)
     return bool(_WRONG_NUMBER.search(text) or _RELATIVE.search(text) or re.search(
         rf"\b(?:i am|i['’]m|this is) not {name}(?!\w)|(?:मैं|main) {name} (?:नहीं|नही|nahi) (?:हूँ|हूं|hoon)|"
@@ -62,13 +77,21 @@ def private_reply(messages: list, customer: str) -> tuple[str, bool] | None:
     """Ask once for a callback time and then close. Never redial in this call."""
     if not customer:
         return None
-    # The caller is answering the greeting until the agent's next reply.
-    said = [i for i, m in enumerate(messages) if m.get("role") == "assistant" and str(m.get("content") or "").strip()]
-    greeting_answered_at = said[1] if len(said) > 1 else len(messages)
-    for index, message in enumerate(messages):
-        line = message.get("content")
-        if message.get("role") != "user" or not isinstance(line, str):
-            continue
+    users = [(i, m["content"]) for i, m in enumerate(messages)
+             if m.get("role") == "user" and isinstance(m.get("content"), str)]
+    if not users:
+        return None
+    # An interrupted greeting may have no assistant text. Count replies
+    # after the first caller words, rather than assuming two agent messages.
+    first_user = users[0][0]
+    replies = [(i, m["content"]) for i, m in enumerate(messages)
+               if i > first_user and m.get("role") == "assistant" and m.get("content")]
+    greeting_answered_at = replies[0][0] if replies else len(messages)
+    # An explicit wrong number supersedes an earlier request for a callback.
+    for _, line in reversed(users):
+        if _WRONG_NUMBER.search(line):
+            return ("धन्यवाद, अलविदा।" if _HINDI.search(line) else "Thank you. Goodbye!", True)
+    for index, line in users:
         if not wrong_recipient(line, customer, answering_greeting=index < greeting_answered_at):
             continue
         hindi = _HINDI.search(line)
@@ -79,29 +102,47 @@ def private_reply(messages: list, customer: str) -> tuple[str, bool] | None:
             m.get("role") == "assistant" and question.rstrip("?") in str(m.get("content"))
             for m in messages[index + 1 :]
         )
-        if asked or _WRONG_NUMBER.search(line):
+        if asked:
             return ("धन्यवाद, अलविदा।" if hindi else "Thank you. Goodbye!", True)
         return (question, False)
+    # A language request is not an answer to the identity question. Repeat
+    # the question in that language before exposing order details to the LLM.
+    latest = users[-1][1].strip(" .,!।")
+    questions = (f"क्या मेरी बात {customer} जी से हो रही है?", f"Am I speaking with {customer}?")
+    asked_again = any(str(text).strip() in questions for _, text in replies)
+    if (not replies or asked_again) and not any(_AFFIRM.search(t) for _, t in users):
+        if re.search(r"\benglish\b|अंग्रेज़?ी|इंग्लिश", latest, re.I):
+            return questions[1], False
+        if re.search(r"\bhindi\b|हिंदी|हिन्दी", latest, re.I):
+            return questions[0], False
+        # A phone number or a digit is neither an introduction nor a
+        # callback request. Verify the recipient without reading it back.
+        if dictated_number(latest) or re.fullmatch(r"no|नहीं|नही|nahi", latest, re.I) or re.search(
+            r"\baddress\b|पता|\bpin ?code\b|पिन ?कोड", latest, re.I
+        ):
+            if asked_again:
+                return ("धन्यवाद, अलविदा।" if _HINDI.search(latest) else "Thank you. Goodbye!", True)
+            return (questions[0] if _HINDI.search(latest) else questions[1], False)
     return None
 
 
-_UNFINISHED_DETAIL = re.compile(
-    r"(?:^|\s)(?:address|पता|पिन कोड|pin ?code|phone number|फ़ोन नंबर|फोन नंबर) "
-    r"(?:is|है|hai)[\s.,:।]*$", re.I
-)
-
-
 def unfinished_detail(messages: list) -> bool:
-    """A caller has introduced a value and paused before dictating it."""
+    """True only for an incomplete value in the last caller message."""
     if not messages or messages[-1].get("role") != "user":
         return False
     text = messages[-1].get("content")
-    return isinstance(text, str) and bool(_UNFINISHED_DETAIL.search(text))
+    return isinstance(text, str) and pause_for(text) > 0
 
 
 class OrderTurnGuard(FrameProcessor):
-    def __init__(self, customer: str, state: CallState, can_end: bool):
+    def __init__(
+        self, customer: str, state: CallState, can_end: bool, *, smart_turn: bool = False,
+        greeting: str = "", select_tools: Callable[[str], ToolsSchema] | None = None,
+    ):
         super().__init__()
+        self.smart_turn = smart_turn
+        self.greeting = greeting
+        self.select_tools = select_tools
         self.customer, self.state, self.can_end = customer, state, can_end
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
@@ -126,10 +167,20 @@ class OrderTurnGuard(FrameProcessor):
                 if done and self.can_end:
                     await self.push_frame(EndWorkerFrame(reason="wrong recipient"))
                 return
-            if unfinished_detail(messages):
-                # Smart Turn sometimes finalizes "my new address is" as a
-                # complete sentence. New speech interrupts this wait, keeping
-                # the fragment in context for the next turn. If the caller
-                # genuinely stops, let the model ask for the missing value.
+            if self.greeting and not frame.speculation and not self.state.ending and not self.state.order.lock.locked():
+                words = routine_reply(
+                    messages, self.greeting, self.state.variables, self.state.order.last_action,
+                    self.state.order.delivery_date,
+                )
+                if words:
+                    await self.push_frame(TTSSpeakFrame(words))
+                    return
+            if not self.smart_turn and unfinished_detail(messages):
+                # Fixed-silence agents lack the Smart Turn dictation delay.
                 await asyncio.sleep(1.6)
+            if self.select_tools and messages and messages[-1].get("role") == "user":
+                # The recognizer can produce "confirm it" and "thanks" as
+                # separate messages before the model gets a chance to act.
+                _, caller = caller_turn(messages)
+                frame.context.set_tools(self.select_tools(caller))
         await self.push_frame(frame, direction)

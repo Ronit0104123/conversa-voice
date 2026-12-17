@@ -36,6 +36,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from app.agent.order_replies import local_receipts, receipt
 from app.agent.tools import agent_turns, too_early
 from app.agents.schema import AgentConfig
 from app.core.call_record import CallRecord
@@ -60,6 +61,7 @@ class ToolFiller(FrameProcessor):
     def __init__(self, config: AgentConfig, record: CallRecord, context: Optional[LLMContext] = None, **kwargs) -> None:
         super().__init__(**kwargs)
         self._config, self._record, self._context = config, record, context
+        self._direct_receipt = local_receipts(config)
         self._said_something = False  # this reply has words the caller hears
         self._filled = False  # the caller was asked to hold during this wait
         self._waited = False  # the wait message was said during this wait
@@ -94,6 +96,9 @@ class ToolFiller(FrameProcessor):
         turns = agent_turns(self._context.get_messages()) if self._context is not None else 0
         quiet = not (self._said_something or self._filled)
         line = opening_line(self._config, frame.function_name, quiet=quiet, turns=turns)
+        if (self._direct_receipt and frame.function_name == "update_order" and self._context is not None
+                and receipt(self._context.get_messages(), frame.arguments.get("action"), frame.arguments.get("delivery_date"))):
+            line = None  # The local order handler speaks its verified result immediately.
         if line:
             self._filled = True
             await self._say(line)

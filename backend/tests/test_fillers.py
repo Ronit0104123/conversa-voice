@@ -111,3 +111,17 @@ async def test_too_early_tool_counts_turns_from_the_context():
     assert (await _spoken(config, frames, LLMContext(messages=[{"role": "assistant", "content": "नमस्ते"}])))[0] == []
     two_turns = LLMContext(messages=[{"role": "assistant", "content": "नमस्ते"}, {"role": "assistant", "content": "ठीक है"}])
     assert (await _spoken(config, frames, two_turns))[0] == [FILLER]
+
+
+async def test_only_local_direct_tool_receipts_skip_default_filler():
+    from app.agents.templates import demo_agent_config
+
+    config = demo_agent_config()
+    messages = [{"role": "assistant", "content": "Hi"}, {"role": "user", "content": "हाँ"},
+                {"role": "assistant", "content": "Confirm?"}, {"role": "user", "content": "हां, confirm कर दो."}]
+    frame = _started(name="update_order")
+    frame.arguments = {"action": "confirm"}
+    frames = [frame, _finished(name="update_order")]
+    assert (await _spoken(config, frames, LLMContext(messages=messages)))[0] == []
+    config.tools[0].url = "https://example.com/orders"
+    assert (await _spoken(config, frames, LLMContext(messages=messages)))[0] == [FILLER]
