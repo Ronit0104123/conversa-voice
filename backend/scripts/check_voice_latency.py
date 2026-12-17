@@ -44,7 +44,15 @@ def combine(suite: Suite, reports: list[dict]) -> SuiteReport:
     return merged
 
 
-def meets_target(report: SuiteReport, target_ms: float) -> bool:
+def meets_target(report: SuiteReport, target_ms: float, *, require_line: bool = False) -> bool:
+    if require_line:
+        if not report.runs or not all(r.line_gaps_ms for r in report.runs):
+            return False
+        gaps = [gap for r in report.runs for gap in r.line_gaps_ms]
+        if any(type(gap) not in (float, int) or not math.isfinite(gap) or gap <= 0 for gap in gaps):
+            return False
+        if statistics.median(gaps) >= target_ms:
+            return False
     median = report.latency()["p50_ms"]
     return report.pass_rate() == 1 and median is not None and median < target_ms
 
@@ -82,6 +90,8 @@ def main() -> int:
     parser.add_argument("suite", type=Path)
     parser.add_argument("reports", nargs="+", type=Path)
     parser.add_argument("--target-ms", type=float, default=1300)
+    parser.add_argument("--require-line", action="store_true",
+                        help="Also require a measured audible reply to every expected caller line and a median below target")
     parser.add_argument("--recordings", type=Path, help="Also estimate audible gaps from agent-first stereo FLACs")
     args = parser.parse_args()
     try:
@@ -95,6 +105,13 @@ def main() -> int:
           f"p50 {stats['p50_ms']} ms, p95 {stats['p95_ms']} ms, max {max(values)} ms")
     if failed:
         print("Failed scenarios", ", ".join(failed))
+    if all(r.line_gaps_ms for r in report.runs):
+        lines = [gap for r in report.runs for gap in r.line_gaps_ms]
+        audible = sorted(gap for gap in lines if gap is not None)
+        if audible:
+            print(f"Simulated line, {len(audible)}/{len(lines)} caller lines with audible replies, "
+                  f"median {statistics.median(audible):.1f} ms, p95 {audible[math.ceil(0.95 * len(audible)) - 1]} ms "
+                  f"(includes fillers)")
     if args.recordings:
         gaps = []
         for run in report.runs:
@@ -109,7 +126,7 @@ def main() -> int:
             gaps.extend(measured)
         print(f"Stereo estimate from {len(gaps)} gaps, median {statistics.median(gaps)} ms "
               f"(diagnostic only, includes fillers)")
-    return 0 if meets_target(report, args.target_ms) else 1
+    return 0 if meets_target(report, args.target_ms, require_line=args.require_line) else 1
 
 
 if __name__ == "__main__":

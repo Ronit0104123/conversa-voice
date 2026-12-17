@@ -1,5 +1,9 @@
 # Order voice evaluation · 16–17 December 2026 UTC
 
+The [combined build](#combined-build-verification) passed 93/93 checks across 11 scripted calls. The median first sound on the simulated line was **1,257.9 ms**. The runner median was **1,152.7 ms**. These figures include one hold message. The p95 on the simulated line was 2,707 ms.
+
+## Before combining the implementations
+
 Three consecutive sweeps passed all 11 scripted calls. Their median times to first audio were **1,128.1 ms, 928.2 ms and 1,242.8 ms**. The last run was 31% faster at the median than the baseline. The independent recording estimate was **1,405.5 ms** in that run. The sub-1.3-second result applies to the evaluation runner's median. Audible gaps, tail latency and time to a completed order update can be longer.
 
 ## What the target covers
@@ -101,3 +105,65 @@ The original reports follow the pattern `backend/data/evals/cod_stress-<timestam
 | F | 20261216-235345, 20261216-235633, 20261216-235857, 20261217-000139 |
 | G | 20261217-000938, 20261217-001228, 20261217-001517, 20261217-001744 |
 | H | 20261217-002500, 20261217-002747, 20261217-003056, 20261217-003326 |
+
+## Combined implementation · 17 December 2026
+
+The combined build uses Deepgram Nova-3, GPT-4.1 mini and Azure Swara with the stock COD template. Each scripted voice test runs alone against isolated MongoDB and the in-process order handler. The simulated caller can improvise once its scripted lines run out. No calls were placed to real telephone numbers.
+
+### How to check the result
+
+The runner measures from the detected speech boundary to the first agent audio frame. It can miss a short answer. The scripted transport also timestamps PCM on one monotonic clock. It pairs the last caller sample at or above 300 in absolute 16-bit amplitude with the first agent sample meeting that threshold, using sample offsets within each frame. A pause inside a scripted line resets the measurement when the caller continues. The greeting and optional pickup speech are excluded. The overlap and interruption checks still grade the entire line.
+
+The optional `--require-line` check requires both medians below 1,300 ms, all scenarios and checks passing, and a positive audible delay for every expected caller line. It rejects missing timings. Hold messages count as first sound. The separate recording estimate can drift because it uses two recorded channels. These measurements exclude telephone network delay.
+
+### Combined build verification
+
+On merge commit `ea65779`, the final 11 calls passed all 93 checks. Every expected caller line received an audible reply. The unchanged limits were 3.5 seconds for each runner response and one second to stop for a deliberate interruption.
+
+| Measurement | Count | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Runner | 41 | 1,152.7 ms | 2,293.8 ms | 2,803.3 ms |
+| Simulated line | 42 | 1,257.9 ms | 2,707.0 ms | 2,807.4 ms |
+| Stereo recording estimate | 44 | 1,192.5 ms | — | 2,780 ms |
+
+22 of 42 audible replies began in under 1,300 ms. A single hold message preceded the combined address update and confirmation. The next speech span began about 7.56 seconds after the caller stopped. Across the 11 order tool turns, the median wait for the substantive reply was about 1.79 seconds, estimated from the turn log by skipping a logged hold and using the next speech span before the caller spoke again.
+
+The agent made seven final confirmations, two cancellations and two reschedules to Saturday, 19 December. In the address scenario the successful address write retained the flat, society, landmark, locality and city and preceded the confirmation. We transcribed the recorded agent channel separately with Deepgram for all 11 calls and checked the spoken outcomes against the successful writes. No mismatched playback or dropped-word warnings appeared in this sweep. This was a single passing live sweep with synthetic callers. Timing and improvised exchanges vary between runs.
+
+| Scenario | Checks passed | Successful order actions | Audible gaps in ms |
+| --- | ---: | --- | --- |
+| bare_no | 10/10 | cancel | 857.8, 1172.6, 1771.4, 1676.3 |
+| no_more_help | 9/9 | confirm | 451.5, 2310.3, 441.3 |
+| asks_to_repeat | 8/8 | confirm | 972.8, 873.6, 1485.5, 1640.3, 437.5 |
+| hello_over_greeting | 8/8 | confirm | 1587.1, 1427.5, 592.8 |
+| changes_mind_with_mat | 9/9 | confirm | 1272.8, 991.0, 1430.6, 463.2 |
+| cuts_in_on_readout | 10/10 | cancel | 558.8, 2090.2, 1824.7, 431.8 |
+| silent_at_first | 7/7 | confirm | 2769.0, 1522.8, 1717.8 |
+| saturday | 9/9 | reschedule | 843.1, 2707.0, 1673.4, 535.7 |
+| nobody_home_thursday | 9/9 | reschedule | 2807.4, 1897.1, 1036.8 |
+| pauses_in_address | 7/7 | update_address, confirm | 862.1, 788.9, 1840.7, 2304.6, 564.9 |
+| one_word_answers | 7/7 | confirm | 862.8, 1815.0, 1243.0, 448.0 |
+
+All 13 audio probes passed again after the playback fix. The process received a termination signal after four completed probes. Those results are in `stress-20261217-182006.json`. The nine remaining cases ran separately in `stress-20261217-182200.json`. Both reports are disjoint. Interruption and stop-command times were 613 ms and 602 ms. A short acknowledgment did not interrupt the agent.
+
+Run the strict check from `backend` with the local reports and recordings from this sweep.
+
+```sh
+python -m scripts.check_voice_latency evals/stress/cod.yaml --require-line --recordings data/recordings \
+  data/evals/cod_stress-20261217-181205.json data/evals/cod_stress-20261217-181445.json \
+  data/evals/cod_stress-20261217-181748.json data/evals/cod_stress-20261217-182004.json
+```
+
+For a new sweep, use an isolated copy of the stock COD agent, with recording enabled and live provider credentials. Run `VOICE_TEST_CONCURRENCY=1 python -m app.evals evals/stress/cod.yaml --voice --agent eval-cod-fast --runs 1 --min-pass-rate 1` and pass its report to the same checker. The checker also accepts non-overlapping batches for the same agent version and model. Raw audio and transcripts stay outside version control.
+
+### Earlier attempts
+
+- The first combined sweep passed 10/11 calls and 92/93 checks. The runner median was 1,074.8 ms, p95 was 2,290.8 ms and the stereo estimate was 1,119 ms. A 3,504.6 ms reply after an address change exceeded the 3,500 ms limit. The model had to select the same two tools again. The built-in order handler now waits briefly for a matching final transcript and Pipecat release before executing an already selected action. The first address retest passed at 3,108.3 ms for that turn.
+- The next sweep also passed 10/11. A reply interrupted a caller after they repeated an order dispute. The next interruption test passed after adding a continuation pause. A subsequent address test exposed an unrecognized readback acknowledgment and a 3,887.2 ms reply. Short readback affirmations now have the existing 2.1-second continuation window, which cancels when the caller continues. An acknowledgment alone cannot confirm the order.
+- Earlier voice report timestamps, in UTC on 17 December, were 171318, 171607, 171854, 172113, 172533, 172818, 173122, 173421, 173633 and 173919. The code changed during the investigation.
+- The next full sweep (174202, 174841, 175219, 175506) passed 10/11 with a runner median of 1,048 ms and simulated line median of 1,090 ms. The readback passed. A long bilingual thank-you led to speech in the pause before “Goodbye.” The continuation rule now allows for longer courtesy phrases while excluding questions, explicit decisions and complete sign-offs.
+- The five live text suites passed 32/32, then 31/32 twice. Both misses were the five-turn limit for the restaurant menu question. The template now explains what the kitchen must verify. The hangup guard accepts a complete thanks and decision to ask in person, while a follow-up question keeps the call open. The latest text run passed 32/32 with 162 checks. Its reports cover appointment booking (173336), COD (173516), support (173542), lead qualification (173645) and restaurant reservations (173711).
+- The readback and closing changes affect voice turn detection. The backend passed 679 tests with MongoDB required. All 38 mock API and WebRTC smoke checks, frontend lint, TypeScript and the production build passed.
+- All 13 live audio probes in `stress-20261217-174204.json` returned no errors or diagnostic issues. A deliberate interruption stopped playback in 622 ms and a stop command in 575 ms. A short acknowledgment did not interrupt speech. The wrong recipient heard a goodbye and the English-language request got an identity question in English.
+- The following sweep (175745, 180037, 180330, 180558) passed 93/93 checks but missed the latency goal. Its runner median was 1,432.3 ms and its line median was 1,510.7 ms. We then tried preparing the stock readout and two generic receipt clips ahead of playback.
+- A trial with concurrent synthesis was stopped because the audio for a hold message played in place of the readout. That trial is excluded. The spare synthesizer now prepares one request at a time and checks the returned word boundaries against the requested text before caching. An unverified clip falls back to live synthesis. The personalized readout stays in memory for that call only. Preparing these clips can increase Azure usage if a call ends before playback.

@@ -1,5 +1,7 @@
 # Voice agent evaluation · 15 December 2026
 
+For the latest results, see the [combined build verification](VOICE_LATENCY_2026-12-17.md#combined-build-verification), including the measured audible gaps, earlier failures and strict latency check.
+
 ## Scope
 
 Live Deepgram recognition, Azure synthesis and OpenAI conversation models were exercised through the Pipecat test transport. The synthetic caller hears the agent's transcript and speaks real-time PCM. All saved agents used local demo tools. No external phone numbers were dialed and no stored agent versions or suite definitions were changed. Three WebRTC smoke runs used separate temporary databases. There was no real carrier, handset, room echo or human panel.

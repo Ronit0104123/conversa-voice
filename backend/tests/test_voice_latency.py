@@ -50,3 +50,42 @@ def test_recording_estimate_includes_short_answers_and_ignores_agent_only_pauses
     path = tmp_path / "short.flac"
     sf.write(path, audio, 8000)
     assert recording_gaps(path) == [1000]
+
+
+def test_simulated_line_pairs_actual_sounds_across_pauses_and_keeps_unanswered_lines():
+    import numpy as np
+
+    from app.evals.voice.transport import LineTiming
+
+    timing = LineTiming()
+    sound = np.array([0, 1, -32768, 300, 0, 0], dtype="<i2").tobytes()
+    timing.begin(False)  # hello over the greeting
+    timing.sent(sound, 1000, 0.0)
+    timing.played(sound, 1000, 0.4)
+    assert timing.gaps_ms == []
+    timing.begin(True)
+    timing.sent(sound, 1000, 1.0)
+    timing.played(sound, 1000, 1.2)
+    timing.sent(sound, 1000, 2.0)  # caller resumed after an internal pause
+    timing.sent(bytes(40), 1000, 2.1)
+    timing.played(bytes(40), 2000, 2.2)
+    timing.played(sound, 2000, 3.0)  # 3.001 - 2.004 seconds
+    timing.played(sound, 2000, 3.2)
+    timing.begin(True)
+    timing.sent(sound, 1000, 4.0)
+    assert timing.gaps_ms == [997.0, None]
+
+
+def test_strict_line_target_requires_complete_audible_replies_and_both_medians():
+    merged = combine(suite(), [report("a", [800]), report("b", [900])])
+    a, b = merged.runs
+    assert meets_target(merged, 1300)  # legacy reports are still usable
+    assert not meets_target(merged, 1300, require_line=True)
+    a.line_gaps_ms, b.line_gaps_ms = [1100], [1500]
+    assert not meets_target(merged, 1300, require_line=True)
+    b.line_gaps_ms = [1200, None]
+    assert not meets_target(merged, 1300, require_line=True)
+    b.line_gaps_ms = [1200]
+    assert meets_target(merged, 1300, require_line=True)
+    b.agent_latencies_ms = [2000]
+    assert not meets_target(merged, 1300, require_line=True)
