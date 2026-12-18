@@ -249,7 +249,11 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
 
     async def trigger_user_turn_stopped(self, *, enable_user_speaking_frames: Optional[bool] = None):
         speculation, self._speculation = self._speculation, None
-        if speculation is not None and same_words(speculation.text, self._committed()):
+        committed = self._committed()
+        # Punctuation and order state can change how the final turn is handled
+        # even when its spoken words match the interim transcript.
+        if (speculation is not None and same_words(speculation.text, committed)
+                and not (self._veto and self._veto(committed))):
             self._settled("kept")
             # The reply is on its way: only write the turn to the context.
             await self.trigger_user_turn_finalized(

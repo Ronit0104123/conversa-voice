@@ -65,3 +65,82 @@ async def test_a_held_reply_that_wants_a_tool_tells_the_turn_strategy():
     finally:
         OpenAILLMService.run_function_calls = OpenAILLMService_run
     assert told == [True] and base.await_count == 2
+
+
+async def test_local_orders_require_the_matching_final_and_gate_release(monkeypatch):
+    import asyncio
+    from pipecat.frames.frames import (
+        EagerEndOfTurnCancelFrame, InterruptionFrame, UserStoppedSpeakingFrame,
+    )
+    from pipecat.processors.frame_processor import FrameProcessor
+    from pipecat.services.openai.llm import OpenAILLMService
+
+    run = AsyncMock()
+    monkeypatch.setattr(OpenAILLMService, "run_function_calls", run)
+    monkeypatch.setattr(FrameProcessor, "push_frame", AsyncMock())
+    llm = ToolAnnouncingLLMService(api_key="k")
+    llm.hold_local_orders = True
+    calls = [SimpleNamespace(function_name="update_order") for _ in range(2)]
+
+    async def choose():
+        llm._speculation_gate.begin_speculation(True)
+        task = asyncio.create_task(llm.run_function_calls(calls))
+        await asyncio.sleep(0)
+        assert llm._order_wait is not None
+        run.assert_not_awaited()
+        return task
+
+    for cancellation in (EagerEndOfTurnCancelFrame(), InterruptionFrame()):
+        task = await choose()
+        await llm.push_frame(cancellation)
+        await task
+        run.assert_not_awaited()
+    task = await choose()
+    llm.settle_order("redone")
+    await task
+    run.assert_not_awaited()
+    task = await choose()
+    llm.settle_order("kept")
+    await asyncio.sleep(0)
+    run.assert_not_awaited()
+    await llm.push_frame(UserStoppedSpeakingFrame())
+    await task
+    run.assert_awaited_once_with(calls)
+    assert not llm._speculation_gate.is_speculating and llm._order_wait is None
+
+
+async def test_unconfirmed_order_timeout_withdraws_without_executing(monkeypatch):
+    from pipecat.frames.frames import EagerEndOfTurnCancelFrame
+
+    llm = ToolAnnouncingLLMService(api_key="k")
+    llm.hold_local_orders = True
+    llm.ORDER_WAIT_SECS = 0.01
+    llm._speculation_gate.begin_speculation(True)
+    told = []
+    llm.on_speculation_withdrawn = lambda: told.append(True)
+    monkeypatch.setattr(llm, "broadcast_frame", AsyncMock())
+    await llm.run_function_calls([SimpleNamespace(function_name="update_order")])
+    llm.broadcast_frame.assert_awaited_once_with(EagerEndOfTurnCancelFrame)
+    assert told == [True] and llm._order_wait is None
+
+
+async def test_tool_completed_while_a_matched_stop_frame_is_in_transit(monkeypatch):
+    import asyncio
+    from pipecat.frames.frames import UserStoppedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameProcessor
+    from pipecat.services.openai.llm import OpenAILLMService
+
+    run = AsyncMock()
+    monkeypatch.setattr(OpenAILLMService, "run_function_calls", run)
+    monkeypatch.setattr(FrameProcessor, "push_frame", AsyncMock())
+    llm = ToolAnnouncingLLMService(api_key="k")
+    llm.hold_local_orders = True
+    calls = [SimpleNamespace(function_name="update_order")]
+    llm._speculation_gate.begin_speculation(True)
+    llm.settle_order("kept")
+    task = asyncio.create_task(llm.run_function_calls(calls))
+    await asyncio.sleep(0)
+    run.assert_not_awaited()
+    await llm.push_frame(UserStoppedSpeakingFrame())
+    await task
+    run.assert_awaited_once_with(calls)

@@ -267,9 +267,9 @@ floor; the rest overlaps it:
   speculation gate and released when the turn ends, if the committed final
   transcript has the same words (punctuation aside; matras count). A new final
   that differs withdraws it and starts another; so does the caller resuming.
-  A speculative reply that reaches a tool call is withdrawn by Pipecat, so
-  tools run only for a confirmed turn. Replies that `OrderTurnGuard` answers
-  without the LLM are never speculated. Calls store
+  Tools run only for confirmed turns. The order guard checks the provisional
+  and final transcripts for wrong recipients, incomplete details and routine
+  replies, even if the only change is a question mark. Calls store
   `metrics.speculations` (kept / redone / withdrawn). Each speculation is an
   extra LLM request: roughly one to two per caller turn.
 - **Smart Turn off the frame path.** Its 165–300 ms on two vCPUs no longer
@@ -300,15 +300,25 @@ floor; the rest overlaps it:
 - **Remembered clips.** `PreparedSynthesizer` (`app/agent/prepared_speech.py`)
   synthesizes fixed lines (fillers, hold and greeting lines) on a second Azure
   connection at call start, and remembers short reply openings (≤ 8 words)
-  after they are spoken. A remembered clip plays in ~10 ms instead of
-  190–440 ms; the audio is identical.
-- **Withdrawn tool speculations.** When Pipecat withdraws a speculative reply
-  that wanted a tool, the LLM tells the stop strategy directly
-  (`on_speculation_withdrawn`), so the confirmed turn always runs a fresh
-  inference. Without it the agent could stay silent.
+  after they are spoken. Stock orders can prepare a personalized readout
+  in call-local memory. Only a matching turn can request playback. Generic
+  local receipts still require a successful matching order action. The spare
+  synthesizer prepares one line at a time because Azure can start concurrent
+  requests out of order. A clip with missing audio or different word boundaries
+  is discarded and the live voice handles the request.
+- **Tool choices during a pause.** For the stock local order handler, a
+  proposed `update_order` can wait up to one second for a matching final
+  transcript and Pipecat to release the turn. A correction, interruption or
+  cancellation discards the pending choice. If the wait expires before the
+  turn ends, Pipecat withdraws the proposal as it does for other tools. The
+  LLM tells the stop strategy directly (`on_speculation_withdrawn`) so the
+  committed turn gets a fresh inference. Neither the order nor its receipt
+  can be issued during the wait.
 - **Hold line on the tool name.** `ToolAnnouncingLLMService` pushes
   `ToolStartingFrame` as soon as the model names a tool, so the filler starts
-  while the arguments stream (~170 ms earlier).
+  while the arguments stream (~170 ms earlier). The local order handler waits
+  for arguments before deciding whether a verified receipt can replace the
+  hold message.
 
 ## 7. Phone calls
 

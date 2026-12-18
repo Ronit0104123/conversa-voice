@@ -48,9 +48,9 @@ class Analyzer:
         pass
 
 
-async def strategy(analyzer=None, veto=None):
+async def strategy(analyzer=None, veto=None, *, strategy_type=SpeculativeSmartTurnStopStrategy):
     settled = []
-    s = SpeculativeSmartTurnStopStrategy(turn_analyzer=analyzer or Analyzer(), veto=veto, on_settled=settled.append)
+    s = strategy_type(turn_analyzer=analyzer or Analyzer(), veto=veto, on_settled=settled.append)
     await s.setup(SimpleNamespace(task_manager=TaskManager(loop=asyncio.get_running_loop()), audio_in_sample_rate=16000))
     s._stt_timeout = 5.0  # the fallback never decides these turns
     s.speculated, s.cancels, s.ends = [], [], []
@@ -303,3 +303,41 @@ async def test_speaking_again_cancels_the_finished_sentence_wait():
     await asyncio.sleep(0.1)
     await settle()
     assert s.ends == []
+
+
+async def test_final_veto_overrides_a_matching_speculation():
+    # A question can become a routine answer once the final punctuation arrives.
+    s = await strategy(veto=lambda text: text == "हाँ।")
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    await s.process_frame(interim("हाँ?"))
+    await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    await settle()
+    await s.process_frame(final("हाँ।"))
+    assert same_words("हाँ?", "हाँ।")
+    assert s.speculated == ["हाँ?", None]
+    assert s.ends == [False] and s.cancels == [1]
+    await s.cleanup()
+
+
+async def test_a_dictation_pause_does_not_release_a_matching_held_reply():
+    from app.agents.turns import OrderTurnStopStrategy
+
+    s = await strategy(strategy_type=OrderTurnStopStrategy)
+    try:
+        await s.process_frame(VADUserStartedSpeakingFrame())
+        await s.process_frame(final("नया address है"))
+        await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+        await settle()
+        assert s.speculated == ["नया address है"]
+        assert s._pending_stop is not None and not s.ends
+        await s.process_frame(VADUserStartedSpeakingFrame())
+        await settle()
+        assert s._pending_stop is None and not s.ends
+        assert s.settled == ["withdrawn"] and s.cancels == [1]
+        await s.process_frame(final("Green Park, Pune, PIN 411045"))
+        await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+        await settle()
+        assert s.ends == [True]
+        assert s.speculated[-1] == "नया address है Green Park, Pune, PIN 411045"
+    finally:
+        await s.cleanup()

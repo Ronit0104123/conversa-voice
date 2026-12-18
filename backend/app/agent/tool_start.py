@@ -13,10 +13,15 @@ so the caller hears nothing for a tool call that never runs.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from pipecat.frames.frames import DataFrame
+from pipecat.frames.frames import (
+    CancelFrame, DataFrame, EagerEndOfTurnCancelFrame, EndFrame, InterruptionFrame,
+    UserStartedSpeakingFrame, UserStoppedSpeakingFrame,
+)
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.openai.llm import OpenAILLMService
 
 
@@ -55,7 +60,49 @@ class ToolAnnouncingLLMService(OpenAILLMService):
     # call, so the turn strategy runs the committed turn instead of keeping it.
     on_speculation_withdrawn: Optional[Callable[[], None]] = None
 
+    # Only the built-in order handler opts in. A generated choice can finish
+    # just before the end of a dictation or courtesy pause. Wait for the same
+    # verdict as the held speech instead of immediately paying for a retry.
+    hold_local_orders = False
+    _order_wait: asyncio.Future[bool] | None = None
+    _order_matched = False
+    ORDER_WAIT_SECS = 1.0
+
+    def settle_order(self, verdict: str) -> None:
+        # The verdict can arrive just before the model finishes its arguments,
+        # while the corresponding UserStoppedSpeakingFrame is still in transit.
+        self._order_matched = verdict == "kept"
+        wait = self._order_wait
+        if not self._order_matched and wait is not None and not wait.done():
+            wait.set_result(False)
+
+    async def push_frame(self, frame, direction=FrameDirection.DOWNSTREAM):
+        wait = self._order_wait
+        if self.hold_local_orders and direction == FrameDirection.DOWNSTREAM and isinstance(
+            frame, (InterruptionFrame, EagerEndOfTurnCancelFrame, UserStartedSpeakingFrame, EndFrame, CancelFrame)
+        ):
+            self.settle_order("withdrawn")
+        await super().push_frame(frame, direction)
+        if direction == FrameDirection.DOWNSTREAM and isinstance(frame, UserStoppedSpeakingFrame):
+            # Both a matching final transcript and release by Pipecat are required.
+            if wait is not None and not wait.done():
+                wait.set_result(self._order_matched and not self._speculation_gate.is_speculating)
+            self._order_matched = False
+
     async def run_function_calls(self, function_calls):
+        if (function_calls and self.hold_local_orders and self._speculation_gate.is_speculating
+                and all(call.function_name == "update_order" for call in function_calls)):
+            self._order_wait = asyncio.get_running_loop().create_future()
+            try:
+                if not await asyncio.wait_for(self._order_wait, timeout=self.ORDER_WAIT_SECS):
+                    return
+            except TimeoutError:
+                # If still pending, use Pipecat's normal withdrawal path below.
+                if not self._speculation_gate.is_speculating:
+                    return
+            finally:
+                self._order_wait = None
+
         if function_calls and self._speculation_gate.is_speculating and self.on_speculation_withdrawn:
             self.on_speculation_withdrawn()
         await super().run_function_calls(function_calls)

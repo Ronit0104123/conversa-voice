@@ -30,6 +30,7 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -133,6 +134,7 @@ class TranscriptFilter(FrameProcessor):
         super().__init__(**kwargs)
         self._after_turn = False
         self._speech_detected = False
+        self._vad_stopped = False
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -142,13 +144,23 @@ class TranscriptFilter(FrameProcessor):
         if isinstance(frame, UserStoppedSpeakingFrame):
             self._after_turn = True
             self._speech_detected = False
+            self._vad_stopped = False
         elif isinstance(frame, VADUserStartedSpeakingFrame):
             self._after_turn = False
             self._speech_detected = True
+            self._vad_stopped = False
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._vad_stopped = self._speech_detected
         elif isinstance(frame, InterimTranscriptionFrame) and self._after_turn:
             return
         elif isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)) and is_noise_transcript(frame.text):
             # A spoken party size, time or address fragment can be just "4".
             if not (self._speech_detected and re.fullmatch(r"\s*\d{1,2}[.,!?।]?\s*", frame.text)):
                 return
+        # Deepgram may close the segment on its own just before receiving
+        # Finalize. When both endpoint detectors agree, let Smart Turn use
+        # the final text immediately instead of waiting for the STT timeout.
+        if (isinstance(frame, TranscriptionFrame) and self._vad_stopped
+                and getattr(frame.result, "is_final", False) and getattr(frame.result, "speech_final", False)):
+            frame.finalized = True
         await self.push_frame(frame, direction)

@@ -48,10 +48,10 @@ def build(memory, rate=8000):
     handlers = {kind: (lambda evt, kind=kind: heard.append((kind, evt))) for kind in ("synthesizing", "word", "completed")}
     synth = PreparedSynthesizer(live, spare, handlers, rate, memory=memory)
 
-    async def azure(result_id):
+    async def azure(result_id, text=None):
         spare.synthesis_started.fn(event(result_id))
         spare.synthesizing.fn(event(result_id, result_id.encode()))
-        spare.synthesis_word_boundary.fn(SimpleNamespace(result_id=result_id, text="जी", audio_offset=500))
+        spare.synthesis_word_boundary.fn(SimpleNamespace(result_id=result_id, text=text or spare.requests[-1], audio_offset=500))
         spare.synthesis_completed.fn(event(result_id))
         await settle()
 
@@ -90,7 +90,9 @@ async def test_an_unfinished_clip_is_not_played(speech):
 async def test_events_go_to_the_clip_they_belong_to(speech):
     speech.synth.prepare("first")
     speech.synth.prepare("second")
+    assert speech.spare.requests == ["first"]
     await speech.azure("1")
+    assert speech.spare.requests == ["first", "second"]
     await speech.azure("2")
     speech.synth.speak_ssml_async("second")
     assert speech.heard[0][1].result.audio_data == b"2"
@@ -154,3 +156,44 @@ async def test_only_a_replys_short_opening_is_remembered(speech, monkeypatch):
     for text, context in [("ठीक है,", "one"), ("आपका order कल आएगा।", "one"), (long_opening, "two")]:
         [_ async for _ in tts.run_tts(text, context)]
     assert prepared == ["ठीक है,"]
+
+
+async def test_private_readout_is_available_only_in_its_own_call():
+    memory = SpeechMemory()
+    first, second = build(memory), build(memory)
+    tts = service(first)
+    line = "Your order totals 150 rupees."
+    tts.keep_readout(line)
+    tts.prepare(line)
+    await first.azure("readout", line)
+    assert not first.heard
+    ssml = tts._construct_ssml(line)
+    second.synth.speak_ssml_async(ssml)
+    assert second.live.requests == [ssml] and not second.heard
+    first.synth.speak_ssml_async(ssml)
+    assert kinds(first) == ["synthesizing", "word", "completed"]
+    assert not first.live.requests
+
+
+async def test_wrong_words_never_enter_the_audio_cache(speech):
+    speech.synth.prepare("order confirmed")
+    speech.synth.prepare("order cancelled")
+    await speech.azure("1", "please hold")
+    await speech.azure("2", "order cancelled")
+    speech.synth.speak_ssml_async("order confirmed")
+    assert speech.live.requests == ["order confirmed"] and not speech.heard
+    speech.synth.speak_ssml_async("order cancelled")
+    assert speech.heard[0][1].result.audio_data == b"2"
+
+
+async def test_cancelled_preparation_starts_next_and_ignores_stale_completion(speech):
+    speech.synth.prepare("first")
+    speech.synth.prepare("second")
+    speech.spare.synthesis_started.fn(event("1"))
+    speech.spare.synthesis_canceled.fn(event("1"))
+    await settle()
+    assert speech.spare.requests == ["first", "second"]
+    speech.spare.synthesis_completed.fn(event("1"))
+    await speech.azure("2")
+    speech.synth.speak_ssml_async("second")
+    assert speech.heard[0][1].result.audio_data == b"2"

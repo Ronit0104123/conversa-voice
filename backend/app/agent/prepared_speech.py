@@ -14,6 +14,8 @@ rest behave as for a live request.
 from __future__ import annotations
 
 import asyncio
+import html
+import re
 from collections import OrderedDict, deque
 from types import SimpleNamespace
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
@@ -68,9 +70,14 @@ class PreparedSynthesizer:
     ) -> None:
         self.live, self._spare, self._handlers = live, spare, handlers
         self._rate, self._memory = sample_rate, memory
+        self._private: set[Key] = set()
+        self._call_memory = SpeechMemory()
         self._loop = loop or asyncio.get_running_loop()
-        self._asked: Deque[Key] = deque()  # requests Azure hasn't started on
-        self._making: Dict[str, Tuple[Key, Events]] = {}  # by Azure's result id
+        self._asked: Deque[Key] = deque()
+        self._active: Key | None = None
+        self._result_id: str | None = None
+        self._events: Events = []
+        self._closed = False
         self._playing = False  # the current request is a remembered clip
         spare.synthesis_started.connect(lambda evt: self._hop(self._started, evt.result.result_id))
         spare.synthesizing.connect(
@@ -82,21 +89,40 @@ class PreparedSynthesizer:
         spare.synthesis_completed.connect(
             lambda evt: self._hop_event(evt.result.result_id, "completed", result=SimpleNamespace(audio_duration=evt.result.audio_duration))
         )
-        spare.synthesis_canceled.connect(lambda evt: self._hop(self._making.pop, evt.result.result_id, None))
+        spare.synthesis_canceled.connect(lambda evt: self._hop(self._cancelled, evt.result.result_id))
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.live, name)
 
-    def prepare(self, ssml: str) -> None:
+    def _cache(self, key: Key) -> SpeechMemory:
+        return self._call_memory if key in self._private else self._memory
+
+    def prepare(self, ssml: str, *, private: bool = False) -> None:
         """Make a copy of `ssml`'s audio in the background, unless there is one."""
         key = (self._rate, ssml)
-        if self._memory.get(key) is not None or key in self._asked or any(k == key for k, _ in self._making.values()):
+        if private:
+            self._private.add(key)
+        if self._closed or self._cache(key).get(key) is not None or key in self._asked or key == self._active:
             return
         self._asked.append(key)
-        self._spare.speak_ssml_async(ssml)
+        self._start_next()
+
+    def _start_next(self) -> None:
+        # Azure can start concurrent requests out of submission order. Never
+        # infer a request's text by pairing two independently ordered queues.
+        while self._asked and self._active is None and not self._closed:
+            self._active = self._asked.popleft()
+            self._events = []
+            self._result_id = None
+            try:
+                self._spare.speak_ssml_async(self._active[1])
+            except Exception as exc:
+                logger.warning(f"Preparing audio failed: {type(exc).__name__}")
+                self._active = None
 
     def speak_ssml_async(self, ssml: str) -> Any:
-        events = self._memory.get((self._rate, ssml))
+        key = (self._rate, ssml)
+        events = self._cache(key).get(key)
         self._playing = events is not None
         if events is None:
             return self.live.speak_ssml_async(ssml)
@@ -111,6 +137,9 @@ class PreparedSynthesizer:
         return playing
 
     def close(self) -> None:
+        self._closed = True
+        self._asked.clear()
+        self._active = None
         try:
             self._spare.stop_speaking_async().get()
         except Exception as exc:
@@ -127,14 +156,28 @@ class PreparedSynthesizer:
         self._hop(self._event, result_id, kind, SimpleNamespace(**event))
 
     def _started(self, result_id: str) -> None:
-        if self._asked:  # Azure takes requests one at a time, in order
-            self._making[result_id] = (self._asked.popleft(), [])
+        if self._active is not None and self._result_id is None:
+            self._result_id = result_id
+
+    def _cancelled(self, result_id: str) -> None:
+        if self._active is not None and self._result_id in (None, result_id):
+            self._active = None
+            self._start_next()
 
     def _event(self, result_id: str, kind: str, event: Any) -> None:
-        if result_id not in self._making:
+        key = self._active
+        if key is None or result_id != self._result_id:
             return
-        key, events = self._making[result_id]
-        events.append((kind, event))
+        self._events.append((kind, event))
         if kind == "completed":
-            del self._making[result_id]
-            self._memory.put(key, events)
+            # Verify text from Azure's word boundaries independently of the
+            # callback order. A miss costs one live synthesis, never a wrong line.
+            expected = html.unescape(re.sub(r"<[^>]+>", "", key[1]))
+            actual = "".join(evt.text for name, evt in self._events if name == "word")
+            audio = any(evt.result.audio_data for name, evt in self._events if name == "synthesizing")
+            if audio and actual and "".join(expected.split()) == "".join(actual.split()):
+                self._cache(key).put(key, self._events)
+            else:
+                logger.debug("prepared speech: discarding unverified clip")
+            self._active = None
+            self._start_next()

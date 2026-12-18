@@ -101,10 +101,21 @@ def _calendar(config: AgentConfig, now: Optional[datetime], days: int = 14) -> s
     )
 
 
+def _prompt_variables(config: AgentConfig, overrides: Optional[Dict[str, str]], now: Optional[datetime]) -> Dict[str, str]:
+    values = call_variables(config, overrides, now)
+    if config.stay_on_task and values.get("order_id") and any(
+        tool.enabled and tool.name == "update_order" for tool in config.tools
+    ):
+        # Saved prompts may interpolate the full stored address. Keep it
+        # available to the order system, never to the greeting or the LLM.
+        values["address"] = "the delivery address on file"
+    return values
+
+
 def render_system_prompt(
     config: AgentConfig, overrides: Optional[Dict[str, str]] = None, now: Optional[datetime] = None
 ) -> str:
-    values = call_variables(config, overrides, now)
+    values = _prompt_variables(config, overrides, now)
     parts = [render_template(config.system_prompt, values).strip()]
     parts.append(PERSONA.get(voice_gender(config.tts.voice) or "", ""))
     if config.voice_style_rules:
@@ -118,27 +129,43 @@ def render_system_prompt(
     if tools or config.call.end_call_enabled:
         notes = [f"- {t.name}: {t.description or 'no description'}" for t in tools]
         if config.call.end_call_enabled:
-            notes.append("- end_call: hang up once the call's purpose is done and you've said goodbye, or the caller wants to go.")
+            if config.stay_on_task and any(t.name == "update_order" for t in tools):
+                # Match the runtime guard. Generating a farewell alongside
+                # an order write delays the result and forces another round.
+                notes.append(
+                    "- end_call: only after the caller signs off. Never combine end_call with update_order. "
+                    "Wait for the order result, tell the caller what happened, thank them and pause."
+                )
+            else:
+                notes.append("- end_call: hang up once the call's purpose is done and you've said goodbye, or the caller wants to go.")
         if config.stay_on_task and {t.name for t in tools} == {"check_availability", "book_appointment"}:
             parts.append(
                 "# Existing appointments\n"
                 "These tools can only create a new booking. A caller who already has an appointment "
                 "and asks to move or cancel it needs help with the existing booking. "
-                "Even if they give a new date, do not check slots or create a second appointment. "
+                "Even if they give a new date, do not check slots, offer a new booking or create a second appointment. "
                 "Follow the business instructions for contacting staff. Never claim a booking was changed."
             )
         if config.stay_on_task and any(t.name == "update_order" for t in tools):
             parts.append(
                 "# Order privacy and changes\n"
-                "Keep the address and order ID private unless the verified customer asks. "
-                "If the customer requests a new delivery day, a successful reschedule completes that request. "
+                "Never volunteer the order ID or the address. The stored address is private. "
+                "If asked about it, have the customer provide their desired delivery address. "
+                "Denying an order is different from denying identity. When someone says they never "
+                "ordered, first check that they are the named customer if unclear, without revealing "
+                "any details. If the customer confirms the dispute, cancel as not ordered. "
+                "If the caller accepts the scheduled day, use confirm even if they repeat the date "
+                "or say tomorrow instead of its weekday. Only reschedule to a different day. "
+                "A successful reschedule completes that request. "
                 "Do not follow it with a confirm action unless they explicitly change their decision. "
                 "Read a new address back and wait for confirmation before saving it. "
-                "If numbers are unclear, ask for the digits again."
+                "Repeat postal PIN digits individually. For an incomplete six-digit Indian postal PIN "
+                "or unclear street name, ask only for the missing or unclear part. Never guess digits "
+                "or ask for a payment PIN."
             )
         parts.append("# Tools\nCall a tool only when you have every required detail from the caller.\n" + "\n".join(notes))
     return "\n\n".join(p for p in parts if p)
 
 
 def render_first_message(config: AgentConfig, overrides: Optional[Dict[str, str]] = None, now: Optional[datetime] = None) -> str:
-    return render_template(config.first_message, call_variables(config, overrides, now)).strip()
+    return render_template(config.first_message, _prompt_variables(config, overrides, now)).strip()

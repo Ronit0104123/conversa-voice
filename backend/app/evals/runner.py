@@ -37,6 +37,7 @@ class RunResult:
     seconds: float
     error: Optional[str] = None
     call_id: Optional[str] = None  # voice tests: the saved call
+    line_gaps_ms: List[Optional[float]] = field(default_factory=list)  # scripted calls only
 
 
 @dataclass

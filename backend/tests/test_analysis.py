@@ -97,7 +97,8 @@ async def test_analyze_call(monkeypatch):
     seen: dict = {}
     monkeypatch.setattr(llm, "chat", _fake_chat('{"disposition": "confirmed", "language": "hinglish", "summary": "Confirmed."}', seen))
     result = await analyze_call(COD, TRANSCRIPT, {"order_id": "ZV1"})
-    assert result["outcome"] == "confirmed"
+    assert result["outcome"] == result["fields"]["disposition"] == "rescheduled"
+    assert result["fields"]["new_delivery_date"] == "2026-12-12"
     assert result["fields"]["language"] == "hinglish"
     assert result["model"] == "openai:gpt-4.1-mini" and result["latency_ms"] == 12.5
     assert seen["json_mode"] is True and seen["temperature"] == 0
@@ -116,4 +117,18 @@ async def test_analyze_call_survives_model_failure(monkeypatch):
         raise llm.LLMUnavailable("ollama returned HTTP 503")
 
     monkeypatch.setattr(llm, "chat", down)
-    assert await analyze_call(COD, TRANSCRIPT) is None
+    assert await analyze_call(COD, TRANSCRIPT[:4]) is None
+    result = await analyze_call(COD, TRANSCRIPT)
+    assert result["outcome"] == "rescheduled"
+    assert result["fields"]["new_delivery_date"] == "2026-12-12"
+    assert "model" not in result and result["summary"] is None
+
+
+async def test_last_success_wins_over_a_failed_retry(monkeypatch):
+    monkeypatch.setattr(llm, "chat", _fake_chat('{"disposition":"confirmed"}', {}))
+    def action(name, ok):
+        return {"role": "tool", "text": "update_order", "data": {
+            "tool": "update_order", "ok": ok, "arguments": {"action": name},
+        }}
+    result = await analyze_call(COD, [*TRANSCRIPT, action("cancel", True), action("confirm", False)])
+    assert result["outcome"] == result["fields"]["disposition"] == "cancelled"

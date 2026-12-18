@@ -38,6 +38,7 @@ from app.evals.voice.call import (
 from app.evals.voice.health import PAUSE, Spoken, health_checks, plain
 from app.evals.voice.speech import RATE, synthesize
 from app.evals.voice.suite import CONCURRENCY
+from app.evals.voice.transport import LineTiming
 
 PAUSE_SECS = 0.9  # a " | " in a caller line
 PICK_UP_SECS = 0.3  # an `opens_with` line starts this soon after the call connects
@@ -59,6 +60,8 @@ def _trim(pcm: bytes) -> bytes:
 class ScriptedCall(VoiceCall):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
+        self.timing = LineTiming()
+        self.transport.input().timing = self.transport.output().timing = self.timing
         self.spoken: List[Spoken] = []
         self.script = list(self.scenario.lines)
         self.connected_at: Optional[float] = None
@@ -80,7 +83,15 @@ class ScriptedCall(VoiceCall):
     async def _synthesize(self, line: str) -> bytes:
         parts = [p.strip() for p in line.split(PAUSE) if p.strip()]
         if len(parts) == 1:
-            return await self.speak(parts[0], self.voice)
+            pcm = await self.speak(parts[0], self.voice)
+            # Some voices append a second of zeros or faint quantization
+            # noise. Only trim the tail below both -66 dBFS and -60 dB
+            # relative to the clip peak. Retain 100 ms after the last sound.
+            samples = np.frombuffer(pcm, dtype="<i2")
+            levels = np.abs(samples.astype(np.int32))
+            floor = min(16, int(levels.max(initial=0)) // 1000)
+            sound = np.flatnonzero(levels > floor)
+            return samples[:sound[-1] + 1 + RATE // 10].tobytes() if len(sound) else pcm
         gap = bytes(int(RATE * PAUSE_SECS) * 2)
         clips = [_trim(await self.speak(p, self.voice)) for p in parts]
         return gap.join(clips)
@@ -99,6 +110,7 @@ class ScriptedCall(VoiceCall):
             return  # hung up before synthesis finished, nothing played
         line.start, began = _now(), time.monotonic()
         talking = output.quiet_for() < AUDIBLE_SECS
+        self.timing.begin(expect_heard)
         source.say(pcm)
         while source.speaking and not bot.done():
             await asyncio.sleep(POLL_SECS)
@@ -252,6 +264,7 @@ async def run_scripted_scenario(
         analysis=analysis,
         transcript=convo.transcript,
         agent_latencies_ms=latencies,
+        line_gaps_ms=call.timing.gaps_ms,
         seconds=round(time.perf_counter() - started, 1),
         error=convo.error,
         call_id=call.call_id,

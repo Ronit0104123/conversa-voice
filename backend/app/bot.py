@@ -52,12 +52,13 @@ from pipecat.transports.base_transport import BaseTransport, TransportParams
 from pipecat.transports.websocket.fastapi import FastAPIWebsocketParams
 from pipecat.workers.runner import WorkerRunner
 
-from app.agent.order_privacy import OrderTurnGuard, private_reply, protected_customer, unfinished_detail
+from app.agent.order_privacy import OrderTurnGuard, protected_customer
+from app.agent.order_replies import local_receipts, order_readout, stock_order
 from app.agent.post_call import after_call
 from app.agent.fillers import ToolFiller, fixed_lines
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
-from app.agent.tools import build_tools, mutual_goodbye, register_tools
+from app.agent.tools import build_tools, mutual_goodbye, order_tool_selector, register_tools
 from app.api.demo_tools.local import shared_transport
 from app.agents.prompting import call_variables, render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo
@@ -207,21 +208,38 @@ async def run_bot(
     context = LLMContext(tools=tools) if tools else LLMContext()
 
     customer = protected_customer(config, state.variables)
+    stock = not svc.llm_is_mock and stock_order(config)
+
+    if customer and stock and hasattr(svc.tts, "keep_readout") and (readout := order_readout(state.variables)):
+        svc.tts.keep_readout(readout)
+
+    guard = OrderTurnGuard(
+        customer, state, config.call.end_call_enabled, smart_turn=end_of_turn == "smart_turn",
+        greeting=first_message if stock else "",
+        select_tools=order_tool_selector(tools) if stock and tools and config.call.end_call_enabled else None,
+    ) if customer else None
 
     def answered_without_llm(text: str) -> bool:
-        """The order guard answers this turn itself: speculating a reply would
-        leave it nothing to answer if the speculation were confirmed."""
-        if not customer:
+        if guard is None:
             return False
-        messages = [*context.get_messages(), {"role": "user", "content": text}]
-        return private_reply(messages, customer) is not None or unfinished_detail(messages)
+        return guard.veto_speculation([*context.get_messages(), {"role": "user", "content": text}])
+
+    hold_orders = bool(guard and local_receipts(config) and hasattr(svc.llm, "settle_order"))
+    if hold_orders:
+        svc.llm.hold_local_orders = True
+
+    def on_speculation(verdict: str) -> None:
+        record.note_speculation(verdict)
+        if hold_orders:
+            svc.llm.settle_order(verdict)
 
     turn_strategies, mute_strategies, vad_params = build_turn_params(
         config.turn_taking,
         first_message=config.first_message_mode == "assistant_first",
+        order_call=bool(customer),
         on_judged=record.note_judged,  # the turn log's heard_until
         veto=answered_without_llm,
-        on_speculation=record.note_speculation,
+        on_speculation=on_speculation,
     )
     vad = EarlyPauseVAD(params=vad_params)
     for strategy in turn_strategies.stop or []:
@@ -252,7 +270,7 @@ async def run_bot(
             TypedInputLogger(state),
             AudioClock(record),  # the call's clock, as turn detection hears the caller
             user_aggregator,
-            *([OrderTurnGuard(customer, state, config.call.end_call_enabled)] if customer else []),
+            *([guard] if guard else []),
             svc.llm,
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.
             SpeechSanitizer(max_words=config.call.max_reply_words, one_question=config.call.one_question_per_turn),
@@ -356,6 +374,7 @@ async def run_bot(
             await hang_up(config.call.max_duration_message, "time_limit", "time_limit")
 
     cap_task = asyncio.create_task(duration_cap())
+    warmup = None
 
     # ── errors ────────────────────────────────────────────────────────────────
     @worker.event_handler("on_pipeline_error")
@@ -384,12 +403,15 @@ async def run_bot(
 
     @transport.event_handler("on_client_connected")
     async def on_client_connected(_transport, _client) -> None:
+        nonlocal warmup
         logger.info("call.connected", session_id=state.session_id, channel=state.channel, agent_id=agent.id)
         record.mark_stage("connected")
         asyncio.create_task(warm_pool())
         if config.first_message_mode != "assistant_first":
             return  # user_first: wait for the caller
         if first_message:
+            if warmup is None:
+                warmup = asyncio.create_task(svc.warm_llm())
             # Fixed first message: no LLM round trip, so the caller hears the agent at once.
             await worker.queue_frames([TTSSpeakFrame(first_message)])
         else:
@@ -408,6 +430,9 @@ async def run_bot(
         record.set_outcome("error")
     finally:
         cap_task.cancel()
+        if warmup is not None:
+            warmup.cancel()
+            await asyncio.gather(warmup, return_exceptions=True)
         if recorder is not None:
             recorder.finish()
         turn_log.close()

@@ -1,6 +1,5 @@
 """Scripted voice callers and the health checks every voice test call gets."""
 import asyncio
-import time
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -11,7 +10,7 @@ from app.agents.schema import AgentConfig
 from app.evals.checks import evaluate, relative_date
 from app.evals.scenarios import TEMPLATE_SUITES, Expectation, Scenario, load_suite
 from app.evals.simulator import Conversation, ToolCall
-from app.evals.voice import scripted
+from app.evals.voice import scripted, transport
 from app.evals.voice.health import Spoken, health_checks, heard_for, negated, plain
 from app.evals.voice.speech import RATE
 from app.llm import ChatResult
@@ -182,21 +181,25 @@ async def test_saying_a_line_notes_when_the_agent_talks_over_it(monkeypatch):
     call = scripted.ScriptedCall(agent, Scenario(id="s", caller="x"), chat_fn=None, speak=speak, caller_model=None)
     source, output = call.transport.input(), call.transport.output()
 
-    async def drain():  # the line plays out, and the agent starts talking 0.3 s in
-        await asyncio.sleep(0.3)
-        output.last_audio_at = time.monotonic()
-        for _ in range(6):
-            await asyncio.sleep(0.05)
-            output.last_audio_at = time.monotonic()
-        source._pending.clear()
+    # Advance the media clock on each poll. A loaded event loop can delay
+    # both a real-time playback task and the observer by hundreds of ms.
+    elapsed = 0.0
+    clock = SimpleNamespace(monotonic=lambda: 100 + elapsed)
 
-    bot = asyncio.ensure_future(asyncio.sleep(10))
-    player = asyncio.ensure_future(drain())
-    await call._say("हां", bot)
-    bot.cancel()
-    await player
+    async def advance(seconds):
+        nonlocal elapsed
+        elapsed = round(elapsed + seconds, 6)
+        if elapsed >= 0.3:
+            output.last_audio_at = clock.monotonic()
+        if elapsed >= 0.6:
+            source._pending.clear()
+
+    monkeypatch.setattr(scripted, "time", clock)
+    monkeypatch.setattr(transport, "time", clock)
+    monkeypatch.setattr(scripted, "asyncio", SimpleNamespace(sleep=advance))
+    await call._say("हां", asyncio.current_task())
     line = call.spoken[-1]
-    assert line.text == "हां" and line.agent_started_at is not None and 0.25 <= line.agent_started_at <= 0.45
+    assert line.text == "हां" and 0.3 <= line.agent_started_at <= 0.3 + scripted.POLL_SECS
 
 
 def test_negation_survives_apostrophes():
@@ -217,3 +220,28 @@ async def test_caller_cut_off_mid_word_is_not_omitted():
     assert call.spoken[0].truncated
     checks = health_checks(call.spoken, [], [], [], None)
     assert any(not c.passed and "before hangup" in c.name for c in checks)
+
+
+async def test_single_line_preserves_quiet_speech_and_only_removes_excess_digital_silence():
+    original = np.array([0, 2, 1, 0, -1] + [0] * RATE, dtype="<i2")
+
+    async def speak(text, voice):
+        return original.tobytes()
+
+    agent = SimpleNamespace(id="a", version=1, config=AgentConfig())
+    call = scripted.ScriptedCall(agent, Scenario(id="s", caller="x"), chat_fn=None, speak=speak, caller_model=None)
+    assert await call._speech("Hi") == original[:5 + RATE // 10].tobytes()
+
+
+async def test_noisy_synthetic_tail_keeps_internal_pauses_and_soft_final_syllables():
+    # Keep the quiet syllable after a long near-silent pause, even when
+    # the preceding sound is at the negative limit of signed 16-bit PCM.
+    speech = [-32768] + [3, -4] * RATE + [17, -18]
+    original = np.array(speech + [3, -4] * RATE + [-10, 10], dtype="<i2")
+
+    async def speak(text, voice):
+        return original.tobytes()
+
+    agent = SimpleNamespace(id="a", version=1, config=AgentConfig())
+    call = scripted.ScriptedCall(agent, Scenario(id="s", caller="x"), chat_fn=None, speak=speak, caller_model=None)
+    assert await call._speech("Hi") == original[:len(speech) + RATE // 10].tobytes()

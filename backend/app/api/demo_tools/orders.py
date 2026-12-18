@@ -66,7 +66,8 @@ def _validate(action: str, args: Dict[str, Any]) -> Dict[str, Any]:
 async def update_order(request: Request):
     body = await common.read_body(request)
     args = common.arguments_of(body)
-    assigned = common.call_variables(body).get("order_id", "").strip()
+    variables = common.call_variables(body)
+    assigned = variables.get("order_id", "").strip()
     requested = common.text(args, "order_id")
     if assigned and requested and assigned.casefold() != requested.casefold():
         return common.error("wrong_order", "Only the order from the call details can be updated.")
@@ -81,7 +82,30 @@ async def update_order(request: Request):
     if "error" in changes:
         return changes
 
+    if action == "reschedule":
+        # Demo orders are shared across simulated calls. Use this call's
+        # scheduled date unless the same caller has already changed it.
+        scheduled = variables.get("delivery_date", "").strip().casefold()
+        call_id = common.call_id(body)
+        previous = orders.get(order_id, {})
+        if call_id and call_id == previous.get("rescheduled_by"):
+            scheduled = previous["delivery_date"]
+        requested_day = common.parse_date(changes["delivery_date"])
+        same_day = scheduled == changes["delivery_date"]
+        if requested_day:
+            today = common.now().date()
+            same_day |= scheduled == "tomorrow" and requested_day == today + timedelta(days=1)
+            same_day |= scheduled == requested_day.strftime("%A").casefold() and requested_day < today + timedelta(days=7)
+        if same_day:
+            return common.error(
+                "unchanged_delivery_date",
+                "Delivery is already scheduled for that day. If the caller accepted it, use confirm. "
+                "Otherwise ask which different day they want.",
+            )
+
     order = orders.setdefault(order_id, {"order_id": order_id, "history": []})
+    if action == "reschedule":
+        order["rescheduled_by"] = call_id
     order.update(changes)
     order["status"] = STATUS_FOR_ACTION[action]
     order["history"].append({"action": action, "at": common.now().isoformat(), **changes})

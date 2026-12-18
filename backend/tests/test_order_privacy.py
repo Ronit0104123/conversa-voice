@@ -96,6 +96,7 @@ async def test_interruption_cancels_only_the_pending_model_request(monkeypatch):
     guard = OrderTurnGuard("Rahul", state, True)
     guard.push_frame = AsyncMock()
     ctx = LLMContext()
+    ctx.add_message({"role": "user", "content": "हाँ, बोलिए"})
     ctx.add_message({"role": "user", "content": "नया address है."})
     frame = LLMContextFrame(context=ctx)
     task = asyncio.create_task(guard.process_frame(frame, FrameDirection.DOWNSTREAM))
@@ -107,7 +108,7 @@ async def test_interruption_cancels_only_the_pending_model_request(monkeypatch):
     ctx.add_message({"role": "user", "content": "B two zero four, Green Park."})
     await guard.process_frame(frame, FrameDirection.DOWNSTREAM)
     guard.push_frame.assert_awaited_once_with(frame, FrameDirection.DOWNSTREAM)
-    assert len(ctx.get_messages()) == 2
+    assert len(ctx.get_messages()) == 3
 
 
 @pytest.mark.parametrize("text", [
@@ -131,3 +132,77 @@ def test_away_counts_only_while_answering_the_greeting():
     later = [greeting, {"role": "user", "content": "हाँ"}, {"role": "assistant", "content": "आपके order में…"}]
     for denial in ["मैं Rahul नहीं हूं", "मैं राहुल का भाई हूँ।", "Rahul is at work", "आपने गलत नंबर मिलाया है"]:
         assert private_reply([*later, {"role": "user", "content": denial}], "Rahul"), denial
+
+
+@pytest.mark.parametrize("text", ["गलत नंबर", "मैं राहुल नहीं हूँ", "She's at work."])
+def test_greeting_denials(text):
+    assert wrong_recipient(text, "Rahul")
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("PIN code is 110 0", True), ("पिन कोड है १२३", True),
+    ("PIN 110 001", False), ("flat 45", False),
+])
+def test_partial_pin(text, expected):
+    from app.agent.dictation import pause_for
+
+    assert bool(pause_for(text)) is expected
+
+
+def test_wrong_number_supersedes_incomplete_callback():
+    messages = [
+        {"role": "user", "content": "मैं राहुल नहीं हूं"},
+        {"role": "assistant", "content": "दोबारा कब"},
+        {"role": "user", "content": "गलत नंबर"},
+    ]
+    assert private_reply(messages, "Rahul") == ("धन्यवाद, अलविदा।", True)
+
+
+def test_address_is_not_proof_of_identity():
+    user = {"role": "user", "content": "मेरा नया पता है Green Park पुणे, PIN code चार एक एक शून्य चार पांच."}
+    assert private_reply([user], "Rahul") == ("क्या मेरी बात Rahul जी से हो रही है?", False)
+    assert private_reply([{"role": "user", "content": "हाँ"}, user], "Rahul") is None
+
+
+@pytest.mark.parametrize("line,question", [
+    ("Sorry, could we speak in English, please?", "Am I speaking with Rahul?"),
+    ("हिंदी में बोलिए", "क्या मेरी बात Rahul जी से हो रही है?"),
+])
+def test_language_requests_repeat_identity_question_before_order_details(line, question):
+    messages = [{"role": "user", "content": line}]
+    assert private_reply(messages, "Rahul") == (question, False)
+    messages.extend([{"role": "assistant", "content": question}, {"role": "user", "content": "Yes, this is Rahul."}])
+    assert private_reply(messages, "Rahul") is None
+
+
+@pytest.mark.parametrize("text,length", [
+    ("पिन कोड चार एक एक शून्य चार पाँच।", 6),
+    ("PIN code is double one zero", 3),
+    ("Pin code: ००१-२३४", 6),
+    ("एक मिनट, पता बदला है", None),
+])
+def test_spoken_pin_groups(text, length):
+    from app.agent.dictation import pin_length
+
+    assert pin_length(text) == length
+
+
+def test_repeated_negative_after_identity_question_closes_privately():
+    messages = [{"role": "user", "content": "No"}]
+    question, done = private_reply(messages, "Rahul")
+    assert not done
+    messages.extend([{"role": "assistant", "content": question}, {"role": "user", "content": "No."}])
+    assert private_reply(messages, "Rahul") == ("Thank you. Goodbye!", True)
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("चार,", "क्या मेरी बात Rahul जी से हो रही है?"),
+    ("मेरा number है नौ आठ सात छह पांच. नहीं, मैंने कहा नौ आठ सात छह चार.", "क्या मेरी बात Rahul जी से हो रही है?"),
+    ("My phone number is 98765, sorry I meant 98764.", "Am I speaking with Rahul?"),
+    ("five six seven", "Am I speaking with Rahul?"),
+])
+def test_number_before_identity_is_not_a_callback_request(line, expected):
+    user = {"role": "user", "content": line}
+    assert private_reply([user], "Rahul") == (expected, False)
+    assert private_reply([{"role": "user", "content": "Yes, this is Rahul."}, user], "Rahul") is None
+    assert private_reply([user, {"role": "user", "content": "wrong number"}], "Rahul")[1]

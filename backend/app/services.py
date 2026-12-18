@@ -15,6 +15,7 @@ recorded on the call (BuiltServices.record_stack).
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional, TypeVar
@@ -69,6 +70,20 @@ class BuiltServices:
     @property
     def llm_model(self) -> Optional[str]:
         return self.choices["llm"].model
+
+    async def warm_llm(self) -> None:
+        """Open the call's HTTP connection while the greeting plays.
+
+        A model metadata lookup carries no conversation and generates no
+        tokens. Restricted keys may disallow it, so never depend on it.
+        """
+        if self.llm_is_mock or self.llm_name != "openai" or not self.llm_model:
+            return
+        try:
+            async with asyncio.timeout(2.0):
+                await self.llm._client.models.retrieve(self.llm_model)
+        except Exception as exc:
+            logger.debug("llm.warmup_skipped", reason=type(exc).__name__)
 
     def record_stack(self) -> Dict[str, Any]:
         """Flat stack stored on the call row: {mode, stt, stt_model, llm, …}."""
@@ -133,6 +148,8 @@ def build_stt(provider: str, cfg: Dict[str, Any]) -> FrameProcessor:
     settings: Dict[str, Any] = dict(
         model=cfg.get("model") or "nova-3",
         language=cfg.get("language") or "hi",
+        numerals=True,
+        interim_results=True,
         punctuate=bool(cfg.get("punctuate", True)),
     )
     if cfg.get("keyterms"):
@@ -167,7 +184,13 @@ def build_llm(provider: str, cfg: Dict[str, Any], system_instruction: str) -> Fr
     )
     if cfg.get("temperature") is not None:
         settings["temperature"] = float(cfg["temperature"])
-    return ToolAnnouncingLLMService(api_key=_key(provider), settings=ToolAnnouncingLLMService.Settings(**settings))
+    # A slow tool selection can take 2.5–3 seconds to open. Restarting
+    # at 2.5 seconds can double that wait. Retry once on a longer stall
+    # and never after speech or tool arguments have started arriving.
+    return ToolAnnouncingLLMService(
+        api_key=_key(provider), settings=ToolAnnouncingLLMService.Settings(**settings),
+        retry_on_timeout=True, retry_timeout_secs=3.25,
+    )
 
 
 # ── TTS: Azure Neural ─────────────────────────────────────────────────────────

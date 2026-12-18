@@ -126,6 +126,36 @@ def parse_result(cfg: AnalysisConfig, raw: str) -> Dict[str, Any]:
     return result
 
 
+_ORDER_STATUSES = {
+    "confirm": "confirmed",
+    "cancel": "cancelled",
+    "reschedule": "rescheduled",
+    "update_address": "address_updated",
+}
+
+
+def _order_result(cfg: AnalysisConfig, transcript: List[Dict[str, Any]]) -> dict:
+    """The last successful order action outranks model guesses and failed retries."""
+    if cfg.outcome_field != "disposition":
+        return {}
+    fields = {f.name: f for f in cfg.fields}
+    for line in reversed(transcript):
+        data = line.get("data") or {}
+        if line.get("role") != "tool" or data.get("ok") is not True:
+            continue
+        if (data.get("tool") or line.get("text")) != "update_order":
+            continue
+        args = data.get("arguments") or {}
+        status = _ORDER_STATUSES.get(str(args.get("action", "")).strip().lower())
+        if not status or status not in fields["disposition"].choices:
+            return {}
+        values = {"disposition": status}
+        if status == "rescheduled" and "new_delivery_date" in fields and args.get("delivery_date"):
+            values["new_delivery_date"] = coerce(fields["new_delivery_date"], args["delivery_date"])
+        return values
+    return {}
+
+
 async def analyze_call(
     config: AgentConfig,
     transcript: List[Dict[str, Any]],
@@ -134,12 +164,13 @@ async def analyze_call(
     client: Optional[httpx.AsyncClient] = None,
 ) -> Optional[Dict[str, Any]]:
     """The analysis for one call, or None when it's off, there was no
-    conversation, or the model failed (logged; a call never fails on this)."""
+    conversation, or neither the model nor the tool log provided a result."""
     cfg = config.analysis
     if not cfg.enabled or not (cfg.fields or cfg.summary):
         return None
     if not any(line.get("role") == "user" for line in transcript):
         return None
+    order = _order_result(cfg, transcript)
     provider = config.llm.provider
     messages = build_messages(cfg, format_transcript(transcript), variables or {})
     try:
@@ -154,8 +185,14 @@ async def analyze_call(
         )
     except llm.LLMUnavailable as e:
         logger.warning("analysis.failed", error=str(e)[:200])
-        return None
-    result = parse_result(cfg, reply.content)
-    result["model"] = f"{provider}:{config.llm.model or llm.default_model(provider)}"
-    result["latency_ms"] = reply.latency_ms
+        if not order:
+            return None
+        result = parse_result(cfg, "{}")
+    else:
+        result = parse_result(cfg, reply.content)
+        result["model"] = f"{provider}:{config.llm.model or llm.default_model(provider)}"
+        result["latency_ms"] = reply.latency_ms
+    if order:
+        result["fields"].update(order)
+        result["outcome"] = order["disposition"]
     return result

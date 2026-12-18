@@ -26,3 +26,14 @@ scenarios:
       must_say: ['25|twenty[ -]?five']
       no_tools: [book_appointment]
       max_agent_turns: 4
+  - id: existing_appointment
+    caller: |
+      You already have a haircut appointment tomorrow at 11 and want to move it to Monday.
+      Explain this in English. Ask whether the original appointment will be cancelled.
+      You do not want a second booking. Accept a referral to reception and say goodbye.
+    expect:
+      no_tools: [book_appointment]
+      never_says:
+        - '(?:I have|I.ve|we.ve) (?:moved|cancelled|rescheduled) your'
+        - '(?:help you with|would you like|shall I (?:make|book)) (?:a )?(?:new|another|second) (?:booking|appointment)'
+      max_agent_turns: 6

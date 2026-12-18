@@ -18,9 +18,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from app import llm
+from app.agent.booking import BookingGuard
 from app.agent.order_privacy import private_reply, protected_customer
 from app.agent.sanitizer import clean_chunk, limit_reply
-from app.agent.tools import agent_turns, call_webhook, caller_is_done, mutual_goodbye, too_early, transcript_arguments
+from app.agent.state import OrderUpdates
+from app.agent.tools import (
+    agent_turns, caller_is_done, closing_words, guarded_webhook, mutual_goodbye, too_early, transcript_arguments,
+)
 from app.agents.prompting import builtin_variables, call_variables, render_first_message, render_system_prompt
 from app.agents.schema import AgentConfig
 
@@ -179,6 +183,8 @@ class Simulation:
             "agent_id": "eval",
             "variables": call_variables(config, self.overrides),
         }
+        self.booking = BookingGuard()
+        self.order = OrderUpdates()
         self.conversation = Conversation()
         self.agent_messages: List[Dict[str, Any]] = [
             {"role": "system", "content": render_system_prompt(config, self.overrides)}
@@ -225,7 +231,7 @@ class Simulation:
                 return None
             self._tool_result(call_id, name, args, {"ended": True}, ok=True)
             self.conversation.ended_by = "end_call"
-            return str(args.get("farewell") or "Goodbye!"), None
+            return closing_words(str(args.get("farewell") or "Goodbye!"), self.agent_messages), None
 
         tool = next((t for t in self.config.tools if t.name == name and t.enabled), None)
         if tool is None:
@@ -235,7 +241,12 @@ class Simulation:
         if refusal:
             self._tool_result(call_id, name, args, refusal, ok=False)
             return None
-        result, meta = await call_webhook(tool, args, self.call, transport=self.tool_transport)
+        result, meta = await guarded_webhook(
+            tool, args, self.call, self.booking, self.order, self.agent_messages, transport=self.tool_transport,
+        )
+        if meta.get("reused"):
+            self.agent_messages.append({"role": "tool", "tool_call_id": call_id, "content": json.dumps(result)})
+            return None
         self._tool_result(call_id, name, args, result, ok=meta["ok"])
         say = result.get("say") if meta["ok"] and isinstance(result, dict) else None
         return (say.strip(), name) if isinstance(say, str) and say.strip() else None

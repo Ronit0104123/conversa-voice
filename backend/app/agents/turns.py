@@ -17,22 +17,20 @@ Interruptions (barge-in):
   - interruptions_enabled=False: the caller's speech still starts a turn (it is
     heard and answered) but never cuts the agent off.
   - interruption_min_words >= 2: while the agent is talking, the caller must
-    say that many words before it stops, except explicit stop commands. When the
-    agent is silent, speech (VAD) starts a turn, as with no threshold.
+    say that many words before it stops, except explicit stop commands and
+    sustained, untranscribed order-call speech at the two-word setting. When the
+    agent is silent, the start of speech can open a turn before ASR finishes.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Callable, List, Optional, Tuple
 
 from pipecat.audio.vad.vad_analyzer import VADParams
 from pipecat.frames.frames import (
-    BotStartedSpeakingFrame,
-    ErrorFrame,
-    Frame,
-    InterimTranscriptionFrame,
-    TranscriptionFrame,
-    VADUserStartedSpeakingFrame,
+    BotStartedSpeakingFrame, BotStoppedSpeakingFrame, ErrorFrame, Frame, InputAudioRawFrame,
+    InterimTranscriptionFrame, TranscriptionFrame, VADUserStartedSpeakingFrame, VADUserStoppedSpeakingFrame,
 )
 from pipecat.turns.types import ProcessFrameResult
 from pipecat.turns.user_mute import (
@@ -49,6 +47,8 @@ from pipecat.turns.user_start import (
 from pipecat.turns.user_stop import BaseUserTurnStopStrategy, SpeechTimeoutUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
+from app.agent.dictation import complete_readback_confirmation, dictated_address, pause_for
+from app.agent.order_replies import complete_order_phrase, normalize, unfinished_thanks
 from app.agents.schema import TurnTakingConfig
 from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto
 
@@ -72,29 +72,52 @@ class InterruptibleMinWords(MinWordsUserTurnStartStrategy):
     Check before delegating so an initial "रुकिए" survives that reset.
     """
 
-    STOP_WORDS = frozenset({"stop", "wait", "रुकिए", "रुकिये", "रुको", "रुकें", "ठहरिए", "ruko", "rukiye"})
+    UNTRANSCRIBED_OVERLAP_SECS = 0.42
+    STOP_WORDS = frozenset({
+        "stop", "wait", "pause", "रुकिए", "रुकिये", "रुको", "रुकें", "ठहरिए",
+        "ruko", "rukiye", "ruk", "रुक", "रुकना", "ठहरो", "बस",
+    })
+
+    def __init__(self, *, order_call: bool = False, **kwargs):
+        super().__init__(**kwargs)
+        self._order_call = order_call
+        self._overlap_secs: float | None = None
 
     async def process_frame(self, frame: Frame) -> ProcessFrameResult:
-        if isinstance(frame, VADUserStartedSpeakingFrame) and not self._bot_speaking:
-            # Nothing to talk over while the agent is silent (or still working
-            # on its reply): speech starts the turn, as without a threshold,
-            # so a caller who goes on after a pause cancels the pending reply.
-            # Waiting for a transcript (Deepgram interims come about once a
-            # second) let a fast reply start over them.
-            await self.trigger_user_turn_started()
-            return ProcessFrameResult.STOP
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            if not self._bot_speaking:
+                # Start before interim/final transcripts arrive together. An
+                # interruption on the interim can otherwise flush the final.
+                await self.trigger_user_turn_started()
+                return ProcessFrameResult.STOP
+            if self._order_call and self._min_words == 2:
+                self._overlap_secs = frame.start_secs
+        elif isinstance(frame, (VADUserStoppedSpeakingFrame, BotStoppedSpeakingFrame)):
+            self._overlap_secs = None
+        elif isinstance(frame, InputAudioRawFrame) and self._overlap_secs is not None:
+            # A sustained cut-in during a long order readout can precede
+            # the first ASR result by over a second. Respect a recognized
+            # backchannel and stricter agent word thresholds.
+            self._overlap_secs += len(frame.audio) / (2 * frame.sample_rate * frame.num_channels)
+            if self._overlap_secs >= self.UNTRANSCRIBED_OVERLAP_SECS:
+                self._overlap_secs = None
+                await self.trigger_user_turn_started()
+                return ProcessFrameResult.STOP
         if isinstance(frame, (TranscriptionFrame, InterimTranscriptionFrame)):
-            if frame.text.strip(" \t\r\n,.!?।").casefold() in self.STOP_WORDS:
+            self._overlap_secs = None
+            words = frame.text.casefold().split()
+            if words and words[0].strip(",.!?।") in self.STOP_WORDS:
                 await self.trigger_user_turn_started()
                 return ProcessFrameResult.STOP
         return await super().process_frame(frame)
 
 
-def _start_strategies(cfg: TurnTakingConfig) -> List[BaseUserTurnStartStrategy]:
+def _start_strategies(cfg: TurnTakingConfig, *, order_call: bool = False) -> List[BaseUserTurnStartStrategy]:
     interrupt = cfg.interruptions_enabled
     if n := _min_words(cfg):
-        strategy = InterruptibleMinWords if interrupt else MinWordsUserTurnStartStrategy
-        return [strategy(min_words=n, enable_interruptions=interrupt)]
+        if interrupt:
+            return [InterruptibleMinWords(min_words=n, order_call=order_call)]
+        return [MinWordsUserTurnStartStrategy(min_words=n, enable_interruptions=False)]
     return [
         VADUserTurnStartStrategy(enable_interruptions=interrupt),
         TranscriptionUserTurnStartStrategy(enable_interruptions=interrupt),
@@ -104,12 +127,97 @@ def _start_strategies(cfg: TurnTakingConfig) -> List[BaseUserTurnStartStrategy]:
 OnJudged = Callable[[float], None]
 
 
+class OrderTurnStopStrategy(SpeculativeSmartTurnStopStrategy):
+    """Keep ASR segments together while a caller dictates an address."""
+
+    def __init__(self, *, auto: bool = False, **kwargs):
+        super().__init__(**kwargs)
+        self._auto = auto
+        self._parts: list[str] = []
+        self._after_address = False
+        self._silence_start: float | None = None
+        self._pending_stop: asyncio.Task | None = None
+
+    def _cancel_stop(self):
+        if self._pending_stop is not None:
+            self._pending_stop.cancel()
+            self._pending_stop = None
+
+    async def process_frame(self, frame: Frame):
+        if isinstance(frame, (VADUserStartedSpeakingFrame, TranscriptionFrame)):
+            self._cancel_stop()
+        if isinstance(frame, VADUserStartedSpeakingFrame):
+            self._silence_start = None
+        elif isinstance(frame, VADUserStoppedSpeakingFrame):
+            self._silence_start = time.monotonic() - frame.stop_secs
+        elif isinstance(frame, TranscriptionFrame):
+            self._parts.append(frame.text)
+            # Even a one-syllable answer can arrive without a VAD event.
+            # Count the fallback timer already spent waiting after the latest
+            # transcript. Never infer a boundary for latency measurements.
+            if self._auto and not self._vad_stopped and not self._vad_user_speaking:
+                self._silence_start = time.monotonic()
+        return await super().process_frame(frame)
+
+    async def _maybe_trigger_user_turn_stopped(self):
+        # Smart Turn sometimes calls the combined readback + confirmation
+        # incomplete. Only use this hint after VAD silence and the full STT
+        # wait, with a final transcript and no newer interim or resumed speech.
+        if (self._auto and self._timeout_expired and self._vad_stopped
+                and not self._vad_user_speaking and self._transcript_finalized):
+            text = " ".join(self._parts)
+            if self._after_address:
+                if complete_readback_confirmation(text):
+                    self._turn_complete = True
+            elif complete_order_phrase(text):
+                self._turn_complete = True
+        await super()._maybe_trigger_user_turn_stopped()
+
+    async def trigger_user_turn_stopped(self, *, enable_user_speaking_frames=None):
+        if self._pending_stop is not None:
+            return
+        stop = super().trigger_user_turn_stopped
+        quiet = time.monotonic() - self._silence_start if self._silence_start is not None else 0.0
+        text = " ".join(self._parts)
+        delay = pause_for(text, segments=len(self._parts), quiet=quiet, after_address=self._after_address)
+        if self._auto and normalize(text) == "ठीक है":
+            # Direct goodbyes have no model delay to absorb a short breath.
+            # New speech cancels this pending stop just like an address pause.
+            delay = max(delay, 1.05 - quiet)
+        if self._auto and unfinished_thanks(text):
+            delay = max(delay, 1.5 - quiet)
+        if not delay:
+            await stop(enable_user_speaking_frames=enable_user_speaking_frames)
+            return
+
+        async def finish():
+            await asyncio.sleep(delay)
+            self._pending_stop = None
+            await stop(enable_user_speaking_frames=enable_user_speaking_frames)
+
+        # Do not sleep on the audio processing path. Continued speech must
+        # be able to cancel the pending end before inference starts.
+        self._pending_stop = self.task_manager.create_task(finish(), "order_dictation_pause")
+
+    async def handle_user_turn_stopped(self):
+        self._cancel_stop()
+        self._after_address = dictated_address(" ".join(self._parts))
+        self._silence_start = None
+        self._parts.clear()
+        await super().handle_user_turn_stopped()
+
+    async def cleanup(self):
+        self._cancel_stop()
+        await super().cleanup()
+
+
 def _stop_strategies(
     mode: str,
     cfg: TurnTakingConfig,
     on_judged: Optional[OnJudged] = None,
     veto: Optional[Veto] = None,
     on_speculation: Optional[OnSettled] = None,
+    order_call: bool = False,
 ) -> List[BaseUserTurnStopStrategy]:
     if mode == "silence":
         return [SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=cfg.silence_timeout_secs)]
@@ -123,6 +231,10 @@ def _stop_strategies(
         params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
         on_judged=on_judged,
     )
+    if order_call:
+        return [OrderTurnStopStrategy(
+            turn_analyzer=analyzer, auto=cfg.end_of_turn == "auto", veto=veto, on_settled=on_speculation,
+        )]
     return [SpeculativeSmartTurnStopStrategy(turn_analyzer=analyzer, veto=veto, on_settled=on_speculation)]
 
 
@@ -131,9 +243,10 @@ def _turn_strategies(
     on_judged: Optional[OnJudged] = None,
     veto: Optional[Veto] = None,
     on_speculation: Optional[OnSettled] = None,
+    order_call: bool = False,
 ) -> UserTurnStrategies:
-    stop = _stop_strategies(effective_end_of_turn(cfg), cfg, on_judged, veto, on_speculation)
-    return UserTurnStrategies(start=_start_strategies(cfg), stop=stop)
+    stop = _stop_strategies(effective_end_of_turn(cfg), cfg, on_judged, veto, on_speculation, order_call=order_call)
+    return UserTurnStrategies(start=_start_strategies(cfg, order_call=order_call), stop=stop)
 
 
 class MuteUntilGreetingPlays(BaseUserMuteStrategy):
@@ -182,6 +295,7 @@ def build_turn_params(
     on_judged: Optional[OnJudged] = None,
     veto: Optional[Veto] = None,
     on_speculation: Optional[OnSettled] = None,
+    order_call: bool = False,
 ) -> TurnParams:
     """(user turn strategies, user mute strategies, VAD params) for one call.
 
@@ -194,4 +308,4 @@ def build_turn_params(
     recommendation can't silently override the agent's settings.
     """
     vad = VADParams(confidence=cfg.vad_confidence, start_secs=cfg.vad_start_secs, stop_secs=cfg.vad_stop_secs)
-    return _turn_strategies(cfg, on_judged, veto, on_speculation), _mute_strategies(cfg, first_message), vad
+    return _turn_strategies(cfg, on_judged, veto, on_speculation, order_call=order_call), _mute_strategies(cfg, first_message), vad
