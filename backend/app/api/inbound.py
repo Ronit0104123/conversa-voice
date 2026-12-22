@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from twilio.request_validator import RequestValidator
 from twilio.twiml.voice_response import VoiceResponse
 
-from app.agents.repo import AgentRepo
+from app.agents.repo import AgentRecord, AgentRepo
 from app.api.auth import require_admin
 from app.config import stack_summary
 from app.core.store import init_db
@@ -29,6 +29,14 @@ def _settings():
 
 def _digits(number: str) -> str:
     return re.sub(r"[^0-9]", "", number)
+
+
+async def inbound_agent(number: str) -> AgentRecord | None:
+    """Check the full dialed number at both webhook and stream connection."""
+    agent = await AgentRepo.by_phone_number(number)
+    if agent and any(_digits(n) == _digits(number) for n in agent.phone_numbers):
+        return agent
+    return None
 
 
 @router.get("/api/twilio/setup", dependencies=[Depends(require_admin)])
@@ -86,10 +94,9 @@ async def voice(request: Request):
         raise HTTPException(403, "Invalid Twilio request")
     to, caller, call_id = (str(form.get(k, "")) for k in ("To", "From", "CallSid"))
     await init_db()
-    agent = await AgentRepo.by_phone_number(to)
+    agent = await inbound_agent(to)
     xml = VoiceResponse()
-    # The legacy index uses ten digits. Require the full country code too.
-    if not call_id or not agent or not any(_digits(n) == _digits(to) for n in agent.phone_numbers):
+    if not call_id or not agent:
         xml.reject()
     else:
         ticket = secrets.token_urlsafe(32)

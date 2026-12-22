@@ -37,6 +37,18 @@ async def dial(client, **overrides):
     return ElementTree.fromstring(response.text)
 
 
+def stream_socket(params, call_id=FORM["CallSid"]):
+    async def messages():
+        yield json.dumps({"event": "connected"})
+        yield json.dumps({"event": "start", "start": {
+            "streamSid": "MZ123", "callSid": call_id, "customParameters": params,
+        }})
+
+    ws = AsyncMock()
+    ws.iter_text = messages
+    return ws
+
+
 async def test_inbound(client, monkeypatch):
     assert (await client.post(inbound.PATH, data=FORM)).status_code == 403
     agent = await AgentRepo.create("Support", phone_numbers=["+1 415 555 0182"])
@@ -47,14 +59,7 @@ async def test_inbound(client, monkeypatch):
     assert params["to_number"] == FORM["To"]
     assert params["from_number"] == FORM["From"]
 
-    async def messages():
-        yield json.dumps({"event": "connected"})
-        yield json.dumps({"event": "start", "start": {
-            "streamSid": "MZ123", "callSid": FORM["CallSid"], "customParameters": params,
-        }})
-
-    ws = AsyncMock()
-    ws.iter_text = messages
+    ws = stream_socket(params)
     run = AsyncMock()
     monkeypatch.setattr(bot, "run_bot", run)
     await bot.bot(WebSocketRunnerArguments(websocket=ws))
@@ -91,3 +96,39 @@ async def test_check_owned_number(client, monkeypatch):
     assert (await client.post(path)).json() == {"+1 415 555 0186": "Webhook matches"}
     row["voice_method"] = "GET"
     assert "Check" in (await client.post(path)).json()["+1 415 555 0186"]
+
+
+@pytest.mark.parametrize("suffix, change", enumerate(["reassign", "country", "archive", "caller", "sid", "missing_ticket"]))
+async def test_stream_binding(client, monkeypatch, suffix, change):
+    number = f"+1415555019{suffix}"
+    agent = await AgentRepo.create("Original", phone_numbers=[number])
+    xml = await dial(client, To=number)
+    params = {p.get("name"): p.get("value") for p in xml.findall(".//Parameter")}
+    if change == "reassign":
+        await AgentRepo.update(agent.id, phone_numbers=[])
+        await AgentRepo.create("Replacement", phone_numbers=[number])
+    elif change == "country":
+        await AgentRepo.update(agent.id, phone_numbers=["+44" + number[2:]])
+    elif change == "archive":
+        await AgentRepo.update(agent.id, archived=True)
+    elif change == "caller":
+        params["from_number"] = "+14155550189"
+    elif change == "missing_ticket":
+        del params["ticket"]
+
+    ws = stream_socket(params, "CA456" if change == "sid" else FORM["CallSid"])
+    run = AsyncMock()
+    monkeypatch.setattr(bot, "run_bot", run)
+    await bot.bot(WebSocketRunnerArguments(websocket=ws))
+    run.assert_not_awaited()
+    ws.close.assert_awaited_once_with(code=1008)
+
+
+async def test_missing_settings_and_wrong_account(client, monkeypatch):
+    other = dict(FORM, AccountSid="AC-other")
+    signature = RequestValidator("secret").compute_signature("https://voice.example.org" + inbound.PATH, other)
+    r = await client.post(inbound.PATH, data=other, headers={"X-Twilio-Signature": signature})
+    assert r.status_code == 403
+    monkeypatch.delenv("TWILIO_AUTH_TOKEN")
+    assert (await client.post(inbound.PATH, data=FORM)).status_code == 503
+    assert (await client.post("/api/twilio/check?agent_id=demo")).status_code == 503

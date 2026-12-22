@@ -67,7 +67,7 @@ from app.agents.turns import build_turn_params, effective_end_of_turn
 from app.agents.early_pause import EarlyPauseVAD
 from app.agents.speculation import SpeculativeSmartTurnStopStrategy
 from app.config import get_app_config
-from app.api.inbound import claim_stream
+from app.api.inbound import claim_stream, inbound_agent
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
 from app.recording.recorder import CallRecorder
@@ -143,7 +143,7 @@ async def resolve_agent(
     """(agent, None) for a call that may proceed, or (None, reason) to refuse it."""
     try:
         if channel == "phone":
-            agent = (await AgentRepo.by_phone_number(to_number)) if to_number else None
+            agent = await inbound_agent(to_number) if to_number else None
         else:
             agent_id = body.get("agent_id")
             agent_id = agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else DEMO_AGENT_ID
