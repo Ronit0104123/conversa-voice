@@ -212,7 +212,8 @@ Set these in `.env` at the repo root.
 | `AZURE_SPEECH_REGION` | Region of the Azure Speech resource (default `centralindia`). |
 | `PUBLIC_API_URL` | Public URL of the backend (default `http://localhost:7860`). Used for the demo tool URLs in templates. |
 | `VOICE_TEST_CONCURRENCY` | Voice test calls run at once (default 2). Set `1` on a small machine. |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Inbound phone calls: lets `end_call` hang up a Twilio call. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | Verify inbound calls, check routing and hang up calls. |
+| `TWILIO_PUBLIC_HOST` | Public backend hostname for [inbound calls](docs/ARCHITECTURE.md#7-phone-calls). |
 | `NEXT_PUBLIC_API_URL` | In `frontend/.env.local`, when the backend isn't on `http://localhost:7860`. |
 
 The stack (models, language and the default voice) lives in

@@ -32,7 +32,7 @@ check-keys:
 # Real phone number via Twilio (see docs/ARCHITECTURE.md → Phone calls)
 phone:
 	@test -n "$(HOST)" || (echo "usage: make phone HOST=your-subdomain.ngrok.app" && exit 1)
-	cd backend && uv run python -m app.server -t twilio -x $(HOST)
+	cd backend && TWILIO_PUBLIC_HOST=$(HOST) uv run python -m app.server
 
 test:
 	cd backend && uv run pytest -q

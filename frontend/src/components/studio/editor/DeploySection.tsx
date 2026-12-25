@@ -11,6 +11,92 @@ import { buttonClass, ErrorNote, Field, IconButton, KeyValueEditor, Modal, Skele
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
 
 const PHONE = /^\+?[0-9][0-9\s\-().]{6,}$/;
+type PhoneSetup = { webhook: string | null; credentials: boolean; live: boolean };
+
+function InboundSetup({ agentId, numbers, dirty }: { agentId: string; numbers: string[]; dirty: boolean }) {
+  const { readOnly, handleError } = useStudio();
+  const [setup, setSetup] = useState<PhoneSetup>();
+  const [checks, setChecks] = useState<Record<string, string>>({});
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState("");
+
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    api<PhoneSetup>("/api/twilio/setup")
+      .then((data) => { if (active) setSetup(data); })
+      .catch((e) => { if (active) setError(handleError(e)); });
+    return () => { active = false; };
+  }, [readOnly, handleError]);
+
+  if (readOnly) return null;
+  const check = async () => {
+    setChecking(true);
+    setError("");
+    setChecks({});
+    try {
+      setChecks(await api<Record<string, string>>(`/api/twilio/check?agent_id=${encodeURIComponent(agentId)}`, { method: "POST" }));
+    } catch (e) {
+      setError(handleError(e));
+    } finally {
+      setChecking(false);
+    }
+  };
+  const copy = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(label);
+      setTimeout(() => setCopied(""), 1800);
+    } catch {
+      setError("Clipboard unavailable. Select the text to copy it manually.");
+    }
+  };
+
+  return (
+    <div className="space-y-3 border-t border-line-2 pt-3 text-[13px] text-ink-2">
+      {setup && (
+        <>
+          {setup.webhook ? (
+            <>
+              <p>In Twilio, open each number’s Voice settings. Set “A call comes in” to Webhook, choose HTTP POST and save this URL.</p>
+              <div className="flex items-center gap-2 rounded-lg bg-wash p-2">
+                <code className="min-w-0 flex-1 break-all">{setup.webhook}</code>
+                <button type="button" className={buttonClass.ghost} onClick={() => copy("url", setup.webhook!)}>
+                  <Copy size={14} /> {copied === "url" ? "Copied" : "Copy URL"}
+                </button>
+              </div>
+            </>
+          ) : <p>Set TWILIO_PUBLIC_HOST to the public backend hostname to generate the webhook URL.</p>}
+          {!setup.credentials && <p>Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN on the backend. A verified caller ID alone cannot receive calls here.</p>}
+          {!setup.live && <p>Voice services are in mock mode. Connect all three live providers before sharing a number.</p>}
+          {dirty ? <p>Save the agent to check and share its numbers.</p> : numbers.length > 0 && (
+            <>
+              <p>Agent <code>{agentId}</code> · Hinglish (Hindi and English)</p>
+              {setup.credentials && setup.webhook && (
+                <button type="button" className={buttonClass.secondary} disabled={checking} onClick={check}>
+                  {checking ? "Checking…" : "Check Twilio settings"}
+                </button>
+              )}
+              {numbers.map((number) => (
+                <div key={number} className="flex flex-wrap items-center gap-2">
+                  <code>{number}</code>
+                  <button type="button" className={buttonClass.ghost} onClick={() => copy(number, number)}>
+                    <Copy size={14} /> {copied === number ? "Copied" : "Copy number"}
+                  </button>
+                  <span>{checks[number]}</span>
+                </div>
+              ))}
+              <p className="text-muted">Place a test call before sharing. The settings check doesn’t test audio. Copy the saved system prompt under Rendered prompt if needed.</p>
+            </>
+          )}
+        </>
+      )}
+      {error && <ErrorNote>{error}</ErrorNote>}
+    </div>
+  );
+}
+
 
 function PhoneNumbers({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   return (
@@ -270,8 +356,9 @@ export function DeploySection({
       </Panel>
 
       <Panel title="Phone numbers">
-        <p className="text-[12.5px] text-muted">Inbound calls to these numbers are answered by this agent. Configure the numbers with your telephony provider first.</p>
+        <p className="text-[12.5px] text-muted">Add a Twilio voice number you own, including its country code. Saving assigns it to this agent even when web access is private.</p>
         <PhoneNumbers value={phoneNumbers} onChange={onPhoneNumbers} />
+        <InboundSetup key={JSON.stringify([agentId, dirty])} agentId={agentId} numbers={phoneNumbers} dirty={dirty} />
       </Panel>
 
       <Panel title={<span className="inline-flex items-center gap-1.5"><Globe size={14} /> Web access</span>}>

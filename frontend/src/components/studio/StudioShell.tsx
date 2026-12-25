@@ -226,7 +226,7 @@ export function StudioShell({ children }: { children: ReactNode }) {
                 </span>
               </span>
             </GuardedLink>
-            <nav aria-label="Studio" className="flex items-center gap-1">
+            <nav aria-label="Studio" className="flex min-w-0 items-center gap-1 overflow-x-auto whitespace-nowrap">
               {NAV.map((item) => {
                 const active = item.match(pathname);
                 return (
