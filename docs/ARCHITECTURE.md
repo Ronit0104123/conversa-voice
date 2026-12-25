@@ -43,7 +43,7 @@ for tests and split deployments.
 
 1. **Resolve the agent.** Web calls use `body.agent_id` (default `demo`); phone
    calls look up the dialled number with `AgentRepo.by_phone_number` (last 10
-   digits), falling back to the demo agent. Archived agents are refused; a
+   digits with a full international number check for Twilio). Archived agents are refused; a
    non-public agent on the web requires `body.admin_token == ADMIN_TOKEN`. A
    refused call speaks a short message and ends.
 2. **Build services** (`app/services.py`). For each stage, the provider's
@@ -322,16 +322,23 @@ floor; the rest overlaps it:
 
 ## 7. Phone calls
 
-1. Expose port 7860 publicly, for example `ngrok http 7860` → `abc.ngrok.app`.
-2. `make phone HOST=abc.ngrok.app` (runs the server with `-t twilio -x abc.ngrok.app`).
-3. In the Twilio console → your number → Voice → "A call comes in" →
-   Webhook `https://abc.ngrok.app/` (HTTP POST).
-4. In the Studio, add the number to an agent's phone numbers. Calls to it use
-   that agent; unknown numbers reach the demo agent.
-5. Set `TWILIO_ACCOUNT_SID` / `TWILIO_AUTH_TOKEN` so `end_call` can hang up cleanly.
+1. Run one instance of `app.server` behind HTTPS with WebSocket upgrades for
+   `/ws`. Set `TWILIO_PUBLIC_HOST` to its hostname, e.g. `voice.example.org`.
+   For local testing, tunnel port 7860 and run `make phone HOST=abc.ngrok.app`.
+2. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `ADMIN_TOKEN`, MongoDB and
+   live speech and model credentials on the server. Keep credentials private.
+3. In Studio → Webhooks & deploy, save a voice-enabled Twilio number with its
+   country code. A verified personal caller ID alone cannot receive these calls.
+4. In Twilio, set the number’s incoming Voice webhook to HTTP POST at
+   `https://voice.example.org/api/twilio/voice`. Use the exact URL shown in Studio.
+   Check the settings in Studio, then make a test call and confirm the agent
+   and version in Calls. Carrier and model charges may apply.
+5. Share the number, language and reviewed prompt as needed. Web access can stay private.
 
-The pipeline switches to 8 kHz for phone audio. Phone mode restricts the runner
-to Twilio, so run a second instance for web calls if you need both.
+The signed webhook issues a single-use ticket valid for 60 seconds. The same
+process must handle the webhook and media stream. Leave Pipecat’s separate
+WebSocket token mode disabled. Twilio audio runs at 8 kHz. Unassigned and
+archived numbers are rejected. The default web demo remains available.
 
 ## 8. Call recordings
 

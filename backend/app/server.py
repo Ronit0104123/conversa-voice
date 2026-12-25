@@ -5,7 +5,7 @@ Starts the Pipecat runner (WebRTC signalling at /start + /sessions/*, phone
 media streams at /ws) with the REST API mounted at /api/*.
 
     uv run python -m app.server              # web demo + API on :7860
-    uv run python -m app.server -t twilio -x <your-ngrok-host>   # phone calls
+    TWILIO_PUBLIC_HOST=voice.example.org uv run python -m app.server   # phone calls
 """
 from __future__ import annotations
 
@@ -26,12 +26,14 @@ from pipecat.runner.run import main as runner_main
 
 os.environ.update(_shell_env)
 
+from app.api.inbound import router as inbound_router
 from app.api.routes import router
 from app.bot import bot  # noqa: F401  — the runner discovers `bot` on __main__
 from app.config import get_app_config
 from app.recording.retention import prune_forever
 
 runner_app.include_router(router)
+runner_app.include_router(inbound_router)
 
 _runner_lifespan = runner_app.router.lifespan_context
 

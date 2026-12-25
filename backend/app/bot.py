@@ -3,7 +3,7 @@ Conversa — the voice agent runtime. One generic bot runs every agent.
 
 Per call:
   1. Resolve the agent: web → /start body.agent_id (default "demo"); phone →
-     the agent that owns the dialed number (fallback "demo").
+     the agent that owns the dialed number.
   2. Build STT / LLM / TTS, turn-taking, tools and prompt from its config.
   3. Run one Pipecat pipeline:
 
@@ -68,6 +68,7 @@ from app.agents.turns import build_turn_params, effective_end_of_turn
 from app.agents.early_pause import EarlyPauseVAD
 from app.agents.speculation import SpeculativeSmartTurnStopStrategy
 from app.config import get_app_config
+from app.api.inbound import claim_stream, inbound_agent
 from app.core.store import init_db, warm_pool
 from app.core.writer import CallWriter
 from app.recording.recorder import CallRecorder
@@ -143,8 +144,7 @@ async def resolve_agent(
     """(agent, None) for a call that may proceed, or (None, reason) to refuse it."""
     try:
         if channel == "phone":
-            agent = (await AgentRepo.by_phone_number(to_number)) if to_number else None
-            agent = agent or await AgentRepo.get(DEMO_AGENT_ID)
+            agent = await inbound_agent(to_number) if to_number else None
         else:
             agent_id = body.get("agent_id")
             agent_id = agent_id.strip() if isinstance(agent_id, str) and agent_id.strip() else DEMO_AGENT_ID
@@ -488,7 +488,18 @@ async def bot(runner_args: RunnerArguments) -> None:
     if not body and call_data is not None and isinstance(call_data.get("body"), dict):
         body = call_data.get("body")  # phone: custom parameters from the media stream
 
+    expected_agent = None
+    if channel == "phone":
+        if runner_args.transport_type == "twilio" and call_data:
+            expected_agent = claim_stream(call_data)
+        if not expected_agent:
+            await runner_args.websocket.close(code=1008)
+            return
+
     agent, refusal = await resolve_agent(channel, body, call_data.to_number if call_data else None)
+    if expected_agent and (not agent or agent.id != expected_agent):
+        await runner_args.websocket.close(code=1008)
+        return
     if agent is None:
         logger.warning("call.refused", channel=channel, reason=refusal, agent_id=body.get("agent_id"))
         await refuse_call(transport, runner_args, refusal or "unavailable")
