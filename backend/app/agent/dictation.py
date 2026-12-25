@@ -69,6 +69,14 @@ def complete_readback_confirmation(text: str) -> bool:
     ))
 
 
+def self_introduction(text: str) -> bool:
+    return bool(re.fullmatch(
+        r"(?:(?:जी )?(?:हाँ|हां|yes)[,. ]+)?(?:मैं )?[a-zA-Z\u0900-\u097f ]{1,45} "
+        r"बोल (?:रहा|रही) (?:हूं|हूँ)[,.!। ]*|"
+        r"(?:जी )?(?:हाँ|हां)[,. ]+मैं [a-zA-Z\u0900-\u097f]{1,40} (?:हूं|हूँ)[,.!। ]*", text.strip(), re.I,
+    ))
+
+
 def pause_for(text: str, *, segments: int = 1, quiet: float = 0, after_address: bool = False) -> float:
     """Additional seconds after Smart Turn would otherwise close this turn.
 
@@ -92,14 +100,11 @@ def pause_for(text: str, *, segments: int = 1, quiet: float = 0, after_address: 
         return max(0.0, 1.05 - quiet)
     # Callers can introduce themselves, take a breath and then ask
     # why we called. Never use this timing hint to verify their identity.
-    if re.fullmatch(
-        r"(?:(?:जी )?(?:हाँ|हां|yes)[,. ]+)?(?:मैं )?[a-zA-Z\u0900-\u097f ]{1,45} "
-        r"बोल (?:रहा|रही) (?:हूं|हूँ)[,.!। ]*", text.strip(), re.I,
-    ):
+    if self_introduction(text):
         return max(0.0, 1.5 - quiet)
     # A caller reiterating a dispute may pause before adding a request
     # or signing off. A closing or correction already attached needs no hold.
-    if re.search(r"फिर भी|ध्यान रखें|ध्यान रखिए", text) and re.search(
+    if re.search(r"फिर भी|ध्यान रखें|ध्यान रखिए|मैंने कहा था|(?:धन्यवाद|शुक्रिया)[.,। ]+लेकिन", text) and re.search(
         r"(?:नहीं|नही) (?:(?:किया|दिया|मंगाया) )?(?:था|थी|है)[,.!। ]*$", text
     ):
         return max(0.0, 1.5 - quiet)

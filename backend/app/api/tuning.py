@@ -100,14 +100,16 @@ class ApplyBody(BaseModel):
 
 @router.post("/apply", dependencies=[Depends(require_admin), Depends(_db_ready)])
 async def apply_setting(agent_id: str, body: ApplyBody):
-    """Save these two turn settings as the agent's new version."""
+    """Save the settings the last replay suggested as the agent's new version.
+    Nothing else can be applied here: only they were shown to be better."""
     agent = await _agent(agent_id)
+    result = (await TurnTuningRepo.get(agent_id) or {}).get("result") or {}
+    best = result.get("suggestion")
+    if not best or any(getattr(body, k) != best[k] for k in ApplyBody.model_fields):
+        raise HTTPException(status_code=409, detail="Only the settings the last replay suggested can be applied.")
+    if result.get("agent_version") != agent.version:
+        raise HTTPException(status_code=409, detail="The agent changed since that replay. Replay its calls again first.")
     config = agent.config.model_copy(deep=True)
-    try:
-        config.turn_taking = TurnTakingConfig.model_validate(
-            {**config.turn_taking.model_dump(), "vad_stop_secs": body.vad_stop_secs, "smart_turn_max_wait_secs": body.smart_turn_max_wait_secs}
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    config.turn_taking = TurnTakingConfig.model_validate({**config.turn_taking.model_dump(), **body.model_dump()})
     updated = await AgentRepo.update(agent_id, config=config)
     return {"version": updated.version, "turn_taking": updated.config.turn_taking.model_dump(mode="json")}

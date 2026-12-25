@@ -143,10 +143,10 @@ async def test_only_local_direct_tool_receipts_skip_default_filler():
 
 def test_only_stock_local_tools_prepare_receipts():
     from app.agent.fillers import fixed_lines
-    from app.agent.order_replies import CANCELLED, CONFIRMED
+    from app.agent.order_replies import CANCELLED, CONFIRMED, ROUTINE_LINES
     from app.agents.templates import demo_agent_config
 
     config = demo_agent_config()
-    assert {CONFIRMED, CANCELLED}.issubset(fixed_lines(config))
+    assert {CONFIRMED, CANCELLED, *ROUTINE_LINES}.issubset(fixed_lines(config))
     config.tools[0].url = "https://example.com/orders"
-    assert not {CONFIRMED, CANCELLED}.intersection(fixed_lines(config))
+    assert not {CONFIRMED, CANCELLED, *ROUTINE_LINES}.intersection(fixed_lines(config))

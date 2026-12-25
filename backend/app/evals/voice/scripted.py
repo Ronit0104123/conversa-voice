@@ -37,7 +37,7 @@ from app.evals.voice.call import (
 )
 from app.evals.voice.health import PAUSE, Spoken, health_checks, plain
 from app.evals.voice.speech import RATE, synthesize
-from app.evals.voice.suite import CONCURRENCY
+from app.evals.voice.suite import CONCURRENCY, voice_model
 from app.evals.voice.transport import LineTiming
 
 PAUSE_SECS = 0.9  # a " | " in a caller line
@@ -281,7 +281,7 @@ async def run_scripted_suite(
     on_result=None,
 ) -> SuiteReport:
     config = agent.config
-    report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=f"{config.llm.provider}:{config.llm.model}")
+    report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=voice_model(config))
 
     async def play(scenario: Scenario, run: int) -> RunResult:
         return await run_scripted_scenario(agent, scenario, run, max_turns=suite.max_turns, caller_model=caller_model)

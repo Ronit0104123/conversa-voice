@@ -257,7 +257,7 @@ async def wait_done(client, agent_id):
 async def test_tuning_endpoints(client, rec_dir):
     from app.agents.repo import AgentRepo
     from app.agents.schema import AgentConfig
-    from app.core.store import CallRepo
+    from app.core.store import CallRepo, TurnTuningRepo
 
     agent = await AgentRepo.create("Tune me", agent_id=f"tune-{uuid.uuid4().hex[:6]}")
     base = f"/api/agents/{agent.id}/turn-tuning"
@@ -276,10 +276,15 @@ async def test_tuning_endpoints(client, rec_dir):
     assert result["calls"] == 1 and result["agent_version"] == 1 and result["model"] == "smart-turn-v3.2"
     assert any(r["current"] for r in result["rows"]) and result["suggestion"] is None
 
-    applied = await client.post(f"{base}/apply", json={"vad_stop_secs": 0.3, "smart_turn_max_wait_secs": 1.5})
+    # Only what the replay suggested can be applied, and only to the version it replayed.
+    better = {"vad_stop_secs": 0.3, "smart_turn_max_wait_secs": 1.5}
+    assert (await client.post(f"{base}/apply", json=better)).status_code == 409
+    await TurnTuningRepo.save(agent.id, status="done", result={**result, "suggestion": {**better, "cost": 0.5}})
+    assert (await client.post(f"{base}/apply", json={**better, "vad_stop_secs": 0.4})).status_code == 409
+    applied = await client.post(f"{base}/apply", json=better)
     assert applied.status_code == 200 and applied.json()["version"] == 2
     assert (await AgentRepo.get(agent.id)).config.turn_taking.smart_turn_max_wait_secs == 1.5
-    assert (await client.post(f"{base}/apply", json={"vad_stop_secs": 9, "smart_turn_max_wait_secs": 1.0})).status_code == 422
+    assert (await client.post(f"{base}/apply", json=better)).status_code == 409  # v2 was never replayed
 
     config = AgentConfig.model_validate({"turn_taking": {"end_of_turn": "silence"}})
     quiet = await AgentRepo.create("Silence", agent_id=f"tune-{uuid.uuid4().hex[:6]}", config=config)

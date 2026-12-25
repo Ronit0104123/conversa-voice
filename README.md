@@ -22,6 +22,9 @@ on past calls before it ships:
 - **A prompt fix drafted from failed test calls** must pass more of the
   agent's scenarios and break none.
 - **Turn settings are replayed on the agent's recorded calls.**
+- **A turn model retrained on the agent's calls** must beat the current one on
+  callers it never heard, or calls won't run it
+  ([results so far](docs/TURN_RETRAINING.md)).
 - **Keyterms come from the words speech recognition kept missing.**
 
 Every change is a new agent version, and quality numbers are kept per version,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from app.agent.booking import BookingGuard
@@ -15,6 +16,7 @@ class OrderUpdates:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     last_action: str = ""
     delivery_date: str = ""
+    today: date | None = None
 
 
 @dataclass

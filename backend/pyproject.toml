@@ -32,6 +32,8 @@ dev = [
     "pytest-asyncio>=0.23.0",
     "pytest-mock>=3.14.0",
     "anyio>=4.0.0",
+    # Retraining the turn model (app/quality/turn_training.py); calls don't need it.
+    "onnx>=1.17",
 ]
 
 [build-system]
@@ -54,4 +56,6 @@ dev-dependencies = [
     "pytest-asyncio>=0.23.0",
     "pytest-mock>=3.14.0",
     "anyio>=4.0.0",
+    # Retraining the turn model (app/quality/turn_training.py); calls don't need it.
+    "onnx>=1.17",
 ]

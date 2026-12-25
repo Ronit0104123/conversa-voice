@@ -485,3 +485,33 @@ def test_longer_thanks_can_continue_in_another_language(courtesy):
     assert not unfinished_thanks(courtesy + " Goodbye!")
     assert not unfinished_thanks(courtesy + " लेकिन delivery कैसे बदलूं?")
     assert not unfinished_thanks(courtesy + " Please cancel my order.")
+
+
+@pytest.mark.parametrize("request_text", ["हाँ confirm कर दो", "Saturday को भेज दो", "order cancel कर दीजिए"])
+async def test_explicit_interim_only_starts_held_inference(monkeypatch, request_text):
+    from unittest.mock import AsyncMock, Mock
+
+    from pipecat.frames.frames import InterimTranscriptionFrame, VADUserStartedSpeakingFrame
+    from app.agents.turns import OrderTurnStopStrategy
+
+    s = OrderTurnStopStrategy(turn_analyzer=Mock(), auto=True)
+    start, cancel, stop = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(s, "trigger_user_turn_inference_triggered", start)
+    monkeypatch.setattr(s, "trigger_user_turn_speculation_cancelled", cancel)
+    monkeypatch.setattr(s, "trigger_user_turn_stopped", stop)
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    for phrase in ["हाँ", "मेरा पता", request_text, request_text]:
+        await s.process_frame(InterimTranscriptionFrame(phrase, "user", ""))
+    start.assert_awaited_once()
+    assert start.await_args.kwargs["speculation"].text == request_text
+    await s.process_frame(InterimTranscriptionFrame(request_text + " नहीं रुको", "user", ""))
+    cancel.assert_awaited_once()
+    assert s._speculation is None
+    stop.assert_not_awaited()
+
+
+def test_repeated_dispute_allows_time_for_the_next_request():
+    from app.agent.dictation import pause_for
+
+    assert pause_for("धन्यवाद. लेकिन मैंने कोई order दिया ही नहीं है.", quiet=0.7) == pytest.approx(0.8)
+    assert pause_for("धन्यवाद. लेकिन मैंने कोई order दिया ही नहीं है. कृपया इसे ध्यान में रखें.") == 0

@@ -222,19 +222,22 @@ class CallRepo:
 
     @staticmethod
     async def recorded_rows(
-        agent_id: Optional[str] = None, limit: int = 200, flag_types: Optional[List[str]] = None, labelled_only: bool = False
+        agent_id: Optional[str] = None, limit: int = 200, flag_types: Optional[List[str]] = None, labelled_only: bool = False,
+        test_calls: bool = False,
     ) -> List[Dict[str, Any]]:
         """Newest first: recorded calls (optionally only those with one of
         these flags, or with labels), with what the review queue and the
-        dataset export need (no transcript)."""
-        query: Dict[str, Any] = {"recording": {"$type": "object"}, "turn_log": {"$exists": True}, **REAL_CALLS}
+        dataset export need (no transcript). `test_calls`: the simulated
+        calls instead of the real ones."""
+        channel = {"channel": "test"} if test_calls else REAL_CALLS
+        query: Dict[str, Any] = {"recording": {"$type": "object"}, "turn_log": {"$exists": True}, **channel}
         if flag_types:
             query["flags.type"] = {"$in": flag_types}
         if agent_id:
             query["agent_id"] = agent_id
         if labelled_only:
             query["labels.0"] = {"$exists": True}
-        projection = {"agent_id": 1, "agent_version": 1, "started_at": 1, "flags": 1, "labels": 1, "turn_log": 1, "recording": 1, "asr_check": 1}
+        projection = {"agent_id": 1, "agent_version": 1, "started_at": 1, "flags": 1, "labels": 1, "turn_log": 1, "recording": 1, "asr_check": 1, "caller_number": 1}
         cursor = db().calls.find(query, projection).sort("started_at", DESCENDING).limit(limit)
         return [{"id": d["_id"], **{k: v for k, v in d.items() if k != "_id"}} async for d in cursor]
 

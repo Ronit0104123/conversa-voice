@@ -4,6 +4,7 @@ import { ChevronRight, Info } from "lucide-react";
 import type { EndOfTurnMode, TurnTakingConfig } from "@/lib/types";
 import { Field, Segmented, Slider, Stepper, Toggle } from "../ui";
 import { Panel, patchBlock, Section, type SectionProps } from "./shared";
+import { TurnModelPicker } from "./TurnModelPicker";
 
 const EOT_HELP: Record<EndOfTurnMode, string> = {
   auto: "Smart Turn decides when the caller has finished (recommended).",
@@ -116,6 +117,7 @@ export function TurnTakingSection({ config, update }: SectionProps) {
           />
         ) : null}
 
+        {effective === "smart_turn" ? <TurnModelPicker value={t.smart_turn_model} onChange={(v) => set({ smart_turn_model: v })} /> : null}
       </Panel>
 
       <details className="group rounded-lg border border-line-2">

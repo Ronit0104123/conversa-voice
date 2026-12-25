@@ -225,7 +225,8 @@ anyone when `PUBLIC_STUDIO=1`, otherwise 🔒. Every write stays 🔒.
 | 👁 `GET /agents/{id}/asr` | the live transcripts (and the second listen) scored against reviewers' corrections (WER, entity accuracy), and suggested keyterms (with quoted examples for admins) |
 | 👁 `GET /agents/{id}/evals` · 🔒 `PUT /agents/{id}/evals/suite` · 🔒 `POST /agents/{id}/evals/suite/import` · 🔒 `POST /agents/{id}/evals/runs` · 👁 `GET /evals/runs/{run_id}` | the agent's test suite, recent runs and whether voice tests can run; save the suite (YAML); start from a template's suite; run it in the background (`{runs, only, mode: text \| voice}`); one run with every simulated call |
 | 🔒 `POST /evals/runs/{run_id}/improve` · 🔒 `POST /evals/runs/{run_id}/apply` | draft a revised prompt from a run's failures and test it (a candidate run); save a better draft as a new version |
-| 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version |
+| 👁 `GET /agents/{id}/turn-tuning` · 🔒 `POST /agents/{id}/turn-tuning?limit=` · 🔒 `POST /agents/{id}/turn-tuning/apply` | the last turn-settings replay (or its progress); start one in the background; save the suggested `{vad_stop_secs, smart_turn_max_wait_secs}` as a new version (409 for anything else) |
+| 👁 `GET /turn-models` | the bundled Smart Turn and retrained ones, and whether each may go live |
 | 👁 `GET /agents/{id}/quality?limit=` | flag rates per caller turn, end-of-turn wait and reply time (p50/p90), overall and per version |
 | 🔒 `GET /calls/{id}/recording` · `GET /calls/{id}/clip?start=&end=&channel=` | the call's stereo FLAC, or one span of it as 16 kHz WAV (admin only, even in a public Studio) |
 | 👁 `GET /stats?agent_id=` | totals, outcomes, median latency, average duration, cost |
@@ -234,6 +235,8 @@ The web call itself starts at the runner's `POST /start` with
 `{"transport": "webrtc", "body": {"agent_id", "variables", "admin_token"}}`.
 
 ## 6. Latency
+
+For the reasoning behind each change, see [LATENCY_EXPLAINED.md](LATENCY_EXPLAINED.md).
 
 The stack is Deepgram Nova-3 → gpt-4.1-mini → Azure neural TTS. Deepgram
 streams: Pipecat sends it a Finalize when our VAD hears the caller stop, so the
@@ -455,11 +458,33 @@ case. Slow replies and slow tools are measurements and aren't reviewed.
 
 ### Smart Turn
 
-Calls use Pipecat's bundled Smart Turn v3.2. The turn-settings replay runs
-the same model on recorded audio
+Calls use Pipecat's bundled Smart Turn v3.2 unless the agent names a
+retrained one (`turn_taking.smart_turn_model`). The turn-settings replay runs
+the agent's model on recorded audio
 ([backend/app/quality/turn_model.py](../backend/app/quality/turn_model.py)),
 through Pipecat's own analyzer, so its verdicts are the ones a call gets.
-Fine-tuning it was dropped (DECISIONS.md §26).
+
+**Retraining** ([turn_training.py](../backend/app/quality/turn_training.py)):
+
+    cd backend && uv run python -m scripts.retrain_turn_model --agent ID [--apply]
+
+Each judged pause is labelled by what the caller did next (went on within
+1.5 s, or let the agent answer); a reviewer's answer wins. Whole callers are
+held out. A small correction on top of the bundled model is trained on the
+other callers plus public Smart Turn clips, on a CPU, and exported as a normal
+Smart Turn ONNX file. That file is then benchmarked against the model the
+agent uses now. It passes only if
+
+- on at least 10 callers it never heard it is more accurate, with the 95%
+  interval of the gain (resampling callers) above zero;
+- it cuts off no more of them;
+- it loses at most 1 point on public Hindi and on public English clips.
+
+[turn_models.py](../backend/app/agents/turn_models.py) enforces the result. A
+model runs on a call only if its report passed, on real calls, for exactly that
+file (SHA-256); anything else falls back to the bundled model with a warning.
+Saving an agent also requires that the benchmark was on that agent's calls and
+against the model it runs. Results so far: [TURN_RETRAINING.md](TURN_RETRAINING.md).
 
 The replay is faithful: on a test call, re-scoring each verdict's window
 from the recording gave 0.559 / 0.008 / 0.982 where the live model had said

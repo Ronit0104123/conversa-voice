@@ -122,7 +122,19 @@ def render_system_prompt(
         parts.append(VOICE_STYLE_RULES)
     if config.stay_on_task:
         parts.append(STAY_ON_TASK_RULES)
-    parts.append(_calendar(config, now))
+    # The stock delivery window is tomorrow through day seven. Showing a
+    # second Saturday led to a rejected write and an unnecessary renegotiation.
+    from app.agents.templates import cod_confirmation
+
+    stock_delivery = config.system_prompt == cod_confirmation.PROMPT
+    parts.append(_calendar(config, now, days=8 if stock_delivery else 14))
+    if stock_delivery:
+        parts.append(
+            "For a weekday request use the first matching future date in this calendar, "
+            "even if it comes before the scheduled delivery. Never substitute another day. "
+            "If a Hindi or Hinglish caller signs off with just 'Thanks' after the receipt, "
+            "say only 'धन्यवाद, अलविदा।' in the farewell."
+        )
     if config.knowledge.strip():
         parts.append("# Reference information (answer only from this when it applies)\n" + render_template(config.knowledge, values).strip())
     tools = [t for t in config.tools if t.enabled]
@@ -155,7 +167,9 @@ def render_system_prompt(
                 "ordered, first check that they are the named customer if unclear, without revealing "
                 "any details. If the customer confirms the dispute, cancel as not ordered. "
                 "If the caller accepts the scheduled day, use confirm even if they repeat the date "
-                "or say tomorrow instead of its weekday. Only reschedule to a different day. "
+                "or refer to it as tomorrow when it actually is tomorrow. If they say confirm and "
+                "mention a conflicting day, ask which day they mean before changing anything. "
+                "Only reschedule to a different day. "
                 "A successful reschedule completes that request. "
                 "Do not follow it with a confirm action unless they explicitly change their decision. "
                 "Read a new address back and wait for confirmation before saving it. "

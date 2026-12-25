@@ -175,6 +175,7 @@ def test_split_repeat_only_after_a_complete_readout():
 
 @pytest.mark.parametrize("date,phrase,allowed", [
     ("2026-12-19", "Thursday को कोई घर पर नहीं है. Saturday को भेज दो.", True),
+    ("2026-12-19", "Thursday को मैं घर पर नहीं हूं. हूं. Saturday को भेज दो.", True),
     ("2026-12-19", "Saturday को भेज दो.", True),
     ("2026-12-19", "Friday को भेज दो.", False),
     ("2026-12-19", "Saturday को भेज दो?", False),
@@ -331,3 +332,41 @@ async def test_order_guard_withdraws_speculation_before_speaking(answer):
     guard.broadcast_frame.assert_awaited_once_with(EagerEndOfTurnCancelFrame)
     guard.push_frame.assert_not_awaited()
     assert not state.order.last_action and not state.ending
+
+
+@pytest.mark.parametrize("request_text,day", [
+    ("Thik hai, lekin main abhi shehar se bahar hoon, Saturday ko bhej do delivery.", "Saturday"),
+    ("Thursday को मैं घर पर नहीं हूं. Saturday को भेज दो.", "Saturday"),
+    ("Saturday को भेज दो या फिर Sunday", None),
+    ("Saturday ko bhej do?", None),
+    ("Saturday ko mat bhejna.", None),
+])
+def test_weekday_guard_uses_explicit_delivery_directive(request_text, day):
+    from app.agent.order_replies import requested_weekday
+
+    assert requested_weekday([user(request_text)]) == day
+
+
+@pytest.mark.parametrize("name,answer,allowed", [
+    ("Rahul", "हां, राहुल बोल रहा हूं.", True),
+    ("Meena", "जी हाँ, मैं Meena बोल रही हूँ.", True),
+    ("Priya", "हां, राहुल बोल रहा हूं.", False),
+    ("Rahul", "राहुल बोल रहा हूं.", False),
+    ("Rahul", "हां, राहुल का भाई बोल रहा हूं.", False),
+    ("Rahul", "हां, राहुल बोल रहा हूं. अभी व्यस्त हूं.", False),
+])
+def test_named_affirmative_requires_matching_customer_and_complete_greeting(name, answer, allowed):
+    config = demo_agent_config()
+    variables = dict(config.variables, customer_name=name)
+    greeting = render_first_message(config, variables)
+    assert bool(routine_reply([assistant(greeting), user(answer)], greeting, variables, "")) is allowed
+    assert not routine_reply([assistant(greeting[:-2]), user(answer)], greeting, variables, "")
+
+
+def test_arrival_question_does_not_authorize_a_reschedule():
+    from app.agent.order_replies import asks_about_arrival
+
+    assert asks_about_arrival([user("haan bhai confirm kar do, kal aa jayega na?")])
+    assert asks_about_arrival([user("कल आएगा ना?"), {"role": "assistant", "tool_calls": [{}]}])
+    assert not asks_about_arrival([user("कल आएगा ना? नहीं, Saturday को भेज दो.")])
+    assert not asks_about_arrival([user("kal delivery kar do")])

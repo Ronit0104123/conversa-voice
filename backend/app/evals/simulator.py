@@ -21,11 +21,12 @@ from app import llm
 from app.agent.booking import BookingGuard
 from app.agent.order_privacy import private_reply, protected_customer
 from app.agent.sanitizer import clean_chunk, limit_reply
+from app.agent.order_replies import local_receipts
 from app.agent.state import OrderUpdates
 from app.agent.tools import (
     agent_turns, caller_is_done, closing_words, guarded_webhook, mutual_goodbye, too_early, transcript_arguments,
 )
-from app.agents.prompting import builtin_variables, call_variables, render_first_message, render_system_prompt
+from app.agents.prompting import agent_date, builtin_variables, call_variables, render_first_message, render_system_prompt
 from app.agents.schema import AgentConfig
 
 ChatFn = Callable[..., Awaitable[llm.ChatResult]]
@@ -184,7 +185,7 @@ class Simulation:
             "variables": call_variables(config, self.overrides),
         }
         self.booking = BookingGuard()
-        self.order = OrderUpdates()
+        self.order = OrderUpdates(today=agent_date(config) if local_receipts(config) else None)
         self.conversation = Conversation()
         self.agent_messages: List[Dict[str, Any]] = [
             {"role": "system", "content": render_system_prompt(config, self.overrides)}

@@ -7,5 +7,5 @@ from typing import Any, Dict
 from app.agents.schema import LLMConfig, STTConfig, TTSConfig
 
 
-def default(voice: str = "hi-IN-AartiNeural", speed: float = 1.0) -> Dict[str, Any]:
-    return dict(stt=STTConfig(), llm=LLMConfig(), tts=TTSConfig(voice=voice, speed=speed))
+def default(voice: str = "hi-IN-AartiNeural", speed: float = 1.0, *, temperature: float | None = None) -> Dict[str, Any]:
+    return dict(stt=STTConfig(), llm=LLMConfig(temperature=temperature), tts=TTSConfig(voice=voice, speed=speed))

@@ -520,3 +520,54 @@ def test_deciding_to_ask_in_person_closes_only_a_complete_thank_you():
     assert not tools.caller_is_done("I will check with the kitchen when I visit.")
     assert not tools.caller_is_done("Thanks, I'll ask the staff in person. Can I book a table?")
     assert not tools.caller_is_done("Please reserve for two. Thanks, I'll ask the staff in person.")
+
+
+def test_explicit_requests_to_end_the_call_are_respected():
+    assert tools.caller_is_done("मैंने कोई order नहीं दिया, कृपया कॉल बंद करें।")
+    assert tools.caller_is_done("कृपया मुझे परेशान मत करें।")
+    assert tools.caller_is_done("Please hang up.")
+    assert not tools.caller_is_done("कॉल बंद मत करें।")
+    assert not tools.caller_is_done("कॉल बंद करें? पहले delivery कब है?")
+    assert not tools.caller_is_done("Don't hang up.")
+
+
+def test_decision_to_ask_during_visit_closes_only_after_thanks():
+    assert tools.caller_is_done("Thanks for your help. I’ll ask when I visit.")
+    assert not tools.caller_is_done("Thanks for your help. I’ll ask when I visit. Are you open Sunday?")
+
+
+async def test_cancelled_order_requires_explicit_reconfirmation(monkeypatch):
+    from datetime import date
+    from unittest.mock import AsyncMock
+
+    state = CallState("cancelled")
+    state.order.today = date(2026, 12, 18)
+    state.order.last_action = "cancel"
+    send = AsyncMock(return_value=({"status": "confirmed"}, {"ok": True}))
+    monkeypatch.setattr(tools, "call_webhook", send)
+    tool = WebhookTool(name="update_order", url="https://example.org/order")
+    for text in ("ठीक है, धन्यवाद. अब कोई समस्या नहीं है.", "हाँ", "don't confirm my order", "confirm कर दो?"):
+        _, meta = await tools.guarded_webhook(
+            tool, {"action": "confirm"}, {"variables": {"order_id": "A1"}},
+            state.booking, state.order, [{"role": "user", "content": text}],
+        )
+        assert not meta["ok"] and state.order.last_action == "cancel"
+    send.assert_not_awaited()
+    await tools.guarded_webhook(
+        tool, {"action": "confirm"}, {"variables": {"order_id": "A1"}},
+        state.booking, state.order, [{"role": "user", "content": "नहीं cancel मत करो confirm कर दो"}],
+    )
+    send.assert_awaited_once()
+    assert state.order.last_action == "confirm"
+
+
+async def test_placeholder_name_does_not_consume_the_booking(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    state = CallState("no-name")
+    send = AsyncMock()
+    monkeypatch.setattr(tools, "call_webhook", send)
+    tool = WebhookTool(name="book_appointment", url="https://example.org/calendar")
+    result, meta = await tools.guarded_webhook(tool, {"name": "Unknown"}, {}, state.booking, state.order, [])
+    assert not meta["ok"] and result["error"] == "missing_name" and not state.booking.locked
+    send.assert_not_awaited()

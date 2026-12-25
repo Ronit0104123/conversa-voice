@@ -17,6 +17,14 @@ from app.evals.voice.speech import synthesize
 CONCURRENCY = max(1, int(os.getenv("VOICE_TEST_CONCURRENCY") or 2))
 
 
+def voice_model(config) -> str:
+    """Prevent mixed model configurations from passing as one sweep."""
+    from app.agent.order_model import MODEL, enabled
+
+    primary = f"{config.llm.provider}:{config.llm.model}"
+    return f"{primary} + groq:{MODEL}" if enabled(config) else primary
+
+
 async def run_voice_suite(
     agent: AgentRecord,
     suite: Suite,
@@ -28,7 +36,7 @@ async def run_voice_suite(
     on_result=None,
 ) -> SuiteReport:
     config = agent.config
-    report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=f"{config.llm.provider}:{config.llm.model}")
+    report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=voice_model(config))
 
     async def play(scenario: Scenario, run: int) -> RunResult:
         # Studio accepts the same voice scripts as the CLI. Don't silently

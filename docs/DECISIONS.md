@@ -231,7 +231,7 @@ by the same kind of evidence. The Studio stays a thin editor for the agents
 under test. Features that only serve building agents, such as a knowledge base
 or MCP, are left out.
 
-## 26. No Smart Turn fine-tune
+## 26. No Smart Turn fine-tune (reversed by §27)
 The repo had a kit to fine-tune Smart Turn on reviewed Hinglish turns (one
 rented GPU), a benchmark, and a generator of synthetic Hindi clips to start
 with. It was removed before it was ever run. Hinglish fine-tunes of the same
@@ -241,3 +241,22 @@ shipping. On calls the turn model costs a median 12 ms a turn; the time goes
 to the LLM and to waiting for the first sentence. Turn mistakes are handled
 instead by replaying recorded calls under other turn settings (ARCHITECTURE.md,
 turn tuning), which needs no training.
+
+## 27. Retrain the turn model, but let only a proven one run
+§26 dropped fine-tuning because it needed a GPU and hundreds of reviewed
+calls. Both turned out avoidable. The encoder can stay frozen, with a small
+correction trained on its output in numpy on a CPU. And most labels come free:
+if the caller went on after 0.4 s, they hadn't finished. Review answers
+override those.
+
+The gate matters more than the training. The first version resampled calls and
+passed a model on three unheard test voices. Broken down by voice, one of the
+three had not improved, and the calls were four scripts repeated 32 times
+each. Resampling callers instead put zero inside the interval. So the gate
+counts callers, needs at least ten, and models tested on simulated calls never
+run on real ones (TURN_RETRAINING.md).
+
+The same rule now holds for turn settings: `POST /turn-tuning/apply` accepts
+only what the last replay suggested for the agent's current version. Someone
+editing settings by hand in the Studio can still save what they like; the gates
+cover the fixes the platform proposes.
