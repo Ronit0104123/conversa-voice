@@ -80,6 +80,21 @@ export function CallSection({ config, update }: SectionProps) {
         </div>
       </Panel>
 
+      <Panel title="Before a slow reply">
+        <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+          <Field
+            label="Acknowledgment"
+            htmlFor={`${uid}-ack`}
+            hint="Said at once when the caller stops and the reply needs the model, for example “जी,”. The reply's own repeat of it is dropped. Leave empty to wait silently."
+          >
+            <TextInput id={`${uid}-ack`} value={c.acknowledgment} onChange={(e) => set({ acknowledgment: e.target.value })} />
+          </Field>
+          <Field label="After" htmlFor={`${uid}-ack-delay`} hint="0–2 seconds after the caller stops talking.">
+            <NumberInput id={`${uid}-ack-delay`} value={c.acknowledgment_delay_secs} min={0} max={2} step={0.05} suffix="sec" onChange={(v) => set({ acknowledgment_delay_secs: v })} disabled={!c.acknowledgment.trim()} />
+          </Field>
+        </div>
+      </Panel>
+
       <Panel title="Recording">
         <Toggle
           checked={c.record_audio}

@@ -93,6 +93,35 @@ class _LeadingSilence:
         return data[start:]
 
 
+TAIL_KEEP_SECS = 0.12  # silence left after the last sound of a tight line
+
+
+class _TrailingSilence:
+    """Holds back silence at the end of a clip and drops it at the end (16-bit mono).
+
+    Azure pads a very short line ("जी,") to about 1.8 s; its 1.3 s of trailing
+    silence would keep the agent "speaking" and hold the reply behind it."""
+
+    def __init__(self, sample_rate: int):
+        self.sample_rate = sample_rate
+        self._keep = int(sample_rate * TAIL_KEEP_SECS) * 2
+        self._held = b""
+
+    def feed(self, audio: bytes) -> bytes:
+        """The part of `audio` safe to play now: everything up to its last sound."""
+        data = self._held + audio
+        samples = np.frombuffer(data, dtype=np.int16, count=len(data) // 2)
+        sound = np.flatnonzero((samples > SILENCE_PEAK) | (samples < -SILENCE_PEAK))
+        end = (int(sound[-1]) + 1) * 2 if len(sound) else 0
+        self._held = data[end:]
+        return data[:end]
+
+    def finish(self) -> bytes:
+        """What to play of the held silence once the clip has ended."""
+        held, self._held = self._held[: self._keep], b""
+        return held
+
+
 class WarmAzureTTSService(AzureTTSService):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -103,6 +132,7 @@ class WarmAzureTTSService(AzureTTSService):
         self._warm_up_loop: Optional[asyncio.AbstractEventLoop] = None
         self._trimmed_context: Optional[str] = None  # the reply whose start has been trimmed
         self._fixed_lines: list[str] = []
+        self._tight_lines: set[str] = set()
         self._readout: str | None = None
 
     async def setup(self, setup: FrameProcessorSetup):
@@ -133,6 +163,10 @@ class WarmAzureTTSService(AzureTTSService):
     def keep_ready(self, lines: Iterable[str]) -> None:
         """Lines this call says word for word: synthesized once, as the call starts."""
         self._fixed_lines = [line.strip() for line in lines if line.strip()]
+
+    def keep_tight(self, text: str) -> None:
+        """Play `text` without Azure's trailing silence (a short acknowledgment)."""
+        self._tight_lines.add(text.strip())
 
     def keep_readout(self, text: str) -> None:
         """Prepare this call's order summary without storing it across calls."""
@@ -272,6 +306,7 @@ class WarmAzureTTSService(AzureTTSService):
                 received = False
                 stream = super().run_tts(text, context_id)
                 lead = None
+                tight, tail = text.strip() in self._tight_lines, None
                 while True:
                     try:
                         frame = await asyncio.wait_for(anext(stream, None), AUDIO_IDLE_TIMEOUT_SECS)
@@ -282,6 +317,8 @@ class WarmAzureTTSService(AzureTTSService):
                             return
                         break
                     if frame is None:
+                        if tail is not None and received and (rest := tail.finish()):
+                            yield TTSAudioRawFrame(audio=rest, sample_rate=tail.sample_rate, num_channels=1, context_id=context_id)
                         break
                     if isinstance(frame, TTSAudioRawFrame) and context_id != self._trimmed_context:
                         lead = lead or _LeadingSilence(frame.sample_rate)
@@ -291,6 +328,12 @@ class WarmAzureTTSService(AzureTTSService):
                         frame.num_frames = len(frame.audio) // 2
                         if lead.done:
                             self._trimmed_context = context_id
+                    if isinstance(frame, TTSAudioRawFrame) and tight:
+                        tail = tail or _TrailingSilence(frame.sample_rate)
+                        frame.audio = tail.feed(frame.audio)
+                        if not frame.audio:
+                            continue
+                        frame.num_frames = len(frame.audio) // 2
                     received = True
                     yield frame
                     if isinstance(frame, ErrorFrame):

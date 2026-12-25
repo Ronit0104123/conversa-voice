@@ -280,6 +280,19 @@ async def finished_sentence_turn(text, verdict=EndOfTurnState.INCOMPLETE, cap=1.
 async def test_a_finished_sentence_ends_the_turn_before_smart_turns_full_wait():
     s = await finished_sentence_turn("मैं इसे cancel करना चाहता हूं.")
     assert s.ends == [True]
+    assert not s.smart_turn_sure  # a fallback ended it, not Smart Turn
+
+
+async def test_smart_turns_own_verdict_is_marked_sure_until_the_caller_speaks():
+    s = await strategy(Analyzer(EndOfTurnState.COMPLETE))
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    await s.process_frame(final("हां, confirm कर दो."))
+    await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    await settle()
+    assert s.smart_turn_sure
+    assert s.last_turn_text == "हां, confirm कर दो."
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    assert not s.smart_turn_sure
 
 
 async def test_a_fragment_waits_out_smart_turns_full_wait():
