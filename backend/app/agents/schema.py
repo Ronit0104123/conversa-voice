@@ -145,7 +145,7 @@ class CallConfig(_Base):
     # (app/agent/acknowledge.py), so a slow LLM reply opens sooner. The reply's
     # own leading repeat is dropped. Empty = off.
     acknowledgment: str = ""
-    acknowledgment_delay_secs: float = Field(default=1.1, ge=0, le=2)
+    acknowledgment_delay_secs: float = Field(default=0.8, ge=0, le=2)
     # Record the call (caller and agent audio) to find and fix turn-taking and
     # speech-recognition mistakes. Callers are told the call is recorded.
     record_audio: bool = True

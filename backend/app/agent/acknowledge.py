@@ -11,9 +11,15 @@ remembered clip and the reply follows when it is ready, as a person would.
 - The delay counts from the end of the caller's speech (VAD stop less its
   stop_secs), not from the end of the turn: callers pause up to about 1 s
   between sentences (some Azure caller voices in our tests: 1.0–1.1 s), and
-  an acknowledgment inside that pause talks over the next one. The default
-  delay, 1.1 s, waits that out. It also waits MIN_AFTER_TURN_SECS after the turn ends, so a reply
-  that needs no LLM goes first.
+  an acknowledgment late in that pause talks over the next one. The default
+  delay, 0.8 s, puts the 0.5 s "जी," inside the pause; 1.1 s collided more.
+  It also waits MIN_AFTER_TURN_SECS after the turn ends, so a reply that needs
+  no LLM goes first.
+- Only when the caller is `awaiting_reply`: they asked something, asked for
+  something plainly ("cancel कर दो", "cancel करना है") or denied the order. In
+  eight test sweeps those turns were never followed by more speech, while
+  polite sign-offs and remarks ("confirm कर दीजिए", "ठीक रहेगा", "ज़रूरत नहीं
+  है") often were ("…धन्यवाद"), so there the reply comes without one.
 - Only when the turn's end is `sure`: in bot.py, Smart Turn itself judged it
   over and the caller said more than one word. A turn ended by a fallback (a
   finished sentence Smart Turn called incomplete, the wait cap) or a lone
@@ -57,9 +63,26 @@ from app.core.call_record import CallRecord
 
 MIN_AFTER_TURN_SECS = 0.1  # a reply that needs no LLM starts within ~15 ms of the turn ending
 
+_END = r"(?:\s+(?:please|प्लीज़|प्लीज|यार))?[\s।.,!?]*$"
+_AWAITING = re.compile(
+    r"(?:\?\s*$"
+    r"|(?:कर|भेज|करवा|बता|दे|बदल|हटा)\s+(?:दो|देना)" + _END +
+    r"|(?:करना|करवाना|बदलना|बदलवाना|चाहना)\s+(?:है|था)" + _END +
+    r"|(?:चाहता|चाहती)\s+(?:हूं|हूँ)" + _END +
+    r"|चाहिए" + _END +
+    r"|order\s+(?:नहीं|नही)\s+(?:किया|दिया|मंगाया|मँगाया)(?:\s+(?:है|था))?" + _END +
+    r"|(?:बोलिए|बोलो|बताइए|बताओ)" + _END + ")",
+    re.IGNORECASE,
+)
 _WORD = re.compile(r"[^\W_]")
 # A word with its Devanagari vowel signs, which \w leaves out; not the danda.
 _WORDS = re.compile(r"[\w\u0900-\u0963\u0966-\u097F]+")
+
+
+def awaiting_reply(text: str) -> bool:
+    """Whether the caller's words leave them waiting for the agent. English
+    callers get no Hindi "जी,"."""
+    return bool(re.search(r"[\u0900-\u097F]", text) and _AWAITING.search(text.strip()))
 
 
 def _first_word(text: str) -> str:

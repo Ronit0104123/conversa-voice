@@ -12,7 +12,7 @@ import time
 
 from pipecat.tests.utils import SleepFrame, run_test
 
-from app.agent.acknowledge import MIN_AFTER_TURN_SECS, QuickAcknowledgment, drop_leading
+from app.agent.acknowledge import MIN_AFTER_TURN_SECS, QuickAcknowledgment, awaiting_reply, drop_leading
 from app.agent.fillers import fixed_lines
 from app.agents.schema import AgentConfig
 from app.core.call_record import CallRecord
@@ -125,3 +125,13 @@ async def test_any_new_speech_cancels_it():
 async def test_an_unsure_turn_end_is_not_acknowledged():
     down, _ = await run_test(QuickAcknowledgment(ACK, DELAY, sure=lambda: False), frames_to_send=[UserStoppedSpeakingFrame(), SleepFrame(LATE)])
     assert not any(isinstance(f, TTSSpeakFrame) for f in down)
+
+
+def test_only_a_caller_waiting_for_an_answer_is_acknowledged():
+    for text in ("हां, confirm कर दो.", "मुझे order cancel करना है.", "मैं order cancel करना चाहता हूं.",
+                 "रुको रुको, मैंने कोई order नहीं किया है.", "बताइए, क्या मदद चाहिए?", "क्या? फिर से बोलिए",
+                 "हां, order confirm कर दो please.", "मुझे running shoes चाहिए."):
+        assert awaiting_reply(text), text
+    for text in ("हां, order confirm कर दीजिए.", "Friday ठीक रहेगा.", "मुझे कारण बताने की ज़रूरत नहीं है.",
+                 "ठीक है, कोई और बात नहीं.", "हां, मैं order confirm करता हूं.", "ठीक है, धन्यवाद.", "", "कर दो ना जल्दी से भाई", "Who is this?"):
+        assert not awaiting_reply(text), text

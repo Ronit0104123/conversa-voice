@@ -173,7 +173,7 @@ export function defaultAgentConfig(): AgentConfig {
       tool_wait_message: "बस थोड़ा सा और, अभी check हो रहा है।",
       tool_wait_secs: 3,
       acknowledgment: "",
-      acknowledgment_delay_secs: 1.1,
+      acknowledgment_delay_secs: 0.8,
       record_audio: true,
     },
     tools: [],

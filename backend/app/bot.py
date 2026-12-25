@@ -55,7 +55,7 @@ from pipecat.workers.runner import WorkerRunner
 from app.agent.order_privacy import OrderTurnGuard, protected_customer
 from app.agent.order_replies import local_receipts, order_readout, stock_order
 from app.agent.post_call import after_call
-from app.agent.acknowledge import QuickAcknowledgment
+from app.agent.acknowledge import QuickAcknowledgment, awaiting_reply
 from app.agent.fillers import ToolFiller, fixed_lines
 from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
@@ -249,8 +249,10 @@ async def run_bot(
     for strategy in turn_strategies.stop or []:
         if not isinstance(strategy, SpeculativeSmartTurnStopStrategy):
             continue
-        # A one-word turn ("क्या?", "हां,") is often the start of a longer one.
-        sure_turn = lambda strategy=strategy: strategy.smart_turn_sure and len(strategy.last_turn_text.split()) > 1
+        # One word ("क्या?", "हां,") is often the start of more, and so is a remark or sign-off.
+        sure_turn = lambda strategy=strategy: (
+            strategy.smart_turn_sure and len(strategy.last_turn_text.split()) > 1 and awaiting_reply(strategy.last_turn_text)
+        )
         if hasattr(svc.llm, "on_speculation_withdrawn"):
             svc.llm.on_speculation_withdrawn = strategy.withdrawn_downstream
         vad.on_pause = _early_pause(strategy, svc.stt)
@@ -281,7 +283,8 @@ async def run_bot(
             # Never speak leaked tool-call JSON / junk tokens; enforce reply length.
             SpeechSanitizer(max_words=config.call.max_reply_words, one_question=config.call.one_question_per_turn),
             ToolFiller(config, record, context),  # no dead air while a tool runs
-            *([QuickAcknowledgment(config.call.acknowledgment, config.call.acknowledgment_delay_secs, record, sure=sure_turn)]
+            *([QuickAcknowledgment(config.call.acknowledgment, config.call.acknowledgment_delay_secs, record,
+                                  sure=sure_turn)]
               if config.call.acknowledgment.strip() else []),  # "जी," while a slow reply is written
             svc.tts,
             transport.output(),
