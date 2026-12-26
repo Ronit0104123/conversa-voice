@@ -41,4 +41,21 @@ Two more full sweeps ran after this report was written, both with the Groq optio
 | D (130523–131319) | 10/11 | 1,003.2 | 1,057.8 | 2,845.4 | a reply over 3.5 s |
 | E (131557–132459) | 9/11 | 920.4 | 951.5 | 1,815.4 | talked over the caller in two calls; one order the caller disputed was confirmed |
 
-Pooled, C, D and E give a line median of 1,028 ms (95% interval 949–1,208, resampling calls) and 30/33 calls passed. So C's 11/11 is not the typical result. Order handling, turn-taking and prompt code changed during and after sweep E, and the final code has had no complete live sweep. There is no sweep of it with the primary model alone.
+Pooled, C, D and E give a line median of 1,028 ms (95% interval 949–1,208, resampling calls) and 30/33 calls passed. So C's 11/11 is not the typical result. Order handling, turn-taking and prompt code changed during and after sweep E, so none of these sweeps covers the final code. That was first swept on 25 December, below.
+
+## Sweeps of the final branch code (added 26 December)
+
+Three full sweeps of `perf/voice-under-1200` at `dcfdcf9`, GPT-4.1 mini only, Groq off. One call at a time, a fresh database per call. A call would have been redone if other processes used 0.35 cores or more; none did. `main` is the 44-call baseline measured hours earlier with the same method and load limit.
+
+| Version | Calls passed | Line median (95% interval) | Line p95 | Calls with a talk-over |
+| --- | ---: | ---: | ---: | ---: |
+| `main` at `8d52716` | 43/44 | 1,208 ms (999–1,332) | 2,458 ms | 1 |
+| This branch | 27/33 | 1,207 ms (1,022–1,418) | 1,921 ms | 5 |
+
+**Decision: not merged.** The median is the same as `main` (difference −228 to +241 ms) and more calls failed (6/33 against 1/44, Fisher exact p = 0.04).
+
+- **Four talk-overs at the goodbye.** The caller says "अलविदा, धन्यवाद!" or similar with a breath in the middle. `OrderTurnStopStrategy` holds a bare "धन्यवाद" but not a bare "अलविदा", so the instant goodbye plays over the rest. `main` has the same gap. This branch meets it more often because the agent said goodbye and stayed on the line in 10/33 calls, against 3/44 (p = 0.01). The farewell sentence added to `prompting.py` is the likely cause. That has not been tested on its own.
+- **One talk-over after "order confirm कर दीजिए।"** The receipt started before the caller's "धन्यवाद।"
+- **One wrong order change.** Deepgram heard "3rd day" in a turn that ended "Order confirm कर दो", and the model moved the delivery to Monday 28 December. No guard caught it: the date checks need a named weekday or an arrival question. `main` has no guard for this either. The mishearing did not occur in its 44 calls.
+
+The Saturday reschedules were right in all 6 calls here and all 8 on `main`, so this run does not show a benefit from that fix.

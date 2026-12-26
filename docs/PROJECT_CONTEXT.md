@@ -165,7 +165,9 @@ Honest reading: a 9-point gain on 50 calls is suggestive, not proof. Much of v1'
 - CI: pytest with a real MongoDB, smoke test with a WebRTC call, ESLint, TypeScript, Next.js build. A pre-push hook blocks direct pushes to main.
 - Updated Next.js 16.3.8 -> 16.5.2, clearing npm audit findings (2 critical, 1 high, 8 moderate).
 
-## 6. State right now (22 December)
+## 6. State right now (22 December, updated 26 December)
+
+**Update, 26 December.** The work in 6.2 is now committed on `perf/voice-under-1200` with `main` merged in, and is **not merged to `main`**. 758 backend tests pass with MongoDB on. Three live sweeps passed 27/33 calls, against 43/44 on `main`, at the same median (1.21 s). The main faults were talking over a caller's goodbye and one wrong reschedule. See `docs/VOICE_LATENCY_2026-12-18.md`. The "जी," branch in 6.3 is now PR #4.
 
 ### 6.1 Verified today
 Backend tests on the current working tree: **665 passed, 54 skipped** (the skips are database tests; MongoDB was not reachable). Frontend lint and build and the live voice sweeps were not rerun.

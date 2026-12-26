@@ -18,11 +18,18 @@ first, on the simulated line. No phone network is included. Hold messages
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Original code | 1 | 42 | 2,114 ms | 1,950–2,363 | 2,799 ms | not kept |
 | Sections 1–4 below (PR #2, 1.0 s wait) | 3 | 131 | 1,523 ms | 1,426–1,717 | 2,543 ms | 21/33 |
-| `main` today, with section 5 | 3 | 134 | 1,395 ms | 1,183–1,588 | 3,108 ms | 26/33 |
+| `main` on 18 December, with section 5 | 3 | 134 | 1,395 ms | 1,183–1,588 | 3,108 ms | 26/33 |
 | 18 Dec working tree, with Groq | 3 | 125 | 1,028 ms | 949–1,208 | 1,970 ms | 30/33 |
+| `main` on 25 December (`8d52716`) | 4 | 165 | 1,208 ms | 999–1,332 | 2,458 ms | 43/44 |
+| `perf/voice-under-1200`, same day, no Groq | 3 | 126 | 1,207 ms | 1,022–1,418 | 1,921 ms | 27/33 |
+
+The two 25 December rows were run one call at a time with a check that nothing
+else was using the CPU, so compare them with each other, not with the rows
+above. The branch was no faster than `main` and failed more calls, so it was
+not merged. Reasons are in `VOICE_LATENCY_2026-12-18.md`.
 
 `main` is faster than the original by about 0.75 s (0.48–1.10). All of the
-first three rows use the same models. The last row also had an optional second
+first three rows use the same models. The Groq row also had an optional second
 model on (Groq GPT-OSS 20B, off by default) and is not a same-model result.
 
 An earlier version of this page quoted 1,258 ms for the merged build. That was
