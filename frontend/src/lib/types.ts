@@ -56,6 +56,8 @@ export type CallConfig = {
   tool_filler: string;
   tool_wait_message: string;
   tool_wait_secs: number;
+  acknowledgment: string;
+  acknowledgment_delay_secs: number;
   record_audio: boolean;
 };
 
@@ -170,6 +172,8 @@ export function defaultAgentConfig(): AgentConfig {
       tool_filler: "जी, एक second।",
       tool_wait_message: "बस थोड़ा सा और, अभी check हो रहा है।",
       tool_wait_secs: 3,
+      acknowledgment: "",
+      acknowledgment_delay_secs: 0.8,
       record_audio: true,
     },
     tools: [],

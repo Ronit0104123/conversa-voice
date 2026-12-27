@@ -141,3 +141,21 @@ withdrawn-tool fix (see ARCHITECTURE.md §6). Same line measurement and suite.
   1.0 s, bound by Deepgram's ~1 s interim cadence). All three failed before
   these changes.
 - No call went silent after the withdrawn-tool fix (it had once in 33 calls).
+
+## Reply delay · 25 December 2026
+
+Goal: a median under 1 s with the same models. Same simulated line and COD suite, one call at a time, 11 calls a round.
+
+| | `main` (4 rounds) | "जी," when the caller waits (4 rounds) | Plus name-confirmed readout (4 rounds) |
+| --- | --- | --- | --- |
+| Median | 1.23 s | 1.04 s | 0.99 s (rounds: 1.12, 0.98, 0.99, 0.97) |
+| Replies under 1 s | 71 of 169 | 86 of 174 | 86 of 167 |
+| Scenarios passed | 40 of 44 | 37 of 44 | 40 of 44 |
+| Calls with a talk-over | 0 | 1 | 3 |
+
+- The bootstrap 95% interval for 0.99 s is 0.87–1.22 s, so the margin under 1 s is thin.
+- None of the four talk-overs came from "जी,". All were ordinary replies during a sign-off.
+- An earlier "जी," that also followed remarks and polite requests measured 0.89 s but talked over callers in 5 of 22 calls.
+- No model swap helped from Singapore: first token p50 was 994 ms for GPT-4.1 mini, 1,070 ms on its priority tier, 1,123–1,144 ms for two newer OpenAI models and 1,567–2,525 ms for two Gemini Flash-Lite models (8 requests each).
+- `saturday` and `nobody_home_thursday` fail on some Fridays: the model reads "Saturday" as the one after Thursday's delivery.
+- No real phone calls were made. A phone network adds its own delay.

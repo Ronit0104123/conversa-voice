@@ -60,7 +60,7 @@ def opening_line(config: AgentConfig, tool_name: str, *, quiet: bool, turns: int
 
 def fixed_lines(config: AgentConfig) -> list[str]:
     """Generic tool speech. A receipt still needs a matching successful write."""
-    lines = [config.call.tool_filler, config.call.tool_wait_message]
+    lines = [config.call.acknowledgment, config.call.tool_filler, config.call.tool_wait_message]
     if local_receipts(config):
         lines += [CONFIRMED, CANCELLED]
     lines += [t.speak_on_start for t in config.tools if t.enabled]

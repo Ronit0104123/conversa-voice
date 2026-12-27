@@ -48,7 +48,7 @@ from pipecat.turns.user_stop import BaseUserTurnStopStrategy, SpeechTimeoutUserT
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.agent.dictation import complete_readback_confirmation, dictated_address, pause_for
-from app.agent.order_replies import complete_order_phrase, normalize, unfinished_thanks
+from app.agent.order_replies import complete_order_phrase, normalize, self_introduction, unfinished_thanks
 from app.agents.schema import TurnTakingConfig
 from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto
 
@@ -184,6 +184,10 @@ class OrderTurnStopStrategy(SpeculativeSmartTurnStopStrategy):
             # Direct goodbyes have no model delay to absorb a short breath.
             # New speech cancels this pending stop just like an address pause.
             delay = max(delay, 1.05 - quiet)
+        if self._auto and self_introduction(text):
+            # The readout follows at once (order_replies.py). pause_for already holds
+            # a bare introduction longer; this covers one ending in "…बताइए".
+            delay = max(delay, 0.9 - quiet)
         if self._auto and unfinished_thanks(text):
             delay = max(delay, 1.5 - quiet)
         if not delay:

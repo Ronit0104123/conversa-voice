@@ -290,6 +290,18 @@ async def test_a_long_silence_is_not_all_cut(tts, monkeypatch):
     assert 300 <= played < 500  # at most LEAD_MAX_TRIM_SECS of the 800 ms goes
 
 
+async def test_a_tight_line_loses_azures_trailing_silence(tts, monkeypatch):
+    tts.keep_tight("नमस्ते")
+    frames = await _spoken(tts, monkeypatch, "a", _pcm((20, 4000), (100, 0)), _pcm((20, 4000), (300, 0)), _pcm((900, 0)))
+    # The pause between sounds stays; 120 ms of the 1.2 s at the end is played.
+    assert b"".join(f.audio for f in frames) == _pcm((20, 4000), (100, 0), (20, 4000), (120, 0))
+
+
+async def test_other_lines_keep_their_trailing_silence(tts, monkeypatch):
+    frames = await _spoken(tts, monkeypatch, "a", _pcm((20, 4000), (900, 0)))
+    assert b"".join(f.audio for f in frames) == _pcm((20, 4000), (900, 0))
+
+
 async def test_reconnecting_during_a_stall_keeps_prepared_clips(tts, monkeypatch):
     from unittest.mock import Mock
     from app.agent.prepared_speech import PreparedSynthesizer

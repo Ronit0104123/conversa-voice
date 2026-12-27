@@ -6,7 +6,7 @@ from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection
 
 from app.agent.order_privacy import OrderTurnGuard
-from app.agent.order_replies import local_receipts, receipt, routine_reply, stock_order
+from app.agent.order_replies import confirms_name, local_receipts, receipt, routine_reply, stock_order
 from app.agent.state import CallState
 from app.agents.prompting import render_first_message
 from app.agents.templates import demo_agent_config
@@ -331,3 +331,28 @@ async def test_order_guard_withdraws_speculation_before_speaking(answer):
     guard.broadcast_frame.assert_awaited_once_with(EagerEndOfTurnCancelFrame)
     guard.push_frame.assert_not_awaited()
     assert not state.order.last_action and not state.ending
+
+
+@pytest.mark.parametrize("text, name", [
+    ("हां, राहुल बोल रहा हूं.", "Rahul"), ("जी हां, मैं Rahul बोल रहा हूं.", "Rahul"), ("हां जी, मैं प्रिया बोल रही हूं, बताइए.", "Priya Sharma"),
+    ("हां, विक्रम बोल रहा हूं", "Vikram"), ("हां, शिखा बोल रही हूँ", "Shikha"), ("हां, ज़ोया बोल रही हूं", "Zoya"),
+])
+def test_the_customer_confirming_by_name_is_recognized_in_either_script(text, name):
+    assert confirms_name(text, name)
+
+
+@pytest.mark.parametrize("text, name", [
+    ("हां, सुरेश बोल रहा हूं.", "Rahul"), ("राहुल का भाई बोल रहा हूं", "Rahul"), ("हां, राहुल बोल रहा हूं, order cancel कर दो", "Rahul"),
+    ("राहुल बोल रहा हूं", "Rahul"), ("हां, रोहित बोल रहा हूं", "Rahul"), ("हां, राहुल बोल रहा हूं", ""), ("हां, भाई बोल रहा हूं", "Rahul"),
+    ("हां, माया बोल रही हूं", "Mayank"), ("हां, राहुल नहीं बोल रहा हूं", "Rahul"),
+])
+def test_any_other_name_or_request_goes_to_the_model(text, name):
+    assert not confirms_name(text, name)
+
+
+def test_only_the_named_customer_hears_the_order_at_once():
+    config = demo_agent_config()
+    greeting = render_first_message(config)
+    reply = lambda text: routine_reply([assistant(greeting), user(text)], greeting, config.variables, "")
+    assert config.variables["items"] in reply("हां, राहुल बोल रहा हूं.")
+    assert reply("हां, सुरेश बोल रहा हूं.") is None

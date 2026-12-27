@@ -124,6 +124,7 @@ def config() -> AgentConfig:
             max_duration_secs=240,
             max_duration_message="माफ़ कीजिए, हमें call ख़त्म करनी होगी। धन्यवाद!",
             max_reply_words=35,
+            acknowledgment="जी,",
         ),
         tools=[update_order_tool()],
         analysis=ANALYSIS,
