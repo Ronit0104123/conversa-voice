@@ -72,6 +72,36 @@ _CONFIRM = re.compile(
 )
 
 
+_SELF_INTRO = re.compile(
+    r"(?:जी )?(?:हां|हाँ|haan)(?: जी)?(?: मैं)? (?P<name>[a-zA-Z\u0900-\u097f]{2,30})(?: ही)? बोल (?:रहा|रही) (?:हूं|हूँ)"
+    r"(?: (?:बोलिए|बोलिये|बताइए|बताइये))?", re.I,
+)
+# Enough of each script to tell whether two spellings are the same name.
+_DEVANAGARI = dict(zip("कखगघचछजझटठडढतथदधनणपफबभमयरलवशषसहंँङञ", "kkggccjjttddttddnnpfbbmyrlvssshnnnn", strict=True))
+
+
+def _consonants(name: str) -> str:
+    """"Rahul" and "राहुल" are both "rhl"."""
+    out = name.casefold()
+    for a, b in (("ksh", "ks"), ("sh", "s"), ("ch", "c"), ("kh", "k"), ("gh", "g"), ("th", "t"), ("dh", "d"), ("bh", "b"),
+                 ("ph", "f"), ("jh", "j"), ("w", "v"), ("z", "j"), ("q", "k"), ("x", "ks")):
+        out = out.replace(a, b)
+    out = "".join(_DEVANAGARI.get(c, c) for c in out)
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[^b-df-hj-np-tv-z]", "", out))
+
+
+def confirms_name(text: str, customer: str) -> bool:
+    """"हां, राहुल बोल रहा हूं" from Rahul. Any other name needs the model, which guards the order."""
+    said = _SELF_INTRO.fullmatch(normalize(text))
+    first = next(iter(str(customer or "").split()), "")
+    want = _consonants(first)
+    return bool(said and len(want) >= 2 and _consonants(said["name"]) == want)
+
+
+def self_introduction(text: str) -> bool:
+    return bool(_SELF_INTRO.fullmatch(normalize(text)))
+
+
 def normalize(text: str) -> str:
     return re.sub(r"[\s,.!।]+", " ", text).strip()
 
@@ -108,7 +138,7 @@ def complete_order_phrase(text: str) -> bool:
     """Only a self-contained utterance can disambiguate a hesitant acoustic endpoint."""
     words = normalize(text)
     return explicit_order_request(words) or any(pattern.fullmatch(words) for pattern in (
-        _INTRO, _SIGNOFF, _HELLO, _PAYMENT, _DISPUTE, _REPEAT, _ADDRESS_CHANGE,
+        _INTRO, _SELF_INTRO, _SIGNOFF, _HELLO, _PAYMENT, _DISPUTE, _REPEAT, _ADDRESS_CHANGE,
     )) or words in ("नहीं", "नही", "ठीक है")
 
 
@@ -237,19 +267,6 @@ NEW_ADDRESS = "क्या आप पूरा नया address और पा�
 ROUTINE_LINES = (THANKS, GOODBYE, WELCOME, CLARIFY_NO, CANCEL_REASON, NEW_ADDRESS)
 
 
-def _affirmed_name(text: str, variables: dict) -> bool:
-    """An explicit yes plus the exact customer name following the identity question."""
-    name = str(variables.get("customer_name", "")).strip()
-    if not re.fullmatch(r"[a-zA-Z\u0900-\u097f]{1,40}", name):
-        return False
-    # Like the stock agent name, the demo customer can be transcribed in
-    # either script. Never guess a spelling for another recipient.
-    names = r"(?:rahul|राहुल)" if name.casefold() == "rahul" else re.escape(name)
-    return bool(re.fullmatch(
-        rf"(?:जी )?(?:हाँ|हां) (?:मैं )?{names} बोल (?:रहा|रही) (?:हूं|हूँ)", text, re.I,
-    ))
-
-
 def routine_reply(messages: list, greeting: str, variables: dict, action: str, delivery_date: str = "") -> str | None:
     if not greeting or not messages or messages[-1].get("role") != "user":
         return None
@@ -310,7 +327,7 @@ def routine_reply(messages: list, greeting: str, variables: dict, action: str, d
     # Only a complete, uninterrupted greeting followed by a simple affirmative.
     if any(m.get("role") != "user" for m in messages[1:]):
         return None
-    if _INTRO.fullmatch(text) or _affirmed_name(text, variables):
+    if _INTRO.fullmatch(text) or confirms_name(text, variables.get("customer_name", "")):
         return readout
     return None
 

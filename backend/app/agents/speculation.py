@@ -95,6 +95,10 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
         self._judging: Optional[asyncio.Task] = None
         self._finishing: Optional[asyncio.Task] = None
         self._early_paused = False  # quiet for a moment, before the VAD stop
+        # Smart Turn itself called the caller's latest pause the end of their turn
+        # (not the finished-sentence rule or the wait cap).
+        self.smart_turn_sure = False
+        self.last_turn_text = ""  # the committed transcript of the turn that last ended
 
     def _heard(self) -> str:
         return " ".join(t.strip() for t in [*self._finals, self._interim] if t.strip())
@@ -141,6 +145,7 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
             if pause != self._pause:
                 return
             self._turn_complete = state == EndOfTurnState.COMPLETE
+            self.smart_turn_sure = self._turn_complete
             if not self._turn_complete and FINISHED_SENTENCE_WAIT_SECS < self._turn_analyzer.params.stop_secs:
                 if self._finishing is not None:
                     await self.task_manager.cancel_task(self._finishing)
@@ -218,6 +223,7 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
             self.withdrawn_downstream()
         elif isinstance(frame, VADUserStartedSpeakingFrame):
             self._early_paused = False
+            self.smart_turn_sure = False
             await self._withdraw()
         elif isinstance(frame, VADUserStoppedSpeakingFrame):
             await self._speculate()
@@ -255,6 +261,7 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
     async def trigger_user_turn_stopped(self, *, enable_user_speaking_frames: Optional[bool] = None):
         speculation, self._speculation = self._speculation, None
         committed = self._committed()
+        self.last_turn_text = committed
         # Punctuation and order state can change how the final turn is handled
         # even when its spoken words match the interim transcript.
         if (speculation is not None and same_words(speculation.text, committed)

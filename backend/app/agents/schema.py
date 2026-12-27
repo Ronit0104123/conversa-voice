@@ -144,6 +144,12 @@ class CallConfig(_Base):
     # Said once if the caller is still waiting on a tool after tool_wait_secs.
     tool_wait_message: str = "बस थोड़ा सा और, अभी check हो रहा है।"
     tool_wait_secs: float = Field(default=3, ge=1, le=20)
+    # Said from a remembered clip when the caller's turn has ended and no reply
+    # has started acknowledgment_delay_secs after they stopped talking
+    # (app/agent/acknowledge.py), so a slow LLM reply opens sooner. The reply's
+    # own leading repeat is dropped. Empty = off.
+    acknowledgment: str = ""
+    acknowledgment_delay_secs: float = Field(default=0.8, ge=0, le=2)
     # Record the call (caller and agent audio) to find and fix turn-taking and
     # speech-recognition mistakes. Callers are told the call is recorded.
     record_audio: bool = True
