@@ -515,3 +515,31 @@ def test_repeated_dispute_allows_time_for_the_next_request():
 
     assert pause_for("धन्यवाद. लेकिन मैंने कोई order दिया ही नहीं है.", quiet=0.7) == pytest.approx(0.8)
     assert pause_for("धन्यवाद. लेकिन मैंने कोई order दिया ही नहीं है. कृपया इसे ध्यान में रखें.") == 0
+
+
+@pytest.mark.parametrize("goodbye", ["अलविदा.", "ठीक है, अलविदा।", "Bye!"])
+@pytest.mark.parametrize("quiet,held", [(0.3, True), (1.2, True), (1.6, False)])
+async def test_bare_goodbye_leaves_time_for_a_trailing_thanks(monkeypatch, goodbye, quiet, held):
+    from unittest.mock import AsyncMock, Mock
+
+    from app.agents import turns
+
+    s = turns.OrderTurnStopStrategy(turn_analyzer=Mock(), auto=True)
+    s._silence_start = turns.time.monotonic() - quiet
+    s._parts = [goodbye]
+    manager = Mock()
+    monkeypatch.setattr(s, "_task_manager", manager)
+    stop = AsyncMock()
+    monkeypatch.setattr(TurnAnalyzerUserTurnStopStrategy, "trigger_user_turn_stopped", stop)
+    await s.trigger_user_turn_stopped()
+    assert manager.create_task.called is held
+    assert stop.await_count == (0 if held else 1)
+    if held:
+        manager.create_task.call_args.args[0].close()
+
+
+def test_complete_farewell_is_not_a_bare_goodbye():
+    from app.agent.order_replies import bare_goodbye
+
+    for text in ("अलविदा, धन्यवाद!", "धन्यवाद, अलविदा।", "अलविदा, order cancel कर दो", "नमस्ते", "बाय the way"):
+        assert not bare_goodbye(text)

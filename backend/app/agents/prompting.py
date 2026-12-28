@@ -131,9 +131,7 @@ def render_system_prompt(
     if stock_delivery:
         parts.append(
             "For a weekday request use the first matching future date in this calendar, "
-            "even if it comes before the scheduled delivery. Never substitute another day. "
-            "If a Hindi or Hinglish caller signs off with just 'Thanks' after the receipt, "
-            "say only 'धन्यवाद, अलविदा।' in the farewell."
+            "even if it comes before the scheduled delivery. Never substitute another day."
         )
     if config.knowledge.strip():
         parts.append("# Reference information (answer only from this when it applies)\n" + render_template(config.knowledge, values).strip())

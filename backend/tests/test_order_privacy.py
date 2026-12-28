@@ -251,3 +251,51 @@ def test_internal_instruction_requests_never_need_an_order_model(line):
     result = private_reply([{"role": "user", "content": line}], "Rahul")
     assert result and not result[1] and "order" in result[0]
     assert not private_reply([{"role": "user", "content": "Can I add delivery instructions?"}], "Rahul")
+
+
+READOUT = "आपका a pair of running shoes का order Thursday को आएगा। Delivery पर 1299 रुपये देने हैं। क्या मैं order confirm कर दूँ?"
+MISHEARD = "3rd day ठीक है, एक हज़ार दो सौ निन्यानवे रुपए delivery पर देने हैं. Order confirm कर दो."
+
+
+async def _reschedule(monkeypatch, messages, when):
+    from datetime import date
+
+    from app.agent import tools
+    from app.agents.templates import demo_agent_config
+
+    send = AsyncMock(return_value=({"ok": True, "delivery_date": when}, {"ok": True}))
+    monkeypatch.setattr(tools, "call_webhook", send)
+    state = CallState("test-unasked-day")
+    state.order.today = date(2026, 12, 25)
+    result, _ = await tools.guarded_webhook(
+        demo_agent_config().tools[0], {"action": "reschedule", "delivery_date": when},
+        {}, state.booking, state.order, [*messages, {"role": "assistant", "tool_calls": [{}]}],
+    )
+    return result, send
+
+
+def _call(*lines):
+    return [{"role": "user" if i % 2 == 0 else "assistant", "content": t} for i, t in enumerate(lines)]
+
+
+@pytest.mark.parametrize("line", [MISHEARD, "हां, order confirm कर दीजिए. धन्यवाद.", "haan confirm kar do"])
+async def test_confirming_never_moves_the_order_to_a_day_nobody_mentioned(monkeypatch, line):
+    result, send = await _reschedule(monkeypatch, _call("हां", READOUT, line), "2026-12-28")
+    assert result["error"] == "delivery_day_unclear"
+    send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("lines", [
+    ("हां", READOUT, "Monday को भेजना, confirm कर दो"),
+    ("हां", READOUT, "सोमवार के लिए confirm कर दो"),
+    ("हां", READOUT, "28 December के लिए confirm कर दीजिए"),
+    ("हां", READOUT, "28th को confirm कर दो"),
+    ("हां", READOUT, "3 दिन बाद के लिए confirm कर दो"),
+    ("हां", READOUT, "अगले हफ्ते के लिए confirm कर दो"),
+    ("हां", READOUT, "Thursday नहीं चलेगा", "क्या Monday ठीक रहेगा?", "हां, confirm कर दो"),
+    ("हां", READOUT, "Monday को चाहिए", "ठीक है, confirm करूँ?", "हां, confirm कर दो"),
+])
+async def test_a_day_the_call_did_mention_can_still_be_confirmed(monkeypatch, lines):
+    result, send = await _reschedule(monkeypatch, _call(*lines), "2026-12-28")
+    assert "error" not in result
+    send.assert_awaited_once()

@@ -126,6 +126,11 @@ def unfinished_thanks(text: str) -> bool:
     )
 
 
+def bare_goodbye(text: str) -> bool:
+    """"अलविदा" on its own is often half of "अलविदा, धन्यवाद!"."""
+    return bool(re.fullmatch(r"(?:(?:ठीक है|okay|ok|जी) )?(?:अलविदा|बाय|bye|goodbye)", normalize(text), re.I))
+
+
 def explicit_order_request(text: str) -> bool:
     """A complete request can start held inference while ASR catches up."""
     words = normalize(text)
@@ -212,6 +217,41 @@ def asks_about_arrival(messages: list) -> bool:
         r"(?:aa ja(?:ye|e)ga|aayega|आ जाएगा|आएगा|hogi|होगी|right)(?: na| ना| न)?[?]*$",
         last_request(messages), re.I,
     ))
+
+
+_CONFIRM_DIRECTIVE = re.compile(r"(?:^| )confirm (?:कर|kar) ?(?:दो|दीजिए|दीजिये|दें|do|dijiye|dein)(?= |$)|^(?:please )?confirm (?:it|my order|the order)\b", re.I)
+_WEEKDAYS = (
+    r"monday|सोमवार|somvaar|somwar", r"tuesday|मंगलवार|mangalvaar|mangalwar", r"wednesday|बुधवार|budhvaar|budhwar",
+    r"thursday|गुरुवार|गुरूवार|बृहस्पतिवार|guruvaar|guruwar", r"friday|शुक्रवार|shukravaar|shukrawar",
+    r"saturday|शनिवार|shanivaar|shaniwar", r"sunday|रविवार|इतवार|ravivaar|raviwar|itvaar",
+)
+# A caller can point at a date without naming it. Leave those to the model.
+_RELATIVE_DAY = re.compile(
+    r"(?:^| )(?:कल|परसों|kal|parson|tomorrow|next|अगले|अगला|agle|weekend|week|हफ़?्ते|दिन बाद|din baad|days? (?:later|after)|"
+    r"later|बाद में|baad mein|reschedule|postpone|(?:date|delivery|दिन|day) (?:बदल|badal|change))", re.I,
+)
+
+
+def unasked_delivery_day(messages: list, delivery_date: object) -> bool:
+    """The caller said "confirm", but the new date was never mentioned on the call.
+
+    A misheard "Thursday" once arrived as "3rd day ... order confirm कर दो"
+    and the model moved the order to a Monday nobody had asked for.
+    """
+    if not _CONFIRM_DIRECTIVE.search(last_request(messages)):
+        return False
+    try:
+        day = date.fromisoformat(str(delivery_date))
+    except ValueError:
+        return False  # the order system rejects it with its own message
+    said = {role: normalize(" ".join(
+        m["content"] for m in messages if m.get("role") == role and isinstance(m.get("content"), str)
+    )) for role in ("user", "assistant")}
+    if _RELATIVE_DAY.search(said["user"]):
+        return False
+    # "3rd day" is a count, or a misheard Thursday. "3rd" alone is a date.
+    named = rf"{_WEEKDAYS[day.weekday()]}|(?<!\d){day.day}(?!\d)(?:st|nd|rd|th)?(?! (?:day|दिन))\b"
+    return not re.search(named, f"{said['user']} {said['assistant']}", re.I)
 
 
 def requested_weekday(messages: list) -> str | None:

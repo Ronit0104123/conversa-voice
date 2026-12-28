@@ -49,7 +49,7 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.agent.dictation import complete_readback_confirmation, dictated_address, pause_for
 from app.agent.order_replies import (
-    complete_order_phrase, explicit_order_request, normalize, self_introduction, unfinished_thanks,
+    bare_goodbye, complete_order_phrase, explicit_order_request, normalize, self_introduction, unfinished_thanks,
 )
 from app.agents.schema import TurnTakingConfig
 from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto, same_words
@@ -200,7 +200,7 @@ class OrderTurnStopStrategy(SpeculativeSmartTurnStopStrategy):
             # The readout follows at once (order_replies.py). pause_for already holds
             # a bare introduction longer; this covers one ending in "…बताइए".
             delay = max(delay, 0.9 - quiet)
-        if self._auto and unfinished_thanks(text):
+        if self._auto and (unfinished_thanks(text) or bare_goodbye(text)):
             delay = max(delay, 1.5 - quiet)
         if not delay:
             await stop(enable_user_speaking_frames=enable_user_speaking_frames)

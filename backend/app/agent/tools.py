@@ -32,7 +32,7 @@ from pipecat.services.llm_service import FunctionCallParams
 
 from app.agent.booking import BookingGuard
 from app.agent.order_privacy import private_reply
-from app.agent.order_replies import asks_about_arrival, explicitly_reconfirms, local_receipts, next_weekday, receipt, requested_weekday
+from app.agent.order_replies import asks_about_arrival, explicitly_reconfirms, local_receipts, next_weekday, receipt, requested_weekday, unasked_delivery_day
 from app.agent.state import CallState, OrderUpdates
 from app.agents.schema import AgentConfig, WebhookTool
 
@@ -351,6 +351,13 @@ async def guarded_webhook(
                 refusal = {
                     "error": "delivery_question",
                     "instruction": "No change made. Answer with the scheduled day and clarify before changing delivery.",
+                }
+                return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+            if action == "reschedule" and order.today and unasked_delivery_day(messages, arguments.get("delivery_date")):
+                refusal = {
+                    "error": "delivery_day_unclear",
+                    "instruction": "No change made. The caller said to confirm and never mentioned this date. "
+                                   "Ask whether to keep the scheduled day or which other day they want, then wait.",
                 }
                 return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
             if action == "reschedule" and order.today and (day := requested_weekday(messages)):

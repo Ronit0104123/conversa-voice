@@ -59,3 +59,18 @@ Three full sweeps of `perf/voice-under-1200` at `dcfdcf9`, GPT-4.1 mini only, Gr
 - **One wrong order change.** Deepgram heard "3rd day" in a turn that ended "Order confirm कर दो", and the model moved the delivery to Monday 28 December. No guard caught it: the date checks need a named weekday or an arrival question. `main` has no guard for this either. The mishearing did not occur in its 44 calls.
 
 The Saturday reschedules were right in all 6 calls here and all 8 on `main`, so this run does not show a benefit from that fix.
+
+### Retest after the fixes (rule written on 28 December, before any call)
+
+The branch now includes `main` at `49e3d91` (PR #4) and three fixes for the faults above:
+
+- The added farewell instruction is gone from the order prompt.
+- A bare "अलविदा" waits 1.5 s of silence, as a bare "धन्यवाद" already did.
+- If the caller says "confirm", a reschedule to a date nobody mentioned on the call is refused before it reaches the order system. Replayed over the 129 reschedules in saved reports, this refuses only the known wrong one.
+
+The retest is the same 33 calls (11 scenarios, three times each), one at a time, repeated only for outside CPU load of 0.35 cores or more. It is compared with PR #4's 44 calls from 25 December. The branch may merge only if all of these hold:
+
+1. At least 32 of 33 calls pass (PR #4 passed 42 of 44, 95.5%).
+2. No wrong order change.
+3. At most one call where the agent talks over the caller.
+4. The median response is under 1,200 ms, and the 95% interval for the difference from PR #4 includes zero or favours the branch.
