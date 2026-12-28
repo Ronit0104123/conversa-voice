@@ -108,6 +108,17 @@ jobs:
       - name: Server log
         if: failure()
         run: tail -300 server.log
+      # `uv run` holds the uv cache lock while the server runs. On a cache miss
+      # setup-uv prunes the cache in its cleanup step and would time out.
+      - name: Stop the server
+        if: always()
+        run: |
+          pkill -f "python -m app.server" || true
+          for i in $(seq 1 20); do
+            pgrep -f "python -m app.server" > /dev/null || exit 0
+            sleep 1
+          done
+          pkill -9 -f "python -m app.server" || true
 
   frontend:
     name: Frontend lint, types and build
