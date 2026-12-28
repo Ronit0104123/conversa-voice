@@ -61,7 +61,7 @@ from app.agent.sanitizer import SpeechSanitizer, TranscriptFilter
 from app.agent.state import CallState
 from app.agent.tools import build_tools, mutual_goodbye, order_tool_selector, register_tools
 from app.api.demo_tools.local import shared_transport
-from app.agents.prompting import call_variables, render_first_message, render_system_prompt
+from app.agents.prompting import agent_date, call_variables, render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo
 from app.agents.schema import AgentConfig
 from app.agents.turns import build_turn_params, effective_end_of_turn
@@ -192,6 +192,7 @@ async def run_bot(
     record = state.record
     record.agent_name = agent.name
     state.variables = call_variables(config, overrides)
+    state.order.today = agent_date(config) if local_receipts(config) else None
     system_prompt = render_system_prompt(config, overrides)
     first_message = render_first_message(config, overrides) if config.first_message_mode == "assistant_first" else ""
 
@@ -230,6 +231,11 @@ async def run_bot(
     hold_orders = bool(guard and local_receipts(config) and hasattr(svc.llm, "settle_order"))
     if hold_orders:
         svc.llm.hold_local_orders = True
+        from app.agent.order_model import MODEL, OrderModel, enabled
+
+        if enabled(config):
+            svc.llm.order_model = OrderModel(os.environ["GROQ_API_KEY"], state.variables, state.order.today)
+            record.stack["order_model"] = f"groq:{MODEL}"
 
     def on_speculation(verdict: str) -> None:
         record.note_speculation(verdict)

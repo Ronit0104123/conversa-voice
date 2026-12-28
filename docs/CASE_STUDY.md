@@ -516,7 +516,8 @@ no prompt change can fix them.
    real calls and pick the setting that cuts the cut-offs without making
    replies slow. Keep the wait cap: it bounds the cost of a wrong "not
    done".
-2. *Not a fine-tune.* This study planned to fine-tune Smart Turn on Hindi
+2. *Not a fine-tune* (written before DECISIONS.md §27, which reverses this).
+   This study planned to fine-tune Smart Turn on Hindi
    with a GPU kit. The kit was later removed unrun (DECISIONS.md §26):
    Hinglish fine-tunes of the model are already public, it would need
    hundreds of reviewed real calls, and on calls the model costs a median

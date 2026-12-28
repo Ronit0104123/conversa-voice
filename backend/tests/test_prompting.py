@@ -96,3 +96,14 @@ def test_order_prompt_waits_for_the_result_before_hanging_up():
     config.call.end_call_enabled = False
     assert "end_call" not in render_system_prompt(config)
     assert "update_order" not in render_system_prompt(agent())
+
+
+def test_stock_order_calendar_has_one_future_date_per_weekday():
+    from app.agents.templates import demo_agent_config
+
+    friday = datetime(2026, 12, 18, 15, tzinfo=ZoneInfo("Asia/Kolkata"))
+    prompt = render_system_prompt(demo_agent_config(), now=friday)
+    assert "Saturday December 19 = 2026-12-19" in prompt
+    assert "Friday December 25 = 2026-12-25" in prompt
+    assert "2026-12-26" not in prompt
+    assert "2026-12-26" in render_system_prompt(agent(), now=friday)

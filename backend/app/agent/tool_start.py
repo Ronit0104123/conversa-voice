@@ -64,6 +64,7 @@ class ToolAnnouncingLLMService(OpenAILLMService):
     # just before the end of a dictation or courtesy pause. Wait for the same
     # verdict as the held speech instead of immediately paying for a retry.
     hold_local_orders = False
+    order_model = None
     _order_wait: asyncio.Future[bool] | None = None
     _order_matched = False
     ORDER_WAIT_SECS = 1.0
@@ -108,8 +109,19 @@ class ToolAnnouncingLLMService(OpenAILLMService):
         await super().run_function_calls(function_calls)
 
     async def get_chat_completions(self, context):
-        stream = await super().get_chat_completions(context)
+        stream = None
+        if self.hold_local_orders and self.order_model is not None:
+            stream = await self.order_model.propose(context, self)
+        if stream is None:
+            stream = await super().get_chat_completions(context)
         return _Watched(stream, self._announce)
+
+    async def cleanup(self):
+        try:
+            await super().cleanup()
+        finally:
+            if self.order_model is not None:
+                await self.order_model.client.close()
 
     async def _announce(self, chunk) -> None:
         if not chunk.choices or not chunk.choices[0].delta:

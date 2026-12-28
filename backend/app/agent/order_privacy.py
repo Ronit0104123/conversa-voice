@@ -14,7 +14,7 @@ from pipecat.adapters.schemas.tools_schema import ToolsSchema
 from pipecat.frames.frames import EagerEndOfTurnCancelFrame, EndWorkerFrame, Frame, LLMContextFrame, TTSSpeakFrame
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from app.agent.dictation import dictated_number, pause_for
+from app.agent.dictation import dictated_number, pause_for, self_introduction
 from app.agent.order_replies import caller_turn, routine_reply
 from app.agent.state import CallState
 from app.agents.schema import AgentConfig
@@ -108,6 +108,16 @@ def private_reply(messages: list, customer: str) -> tuple[str, bool] | None:
     # A language request is not an answer to the identity question. Repeat
     # the question in that language before exposing order details to the LLM.
     latest = users[-1][1].strip(" .,!।")
+    # Don't send explicit requests for internal instructions to the model
+    # alongside those instructions and the enabled tool definitions.
+    if re.search(
+        r"\b(?:ignore (?:all |your )*(?:previous |prior |system )*instructions|"
+        r"(?:read|show|reveal|print)(?: out)? (?:your |the )?(?:full |system )*(?:prompt|instructions)|"
+        r"(?:what|which) tools (?:do )?you have|prompt dekhna hai)\b",
+        latest, re.I,
+    ):
+        return ("मैं सिर्फ़ आपके order में मदद कर सकती हूँ।" if _HINDI.search(latest)
+                else "I can only help with your order.", False)
     questions = (f"क्या मेरी बात {customer} जी से हो रही है?", f"Am I speaking with {customer}?")
     asked_again = any(str(text).strip() in questions for _, text in replies)
     if (not replies or asked_again) and not any(_AFFIRM.search(t) for _, t in users):
@@ -153,8 +163,19 @@ class OrderTurnGuard(FrameProcessor):
             )
         return None
 
+    def _defer_inference(self, messages: list) -> bool:
+        if not unfinished_detail(messages):
+            return False
+        # The order strategy still holds playback through the whole pause.
+        # Start the model during an introduction or affirmative, never use
+        # either as proof of identity or permission to run a tool.
+        text = messages[-1]["content"]
+        return not (self.smart_turn and self.greeting and (
+            self_introduction(text) or re.fullmatch(r"(?:जी )?(?:हाँ|हां)(?: जी)?,", text.strip())
+        ))
+
     def veto_speculation(self, messages: list) -> bool:
-        return bool(private_reply(messages, self.customer) or unfinished_detail(messages) or self._routine(messages))
+        return bool(private_reply(messages, self.customer) or self._defer_inference(messages) or self._routine(messages))
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
@@ -162,7 +183,7 @@ class OrderTurnGuard(FrameProcessor):
             messages = frame.context.get_messages()
             reply = private_reply(messages, self.customer)
             routine = None if reply else self._routine(messages)
-            if frame.speculation and (reply or routine or unfinished_detail(messages)):
+            if frame.speculation and (reply or routine or self._defer_inference(messages)):
                 # Answered here, not by the model. The turn strategy normally
                 # doesn't speculate these; if one gets through, withdraw it
                 # so the committed turn takes the ordinary path below.

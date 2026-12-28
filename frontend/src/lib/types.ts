@@ -38,10 +38,15 @@ export type TurnTakingConfig = {
   end_of_turn: EndOfTurnMode;
   silence_timeout_secs: number;
   smart_turn_max_wait_secs: number;
+  /** "" = the bundled Smart Turn; otherwise a retrained model that beat it. */
+  smart_turn_model: string;
   vad_confidence: number;
   vad_start_secs: number;
   vad_stop_secs: number;
 };
+
+/** GET /api/turn-models: the server refuses a model that isn't live_ok. */
+export type TurnModel = { name: string; label: string; live_ok: boolean; reason?: string | null };
 
 export type CallConfig = {
   idle_timeout_secs: number;
@@ -155,6 +160,7 @@ export function defaultAgentConfig(): AgentConfig {
       end_of_turn: "auto",
       silence_timeout_secs: 0.8,
       smart_turn_max_wait_secs: 1.0,
+      smart_turn_model: "",
       vad_confidence: 0.7,
       vad_start_secs: 0.2,
       vad_stop_secs: 0.2,

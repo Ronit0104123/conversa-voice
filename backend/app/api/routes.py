@@ -24,6 +24,8 @@ from app.agents.prompting import render_first_message, render_system_prompt
 from app.agents.repo import AgentRecord, AgentRepo, clean_phone_numbers, phone_key
 from app.agents.schema import AgentConfig, template_variables
 from app.agents.templates import DEMO_AGENT_ID, TEMPLATES, get_template
+from app.agents.turn_models import available as available_turn_models
+from app.agents.turn_models import switch_refusal
 from app.analysis import analyze_call
 from app.api import datasets, demo_tools, evals, public, quality, recordings, review, tuning
 from app.api.auth import is_admin, public_studio, require_admin, require_viewer
@@ -173,6 +175,12 @@ async def catalog():
     return await run_in_threadpool(build_catalog)
 
 
+@api.get("/turn-models", dependencies=viewer)
+async def turn_models():
+    """Smart Turn models: the bundled one and the retrained ones, and whether each may go live."""
+    return {"models": await run_in_threadpool(available_turn_models)}
+
+
 @api.get("/templates", dependencies=viewer)
 async def templates():
     return {
@@ -214,6 +222,15 @@ async def list_agents(include_archived: bool = False):
     return {"agents": [_agent_summary(a, counts.get(a.id, 0)) for a in agents]}
 
 
+async def _check_turn_model(config: Optional[AgentConfig], current: str = "", agent_id: Optional[str] = None) -> None:
+    """A retrained Smart Turn model is saved only if it beat the one the agent runs."""
+    if config is None:
+        return
+    why = await run_in_threadpool(switch_refusal, config.turn_taking.smart_turn_model, current, agent_id)
+    if why:
+        raise HTTPException(status_code=422, detail=f"{config.turn_taking.smart_turn_model} can't go live: {why}.")
+
+
 @api.post("/agents", status_code=201, dependencies=admin)
 async def create_agent(body: AgentCreate):
     config = body.config
@@ -222,6 +239,7 @@ async def create_agent(body: AgentCreate):
         if template is None:
             raise HTTPException(status_code=422, detail=f"Unknown template: {body.template_id}")
         config = template["config"]
+    await _check_turn_model(config)
     agent = await AgentRepo.create(body.name.strip(), body.description, config=config)
     if body.template_id and body.config is None:
         await evals.import_template_suite(agent.id, body.template_id)  # its starter tests, if it has some
@@ -235,7 +253,8 @@ async def get_agent(agent_id: str):
 
 @api.put("/agents/{agent_id}", dependencies=admin)
 async def update_agent(agent_id: str, body: AgentUpdate):
-    await _agent_or_404(agent_id)
+    saved = await _agent_or_404(agent_id)
+    await _check_turn_model(body.config, saved.config.turn_taking.smart_turn_model, agent_id)
     phone_numbers = (
         await _check_phone_numbers(body.phone_numbers, agent_id) if body.phone_numbers is not None else None
     )

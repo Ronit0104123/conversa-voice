@@ -129,6 +129,35 @@ async def test_speaking_again_withdraws_the_reply_and_a_stale_verdict_is_ignored
     assert s.ends == []  # "complete" was about a pause that's over
 
 
+async def test_a_late_verdict_on_an_earlier_pause_does_not_end_a_later_one():
+    # The caller pauses, goes on, and pauses again before Smart Turn has judged
+    # either pause. "Complete" for the first says nothing about the second.
+    verdicts = []
+
+    class SlowAnalyzer(Analyzer):
+        async def analyze_end_of_turn(self):
+            verdicts.append(asyncio.get_running_loop().create_future())
+            return await verdicts[-1], None
+
+    s = await strategy(SlowAnalyzer())
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    await s.process_frame(final("मेरा पता है"))
+    await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    await settle()
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    await s.process_frame(final("B दो सौ चार"))
+    await settle()
+    assert len(verdicts) == 2
+    verdicts[0].set_result(EndOfTurnState.COMPLETE)
+    await settle()
+    assert s.ends == []
+    verdicts[1].set_result(EndOfTurnState.COMPLETE)
+    await settle()
+    assert s.ends == [True]
+    await s.cleanup()
+
+
 async def test_turns_answered_without_the_model_are_not_speculated():
     s = await strategy(veto=lambda text: "गलत नंबर" in text)
     await s.process_frame(VADUserStartedSpeakingFrame())
@@ -332,6 +361,20 @@ async def test_final_veto_overrides_a_matching_speculation():
     await s.cleanup()
 
 
+async def test_final_veto_overrides_a_reply_to_the_very_same_words():
+    # The guard can change its mind on the committed text alone: no question
+    # mark differs here, so only the veto keeps the held reply back.
+    s = await strategy(veto=lambda text: text == "हाँ।")
+    await s.process_frame(VADUserStartedSpeakingFrame())
+    await s.process_frame(interim("हाँ"))
+    await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+    await settle()
+    await s.process_frame(final("हाँ।"))
+    assert s.speculated == ["हाँ", None]
+    assert s.ends == [False] and s.settled == ["redone"]
+    await s.cleanup()
+
+
 async def test_a_dictation_pause_does_not_release_a_matching_held_reply():
     from app.agents.turns import OrderTurnStopStrategy
 
@@ -352,5 +395,43 @@ async def test_a_dictation_pause_does_not_release_a_matching_held_reply():
         await settle()
         assert s.ends == [True]
         assert s.speculated[-1] == "नया address है Green Park, Pune, PIN 411045"
+    finally:
+        await s.cleanup()
+
+
+async def test_final_order_phrase_does_not_wait_on_stalled_acoustic_model():
+    from functools import partial
+
+    from app.agents.turns import OrderTurnStopStrategy
+
+    analyzer = Analyzer()
+    analyzer.ready.clear()
+    s = await strategy(analyzer, strategy_type=partial(OrderTurnStopStrategy, auto=True))
+    s._stt_timeout = 0.9
+    try:
+        await s.process_frame(VADUserStartedSpeakingFrame())
+        await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.95))
+        await settle()
+        assert not s.ends
+        await s.process_frame(final("हाँ बोलिए।"))
+        assert s.ends == [True]
+        await s.handle_user_turn_stopped()
+        analyzer.ready.set()
+        await settle()
+        assert s.ends == [True]
+    finally:
+        await s.cleanup()
+
+
+async def test_question_cannot_release_a_held_order_instruction():
+    s = await strategy()
+    try:
+        await s.process_frame(VADUserStartedSpeakingFrame())
+        await s.process_frame(interim("order confirm कर दो"))
+        await s.process_frame(VADUserStoppedSpeakingFrame(stop_secs=0.2))
+        await settle()
+        await s.process_frame(final("order confirm कर दो?"))
+        assert s.cancels == [1]
+        assert s.ends == [False]
     finally:
         await s.cleanup()

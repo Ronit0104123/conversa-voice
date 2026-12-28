@@ -38,7 +38,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from app.agent.order_replies import CANCELLED, CONFIRMED, local_receipts, receipt
+from app.agent.order_replies import CANCELLED, CONFIRMED, ROUTINE_LINES, local_receipts, receipt
 from app.agent.tool_start import ToolStartingFrame
 from app.agent.tools import agent_turns, too_early
 from app.agents.schema import AgentConfig
@@ -62,7 +62,7 @@ def fixed_lines(config: AgentConfig) -> list[str]:
     """Generic tool speech. A receipt still needs a matching successful write."""
     lines = [config.call.acknowledgment, config.call.tool_filler, config.call.tool_wait_message]
     if local_receipts(config):
-        lines += [CONFIRMED, CANCELLED]
+        lines += [CONFIRMED, CANCELLED, *ROUTINE_LINES]
     lines += [t.speak_on_start for t in config.tools if t.enabled]
     return list(dict.fromkeys(line.strip() for line in lines if line.strip()))
 

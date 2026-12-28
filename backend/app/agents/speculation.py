@@ -130,6 +130,16 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
 
     async def _judge(self, pause: int, deadline: float, speech_end: float) -> None:
         try:
+            # Run the ASR deadline alongside the acoustic model. With a busy
+            # CPU a final, complete order phrase can be ready before the
+            # verdict. The usual turn-complete and transcript gates still apply.
+            if pause != self._pause:
+                return
+            if self._timeout_task:
+                await self.task_manager.cancel_task(self._timeout_task)
+            self._timeout_task = self.task_manager.create_task(
+                self._timeout_handler(max(0.0, deadline - time.time())), f"{self}::_timeout_handler"
+            )
             state, prediction = await self._turn_analyzer.analyze_end_of_turn()
             await self._handle_prediction_result(prediction)
             if pause != self._pause:
@@ -142,11 +152,6 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
                 self._finishing = self.task_manager.create_task(
                     self._finish_sentence(pause, speech_end + FINISHED_SENTENCE_WAIT_SECS), f"{self}::finish"
                 )
-            if self._timeout_task:
-                await self.task_manager.cancel_task(self._timeout_task)
-            self._timeout_task = self.task_manager.create_task(
-                self._timeout_handler(max(0.0, deadline - time.time())), f"{self}::_timeout_handler"
-            )
             await self._maybe_trigger_user_turn_stopped()
         finally:
             if pause == self._pause:
@@ -260,6 +265,7 @@ class SpeculativeSmartTurnStopStrategy(TurnAnalyzerUserTurnStopStrategy):
         # Punctuation and order state can change how the final turn is handled
         # even when its spoken words match the interim transcript.
         if (speculation is not None and same_words(speculation.text, committed)
+                and ("?" in speculation.text) == ("?" in committed)
                 and not (self._veto and self._veto(committed))):
             self._settled("kept")
             # The reply is on its way: only write the turn to the context.

@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from datetime import date
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Tuple
 
 import httpx
@@ -31,7 +32,7 @@ from pipecat.services.llm_service import FunctionCallParams
 
 from app.agent.booking import BookingGuard
 from app.agent.order_privacy import private_reply
-from app.agent.order_replies import local_receipts, receipt
+from app.agent.order_replies import asks_about_arrival, explicitly_reconfirms, local_receipts, next_weekday, receipt, requested_weekday, unasked_delivery_day
 from app.agent.state import CallState, OrderUpdates
 from app.agents.schema import AgentConfig, WebhookTool
 
@@ -55,6 +56,10 @@ _CLOSING = re.compile(
     r"(?: जी| ji)?[\s.,!।]*$",
     re.I,
 )
+_STOP_CALL = re.compile(
+    r"(?:^|[.,!।]\s*)(?:कृपया )?(?:(?:कॉल|call) (?:बंद|खत्म|ख़त्म) (?:करें|कर दो|कर दीजिए)|"
+    r"(?:मुझे )?परेशान (?:मत|न) (?:करें|करो)|(?:please )?(?:end the call|hang up))[.!। ]*$", re.I,
+)
 _DECLINE = re.compile(r"(?:no|nope|nothing|nahi|नहीं|नही|और कुछ नहीं|बस)(?: जी| ji)?[\s.,!।]*", re.I)
 _CALL_BACK_LATER = re.compile(
     r"(?:(?:thanks|thank you)[.,! ]+)?i(?:['’]ll| will) call (?:you )?back later"
@@ -64,7 +69,7 @@ _CALL_BACK_LATER = re.compile(
 # enquiry. Require the whole statement so an extra question keeps the call open.
 _CHECK_IN_PERSON = re.compile(
     r"(?:(?:okay|ok|alright)[.,! ]+)?(?:thanks|thank you)(?: for (?:your |the )?help)?[.,! ]+"
-    r"i(?:['’]ll| will) (?:ask|check with) the (?:kitchen|staff|manager) (?:when I (?:visit|arrive)|in person)[.! ]*",
+    r"i(?:['’]ll| will) (?:ask(?: the (?:kitchen|staff|manager))?|check with the (?:kitchen|staff|manager)) (?:when I (?:visit|arrive)|in person)[.! ]*",
     re.I,
 )
 _FAREWELL = re.compile(
@@ -77,7 +82,7 @@ def caller_is_done(text: str) -> bool:
     """A negative answer inside a correction is not permission to hang up."""
     text = (text or "").strip()
     return bool(
-        _CLOSING.search(text) or _DECLINE.fullmatch(text)
+        _CLOSING.search(text) or _STOP_CALL.search(text) or _DECLINE.fullmatch(text)
         or _CALL_BACK_LATER.fullmatch(text) or _CHECK_IN_PERSON.fullmatch(text)
     )
 
@@ -335,6 +340,39 @@ async def guarded_webhook(
                 refusal = {"error": "unverified_recipient", "instruction": "Do not discuss or change this order."}
                 return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
             same_order = bool(assigned) and requested in ("", assigned)
+            if (order.today and order.last_action == "cancel" and action != "cancel"
+                    and not (action == "confirm" and same_order and explicitly_reconfirms(messages))):
+                refusal = {
+                    "error": "order_cancelled",
+                    "instruction": "The order remains cancelled. Do not reopen it without an explicit request to confirm.",
+                }
+                return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+            if action == "reschedule" and order.today and asks_about_arrival(messages):
+                refusal = {
+                    "error": "delivery_question",
+                    "instruction": "No change made. Answer with the scheduled day and clarify before changing delivery.",
+                }
+                return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+            if action == "reschedule" and order.today and unasked_delivery_day(messages, arguments.get("delivery_date")):
+                refusal = {
+                    "error": "delivery_day_unclear",
+                    "instruction": "No change made. The caller said to confirm and never mentioned this date. "
+                                   "Ask whether to keep the scheduled day or which other day they want, then wait.",
+                }
+                return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
+            if action == "reschedule" and order.today and (day := requested_weekday(messages)):
+                try:
+                    delivery = date.fromisoformat(str(arguments.get("delivery_date")))
+                except ValueError:
+                    delivery = None
+                expected = next_weekday(day, order.today)
+                if delivery != expected:
+                    target = f"{day} ({expected.isoformat()})"
+                    refusal = {
+                        "error": "delivery_day_mismatch",
+                        "instruction": f"No change made. Retry with {target}, the requested delivery day. Never substitute a different day.",
+                    }
+                    return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
             if same_order and action == "confirm" and order.last_action == "reschedule":
                 # A reschedule already commits the order for the new day.
                 # A plain confirmation cannot describe a different date.
@@ -359,6 +397,9 @@ async def guarded_webhook(
             return result, meta
     if tool.name != "book_appointment":
         return await call_webhook(tool, arguments, call, transport=transport)
+    if str(arguments.get("name", "")).strip().casefold() in {"unknown", "n/a", "not provided", "tbd"}:
+        refusal = {"error": "missing_name", "instruction": "Ask the caller for their name before booking."}
+        return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}
     refusal = booking.begin(messages)
     if refusal:
         return refusal, {"ok": False, "error": refusal["error"], "status": None, "duration_ms": 0}

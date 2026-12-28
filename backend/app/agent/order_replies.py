@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from app.agents.schema import AgentConfig
 from app.agents.templates import cod_confirmation
@@ -38,8 +38,14 @@ _DISPUTE = re.compile(
 )
 _DAY = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
 _DELIVERY = re.compile(
-    rf"(?:{_DAY} को (?:मैं घर पर नहीं हूं|कोई घर पर नहीं है) )?"
+    rf"(?:{_DAY} को (?:मैं घर पर नहीं हूं(?: हूं)?|कोई घर पर नहीं है(?: है)?) )?"
     rf"(?P<day>{_DAY}) को (?:भेज दो|भेज दीजिए|delivery कर दो|delivery कर दीजिए)", re.I,
+)
+# The transcriber can render the instruction in either script. Only use a
+# terminal directive to reject a conflicting weekday, never to approve a write.
+_DELIVERY_DIRECTIVE = re.compile(
+    rf"(?:^| )(?P<day>{_DAY}) (?:को|ko) (?:bhej (?:do|dijiye)|भेज दो|भेज दीजिए|"
+    r"delivery (?:kar do|kar dijiye|कर दो|कर दीजिए))(?: delivery)?(?: please)?$", re.I,
 )
 _REPEAT = re.compile(
     r"(?:क्या\?? )?(?:फिर से|दोबारा|एक बार और) (?:बोलिए|बताइए|बोलिये)"
@@ -120,12 +126,24 @@ def unfinished_thanks(text: str) -> bool:
     )
 
 
+def bare_goodbye(text: str) -> bool:
+    """"अलविदा" on its own is often half of "अलविदा, धन्यवाद!"."""
+    return bool(re.fullmatch(r"(?:(?:ठीक है|okay|ok|जी) )?(?:अलविदा|बाय|bye|goodbye)", normalize(text), re.I))
+
+
+def explicit_order_request(text: str) -> bool:
+    """A complete request can start held inference while ASR catches up."""
+    words = normalize(text)
+    return any(pattern.fullmatch(words) for pattern in (
+        _DELIVERY, _CANCEL, _CANCEL_REQUEST, _CONFIRM, _REVERSE_CANCEL,
+    ))
+
+
 def complete_order_phrase(text: str) -> bool:
     """Only a self-contained utterance can disambiguate a hesitant acoustic endpoint."""
     words = normalize(text)
-    return any(pattern.fullmatch(words) for pattern in (
-        _INTRO, _SELF_INTRO, _SIGNOFF, _HELLO, _PAYMENT, _DISPUTE, _DELIVERY,
-        _REPEAT, _ADDRESS_CHANGE, _CANCEL, _CANCEL_REQUEST, _CONFIRM, _REVERSE_CANCEL,
+    return explicit_order_request(words) or any(pattern.fullmatch(words) for pattern in (
+        _INTRO, _SELF_INTRO, _SIGNOFF, _HELLO, _PAYMENT, _DISPUTE, _REPEAT, _ADDRESS_CHANGE,
     )) or words in ("नहीं", "नही", "ठीक है")
 
 
@@ -170,11 +188,80 @@ CONFIRMED = "आपका order confirm हो गया है। धन्य�
 CANCELLED = "आपका order cancel कर दिया गया है। धन्यवाद!"
 
 
-def receipt(messages: list, action: str, delivery_date: str | None = None) -> str | None:
-    """A simple decision needs only its result. Leave follow-ups to the model."""
+def next_weekday(day: str, today: date) -> date:
+    for offset in range(1, 8):
+        candidate = today + timedelta(days=offset)
+        if candidate.strftime("%A").casefold() == day.casefold():
+            return candidate
+    raise ValueError("Unknown weekday")
+
+
+def last_request(messages: list) -> str:
+    """The caller's whole request, before any trailing tool messages."""
     end = next((i + 1 for i in range(len(messages) - 1, -1, -1) if messages[i].get("role") == "user"), 0)
     _, text = caller_turn(messages[:end])
-    text = text.casefold()
+    return text
+
+
+def explicitly_reconfirms(messages: list) -> bool:
+    text = last_request(messages)
+    return bool(_CONFIRM.fullmatch(text) or _REVERSE_CANCEL.fullmatch(text) or re.fullmatch(
+        r"(?:yes |actually )?(?:please )?(?:confirm|reinstate) (?:my |the )?order(?: please)?", text, re.I,
+    ))
+
+
+def asks_about_arrival(messages: list) -> bool:
+    """Asking if delivery is tomorrow is not a request to move it."""
+    return bool(re.search(
+        r"(?:^| )(?:kal|कल|tomorrow) (?:delivery )?"
+        r"(?:aa ja(?:ye|e)ga|aayega|आ जाएगा|आएगा|hogi|होगी|right)(?: na| ना| न)?[?]*$",
+        last_request(messages), re.I,
+    ))
+
+
+_CONFIRM_DIRECTIVE = re.compile(r"(?:^| )confirm (?:कर|kar) ?(?:दो|दीजिए|दीजिये|दें|do|dijiye|dein)(?= |$)|^(?:please )?confirm (?:it|my order|the order)\b", re.I)
+_WEEKDAYS = (
+    r"monday|सोमवार|somvaar|somwar", r"tuesday|मंगलवार|mangalvaar|mangalwar", r"wednesday|बुधवार|budhvaar|budhwar",
+    r"thursday|गुरुवार|गुरूवार|बृहस्पतिवार|guruvaar|guruwar", r"friday|शुक्रवार|shukravaar|shukrawar",
+    r"saturday|शनिवार|shanivaar|shaniwar", r"sunday|रविवार|इतवार|ravivaar|raviwar|itvaar",
+)
+# A caller can point at a date without naming it. Leave those to the model.
+_RELATIVE_DAY = re.compile(
+    r"(?:^| )(?:कल|परसों|kal|parson|tomorrow|next|अगले|अगला|agle|weekend|week|हफ़?्ते|दिन बाद|din baad|days? (?:later|after)|"
+    r"later|बाद में|baad mein|reschedule|postpone|(?:date|delivery|दिन|day) (?:बदल|badal|change))", re.I,
+)
+
+
+def unasked_delivery_day(messages: list, delivery_date: object) -> bool:
+    """The caller said "confirm", but the new date was never mentioned on the call.
+
+    A misheard "Thursday" once arrived as "3rd day ... order confirm कर दो"
+    and the model moved the order to a Monday nobody had asked for.
+    """
+    if not _CONFIRM_DIRECTIVE.search(last_request(messages)):
+        return False
+    try:
+        day = date.fromisoformat(str(delivery_date))
+    except ValueError:
+        return False  # the order system rejects it with its own message
+    said = {role: normalize(" ".join(
+        m["content"] for m in messages if m.get("role") == role and isinstance(m.get("content"), str)
+    )) for role in ("user", "assistant")}
+    if _RELATIVE_DAY.search(said["user"]):
+        return False
+    # "3rd day" is a count, or a misheard Thursday. "3rd" alone is a date.
+    named = rf"{_WEEKDAYS[day.weekday()]}|(?<!\d){day.day}(?!\d)(?:st|nd|rd|th)?(?! (?:day|दिन))\b"
+    return not re.search(named, f"{said['user']} {said['assistant']}", re.I)
+
+
+def requested_weekday(messages: list) -> str | None:
+    request = _DELIVERY_DIRECTIVE.search(last_request(messages))
+    return request["day"] if request else None
+
+
+def receipt(messages: list, action: str, delivery_date: str | None = None) -> str | None:
+    """A simple decision needs only its result. Leave follow-ups to the model."""
+    text = last_request(messages).casefold()
     if action == "reschedule" and delivery_date and (request := _DELIVERY.fullmatch(text)):
         try:
             day = date.fromisoformat(delivery_date)
@@ -211,6 +298,15 @@ def _delivery_thanks(text: str, variables: dict, action: str, delivery_date: str
     return waiting[1].casefold() == str(day).casefold()
 
 
+THANKS = "धन्यवाद, शुभ दिन।"
+GOODBYE = "धन्यवाद, अलविदा।"
+WELCOME = "आपका स्वागत है, शुभ दिन।"
+CLARIFY_NO = "क्या आप order cancel करना चाहते हैं या delivery बदलनी है?"
+CANCEL_REASON = "क्या आप बता सकते हैं कि आप order क्यों cancel करना चाहते हैं?"
+NEW_ADDRESS = "क्या आप पूरा नया address और पास का landmark बता सकते हैं?"
+ROUTINE_LINES = (THANKS, GOODBYE, WELCOME, CLARIFY_NO, CANCEL_REASON, NEW_ADDRESS)
+
+
 def routine_reply(messages: list, greeting: str, variables: dict, action: str, delivery_date: str = "") -> str | None:
     if not greeting or not messages or messages[-1].get("role") != "user":
         return None
@@ -228,16 +324,18 @@ def routine_reply(messages: list, greeting: str, variables: dict, action: str, d
         return greeting if messages[0].get("content") != greeting else None
     if action in ("confirm", "cancel", "reschedule"):
         if previous.get("role") == "assistant" and previous.get("content") and not previous.get("tool_calls"):
-            if action == "cancel" and _DISPUTE.fullmatch(text):
+            if action == "cancel" and (_DISPUTE.fullmatch(text) or re.fullmatch(
+                    r"(?:ठीक है )?(?:धन्यवाद )?अब कोई समस्या नहीं है", text,
+            )):
                 return "जी, मैं समझ गई। आपका order cancel हो चुका है।"
             if action in ("confirm", "reschedule") and _PAYMENT.fullmatch(text):
                 return "Delivery के समय आप cash या UPI से payment कर सकते हैं।"
             # Acknowledging a receipt isn't permission to hang up. Leave the
             # line open for the caller to sign off or change their mind.
             if text == "ठीक है" and "धन्यवाद" in str(previous["content"]) and "?" not in str(previous["content"]):
-                return "धन्यवाद, शुभ दिन।"
+                return THANKS
             if _delivery_thanks(text, variables, action, delivery_date):
-                return "आपका स्वागत है, शुभ दिन।"
+                return WELCOME
             # Strip a vocative only when it names this agent. Keep the
             # rest of the utterance, including any last-minute request.
             name = str(variables.get("agent_name") or "")
@@ -249,7 +347,7 @@ def routine_reply(messages: list, greeting: str, variables: dict, action: str, d
             if not _SIGNOFF.fullmatch(text):
                 return None
             hindi = re.search(r"[\u0900-\u097f]", text + str(previous["content"]))
-            return "धन्यवाद, अलविदा।" if hindi else "Thank you. Goodbye!"
+            return GOODBYE if hindi else "Thank you. Goodbye!"
         return None
 
     if action or messages[0].get("role") != "assistant" or messages[0].get("content") != greeting:
@@ -259,11 +357,11 @@ def routine_reply(messages: list, greeting: str, variables: dict, action: str, d
         if _REPEAT.fullmatch(text):
             return readout
         if _ADDRESS_CHANGE.fullmatch(text):
-            return "क्या आप पूरा नया address और पास का landmark बता सकते हैं?"
+            return NEW_ADDRESS
         if _CANCEL.fullmatch(text):
-            return "क्या आप बता सकते हैं कि आप order क्यों cancel करना चाहते हैं?"
+            return CANCEL_REASON
         if text in ("नहीं", "नही"):
-            return "क्या आप order cancel करना चाहते हैं या delivery बदलनी है?"
+            return CLARIFY_NO
         return None
 
     # Only a complete, uninterrupted greeting followed by a simple affirmative.

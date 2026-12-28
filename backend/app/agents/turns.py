@@ -6,9 +6,9 @@ LLMUserAggregatorParams. Every strategy is built fresh per call because they
 keep per-call state.
 
 How the end of the caller's turn is decided (`end_of_turn`):
-  smart_turn Pipecat Smart Turn v3 (the bundled ONNX model, on the CPU) on
-             VAD pauses, waiting at most `smart_turn_max_wait_secs` when
-             it's unsure. The reply is generated speculatively from each
+  smart_turn Pipecat Smart Turn v3 (the bundled ONNX model, or the agent's
+             retrained one if it passed its benchmark, on the CPU) on VAD
+             pauses, waiting at most `smart_turn_max_wait_secs` when it's unsure. The reply is generated speculatively from each
              VAD pause and held until the turn ends (app/agents/speculation.py).
   silence    end the turn after `silence_timeout_secs` without speech.
   auto       smart_turn (the STT doesn't decide turns).
@@ -48,9 +48,11 @@ from pipecat.turns.user_stop import BaseUserTurnStopStrategy, SpeechTimeoutUserT
 from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
 from app.agent.dictation import complete_readback_confirmation, dictated_address, pause_for
-from app.agent.order_replies import complete_order_phrase, normalize, self_introduction, unfinished_thanks
+from app.agent.order_replies import (
+    bare_goodbye, complete_order_phrase, explicit_order_request, normalize, self_introduction, unfinished_thanks,
+)
 from app.agents.schema import TurnTakingConfig
-from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto
+from app.agents.speculation import OnSettled, SpeculativeSmartTurnStopStrategy, Veto, same_words
 
 TurnParams = Tuple[Optional[UserTurnStrategies], List[BaseUserMuteStrategy], VADParams]
 
@@ -157,7 +159,17 @@ class OrderTurnStopStrategy(SpeculativeSmartTurnStopStrategy):
             # transcript. Never infer a boundary for latency measurements.
             if self._auto and not self._vad_stopped and not self._vad_user_speaking:
                 self._silence_start = time.monotonic()
-        return await super().process_frame(frame)
+        result = await super().process_frame(frame)
+        if (self._auto and self._vad_user_speaking and not self._after_address
+                and isinstance(frame, (InterimTranscriptionFrame, TranscriptionFrame))):
+            # Only start inference. The ordinary final transcript, veto and
+            # silence checks still gate playback and tool execution.
+            heard = self._heard()
+            if explicit_order_request(heard):
+                await self._speculate()
+            elif self._speculation and not same_words(self._speculation.text, heard):
+                await self._withdraw()
+        return result
 
     async def _maybe_trigger_user_turn_stopped(self):
         # Smart Turn sometimes calls the combined readback + confirmation
@@ -188,7 +200,7 @@ class OrderTurnStopStrategy(SpeculativeSmartTurnStopStrategy):
             # The readout follows at once (order_replies.py). pause_for already holds
             # a bare introduction longer; this covers one ending in "…बताइए".
             delay = max(delay, 0.9 - quiet)
-        if self._auto and unfinished_thanks(text):
+        if self._auto and (unfinished_thanks(text) or bare_goodbye(text)):
             delay = max(delay, 1.5 - quiet)
         if not delay:
             await stop(enable_user_speaking_frames=enable_user_speaking_frames)
@@ -230,8 +242,10 @@ def _stop_strategies(
     from pipecat.audio.turn.smart_turn.base_smart_turn import SmartTurnParams
 
     from app.agents.smart_turn import TimedSmartTurn
+    from app.agents.turn_models import resolve
 
     analyzer = TimedSmartTurn(
+        smart_turn_model_path=resolve(cfg.smart_turn_model),
         params=SmartTurnParams(stop_secs=cfg.smart_turn_max_wait_secs),
         on_judged=on_judged,
     )
