@@ -52,7 +52,7 @@ Three full sweeps of `perf/voice-under-1200` at `dcfdcf9`, GPT-4.1 mini only, Gr
 | `main` at `8d52716` | 43/44 | 1,208 ms (999–1,332) | 2,458 ms | 1 |
 | This branch | 27/33 | 1,207 ms (1,022–1,418) | 1,921 ms | 5 |
 
-**Decision: not merged.** The median is the same as `main` (difference −228 to +241 ms) and more calls failed (6/33 against 1/44, Fisher exact p = 0.04).
+**Decision: not merged at this commit.** The median is the same as `main` (difference −228 to +241 ms) and more calls failed (6/33 against 1/44, Fisher exact p = 0.04).
 
 - **Four talk-overs at the goodbye.** The caller says "अलविदा, धन्यवाद!" or similar with a breath in the middle. `OrderTurnStopStrategy` holds a bare "धन्यवाद" but not a bare "अलविदा", so the instant goodbye plays over the rest. `main` has the same gap. This branch meets it more often because the agent said goodbye and stayed on the line in 10/33 calls, against 3/44 (p = 0.01). The farewell sentence added to `prompting.py` is the likely cause. That has not been tested on its own.
 - **One talk-over after "order confirm कर दीजिए।"** The receipt started before the caller's "धन्यवाद।"
@@ -84,7 +84,7 @@ GPT-4.1 mini only, Groq off. All 33 calls ran under the load limit first time, s
 | PR #4, now `main` (25 December) | 42/44 | 974 ms (877–1,173) | 2,050 ms | 2 |
 | This branch | 31/33 | 928 ms (869–1,168) | 1,939 ms | 1 |
 
-**Decision: not merged. Rule 1 was missed by one call (31 passes, 32 needed).** Rules 2 to 4 held: every order change was right, one call had a talk-over, and the median differs from PR #4 by −46 ms (−270 to +206).
+**The rule was missed by one call (31 passes, 32 needed). The project owner reviewed this result and chose to merge anyway on 28 December.** Rules 2 to 4 held: every order change was right, one call had a talk-over, and the median differs from PR #4 by −46 ms (−270 to +206).
 
 - **One slow reply, 4.5 s.** After "address is right, confirm the order" the agent made two order updates and then replied late. Both updates were done about 1 to 3 s after the caller stopped, so much of the wait came after them, in the model or voice response. The same turn took 1.6 to 2.1 s in the other 6 calls of this scenario, here and on PR #4. The cause was not confirmed.
 - **One talk-over.** The caller said "धन्यवाद, आपका भी दिन शुभ हो", paused for 1 s, then "नमस्ते". The goodbye started 0.2 s before "नमस्ते". `main` ends the turn on the same words.

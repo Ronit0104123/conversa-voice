@@ -22,11 +22,14 @@ first, on the simulated line. No phone network is included. Hold messages
 | 18 Dec working tree, with Groq | 3 | 125 | 1,028 ms | 949–1,208 | 1,970 ms | 30/33 |
 | `main` on 25 December (`8d52716`) | 4 | 165 | 1,208 ms | 999–1,332 | 2,458 ms | 43/44 |
 | `perf/voice-under-1200`, same day, no Groq | 3 | 126 | 1,207 ms | 1,022–1,418 | 1,921 ms | 27/33 |
+| PR #4 (quick "जी," before slow replies), same day | 4 | 168 | 974 ms | 877–1,173 | 2,050 ms | 42/44 |
+| The branch with PR #4 and fixes, 28 December | 3 | 128 | 928 ms | 869–1,168 | 1,939 ms | 31/33 |
 
-The two 25 December rows were run one call at a time with a check that nothing
-else was using the CPU, so compare them with each other, not with the rows
-above. The branch was no faster than `main` and failed more calls, so it was
-not merged. Reasons are in `VOICE_LATENCY_2026-12-18.md`.
+The rows from 25 December on were run one call at a time with a check that
+nothing else was using the CPU, so compare them with each other, not with the
+rows above. The branch was first held back because it was no faster than `main`
+and failed more calls. The gain in the last two rows comes from PR #4; the
+branch itself adds order safeguards, not speed. Details are in `VOICE_LATENCY_2026-12-18.md`.
 
 `main` is faster than the original by about 0.75 s (0.48–1.10). All of the
 first three rows use the same models. The Groq row also had an optional second
