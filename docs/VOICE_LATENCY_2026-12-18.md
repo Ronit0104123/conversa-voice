@@ -74,3 +74,19 @@ The retest is the same 33 calls (11 scenarios, three times each), one at a time,
 2. No wrong order change.
 3. At most one call where the agent talks over the caller.
 4. The median response is under 1,200 ms, and the 95% interval for the difference from PR #4 includes zero or favours the branch.
+
+### Retest result (28 December, `bf22bd7`)
+
+GPT-4.1 mini only, Groq off. All 33 calls ran under the load limit first time, so none was repeated.
+
+| Version | Calls passed | Line median (95% interval) | Line p95 | Calls with a talk-over |
+| --- | ---: | ---: | ---: | ---: |
+| PR #4, now `main` (25 December) | 42/44 | 974 ms (877–1,173) | 2,050 ms | 2 |
+| This branch | 31/33 | 928 ms (869–1,168) | 1,939 ms | 1 |
+
+**Decision: not merged. Rule 1 was missed by one call (31 passes, 32 needed).** Rules 2 to 4 held: every order change was right, one call had a talk-over, and the median differs from PR #4 by −46 ms (−270 to +206).
+
+- **One slow reply, 4.5 s.** After "address is right, confirm the order" the agent made two order updates and then replied late. Both updates were done about 1 to 3 s after the caller stopped, so much of the wait came after them, in the model or voice response. The same turn took 1.6 to 2.1 s in the other 6 calls of this scenario, here and on PR #4. The cause was not confirmed.
+- **One talk-over.** The caller said "धन्यवाद, आपका भी दिन शुभ हो", paused for 1 s, then "नमस्ते". The goodbye started 0.2 s before "नमस्ते". `main` ends the turn on the same words.
+
+The bare "अलविदा" talk-over did not recur. The date guard never fired, because the "3rd day" mishearing did not recur. It is covered by unit tests and the replay only. The two samples were taken on different days and are too small to separate 31/33 from 42/44 (Fisher exact p = 1.0).
