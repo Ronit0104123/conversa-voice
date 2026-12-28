@@ -4,6 +4,7 @@ Run an eval suite from the command line.
     uv run python -m app.evals evals/cod_confirmation.yaml
     uv run python -m app.evals evals/cod_confirmation.yaml --runs 5 --only confirms cancels_with_reason
     uv run python -m app.evals evals/lead_qualification.yaml --min-pass-rate 0.8   # for CI
+    uv run python -m app.evals evals/outbound/benefits_verification.yaml   # scripted IVR and rep, rubric judge
     uv run python -m app.evals evals/stress/cod.yaml --voice   # real-time voice calls to a saved agent
 
 Prints one line per run and a summary, and writes the full report (every
@@ -19,8 +20,9 @@ from datetime import datetime
 from pathlib import Path
 
 from app.config import BACKEND_DIR
-from app.evals.runner import RunResult, SuiteReport, run_suite
-from app.evals.scenarios import Suite, load_suite
+from app.evals.judge import RUBRIC_CHECK
+from app.evals.runner import RunResult, SuiteReport, pick, run_suite
+from app.evals.scenarios import Suite, load_suite, require_voice_support
 
 REPORT_DIR = BACKEND_DIR / "data" / "evals"
 
@@ -29,8 +31,10 @@ def _print_run(result: RunResult) -> None:
     mark = "PASS" if result.passed else "FAIL"
     print(f"  {mark}  {result.scenario} #{result.run}  ({result.agent_turns} turns, {result.ended_by}, {result.seconds}s)")
     for check in result.checks:
-        if not check["passed"]:
+        if not check["passed"] and not check["name"].startswith(RUBRIC_CHECK):
             print(f"        ✗ {check['name']}: {check['detail']}")
+    for item in result.rubric:
+        print(f"        {item['verdict']:<12}  {item['item']}: {item['reason']}")
     if result.error:
         print(f"        ✗ error: {result.error}")
 
@@ -79,6 +83,11 @@ def main() -> int:
         unknown = set(args.only) - {s.id for s in suite.scenarios}
         if unknown:
             parser.error(f"Unknown scenarios: {', '.join(sorted(unknown))}")
+    if args.voice:
+        try:
+            require_voice_support(pick(suite, args.only))
+        except ValueError as exc:
+            parser.error(str(exc))
     count = len(set(args.only)) if args.only else len(suite.scenarios)
     print(f"{suite.suite}: {count} scenarios × {args.runs or suite.runs} runs" + (" (voice)" if args.voice else ""))
     if args.voice:

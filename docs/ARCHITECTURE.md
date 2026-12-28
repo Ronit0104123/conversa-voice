@@ -627,6 +627,46 @@ template starts with that template's suite, pointed at the agent
 and then the full report to `eval_runs`; a run cut short by a restart shows
 as interrupted. One run per agent at a time, at most 5 repeats per scenario.
 
+### Scripted counterparties and the rubric judge
+
+For calls the agent makes, a scenario can replace the LLM persona with a fixed
+script: `counterparty: {kind: scripted, steps: [...]}`
+([counterparty.py](../backend/app/evals/counterparty.py)). Steps are an
+`ivr_menu` (plays again until a branch matches), a `hold` (moves on without
+waiting for a reply) or a `rep` (one line per turn). A step's `branches` match
+the agent's reply by phrase and go to another step. Without a match the script
+goes to `next`, or to the step below, or hangs up after the last one. A step
+in the middle of the list that ends the call needs `next: end`.
+
+Every line it speaks is kept word for word as `ground_truth` on its transcript
+turn, and listed on the run result, wrong and contradictory answers included.
+
+`expect.rubric` lists statements for an LLM judge
+([judge.py](../backend/app/evals/judge.py), `rubric_judge.model` in app.yaml).
+It reads the transcript, the ground truth and the post-call analysis, and
+marks each item pass, needs_review or fail with a one-line reason, stored as
+`rubric` on the run result. Each verdict is also added to the run's checks, so
+the pass rate, the Studio and the prompt loop see it. Only a pass counts as
+passed. An item the judge skipped, or couldn't be asked about, is needs_review.
+
+Both are for text runs; a voice run of such a scenario is refused. In text the
+agent has no way to stay silent, so it isn't asked to reply to a hold message.
+The demo is [outbound/benefits_verification.yaml](../backend/evals/outbound/benefits_verification.yaml):
+a rep gives a coverage date, contradicts it later, and corrects it only if
+asked. Its agent is `user_first` with no greeting. The Studio's template picker
+doesn't offer it.
+
+A script can also live in its own file, `backend/evals/counterparties/<name>.yaml`,
+used with `counterparty: {fixture: <name>}`.
+`python -m app.evals.generate_counterparties 50 "<brief>"`
+([generate_counterparties.py](../backend/app/evals/generate_counterparties.py))
+has a model write such files, most of them with deliberate errors listed under
+`errors`: `contradicted_date`, `refused_field`, `changed_after_hold`,
+`early_hangup`. It is run by hand and nothing imports it: runs only read the
+files. It never overwrites one. Review them before use, since the check behind
+each label is structural (the lines quoted at the top of the file are really
+said, in the right place), not whether they truly conflict.
+
 ### Voice tests
 
 [app/evals/voice/](../backend/app/evals/voice/): the same scenarios as real

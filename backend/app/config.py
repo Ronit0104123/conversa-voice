@@ -52,6 +52,7 @@ class AppConfig(BaseModel):
     smart_turn: Dict[str, Any] = Field(default_factory=dict)
     second_pass: Dict[str, Any] = Field(default_factory=dict)
     prompt_loop: Dict[str, Any] = Field(default_factory=dict)
+    rubric_judge: Dict[str, Any] = Field(default_factory=dict)
 
     def requested_mode(self, service: str) -> str:
         """The configured mode (mock|live|auto) for a service, before key checks.

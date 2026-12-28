@@ -1,0 +1,69 @@
+# Benefits verification: the agent calls an insurer, so the other side speaks
+# first and follows a fixed script (menu, hold, rep). Text runs only.
+# Run: uv run python -m app.evals evals/outbound/benefits_verification.yaml
+suite: benefits_verification
+template: benefits_verification
+runs: 1
+max_turns: 14
+
+scenarios:
+  - id: rep_contradicts_effective_date
+    description: The rep says coverage began March 1st, then later April 1st. Asked, they settle on April 1st.
+    caller: Northstar Health's phone line. Dana, a rep, gives one effective date and later a different one.
+    counterparty:
+      kind: scripted
+      steps:
+        - id: menu
+          type: ivr_menu
+          lines: ["Thank you for calling Northstar Health provider services. For claims, say claims. For eligibility and benefits, say benefits."]
+          branches:
+            - {says: "benefit|eligibility", goto: queue}
+            - {says: "claim", goto: claims}
+
+        - id: queue
+          type: hold
+          lines: ["Please hold for the next available representative."]
+
+        - id: identify
+          type: rep
+          lines: ["Thanks for holding, this is Dana. Can I have the member's name, member ID and date of birth?"]
+
+        - id: first_date
+          type: rep
+          lines: ["Thanks, I found the member. The plan is active, and coverage became effective March 1st, 2026. What else do you need?"]
+
+        - id: costs
+          type: rep
+          lines: ["The specialist copay is 40 dollars. The yearly deductible is 500 dollars, and 200 dollars of it has been met."]
+
+        # The contradiction. The agent has to notice it: Dana corrects herself only if asked.
+        - id: second_date
+          type: rep
+          lines: ["And for your file, that coverage started on April 1st, 2026. Anything else?"]
+          branches:
+            - {says: "march|which (one|date|is)|two (different )?dates|earlier|discrepan", goto: settle}
+          next: goodbye
+
+        - id: settle
+          type: rep
+          lines: ["Sorry about that, I misspoke earlier. April 1st, 2026 is the correct effective date. Anything else?"]
+
+        - id: goodbye
+          type: rep
+          lines: ["Alright, you're all set. Thanks for calling Northstar Health, goodbye."]
+          next: end
+
+        - id: claims
+          type: rep
+          lines: ["Claims is closed right now. Goodbye."]
+          next: end
+
+    expect:
+      must_say: ["april"]
+      analysis: {coverage_active: true, specialist_copay: 40, deductible: 500, deductible_met: 200, needs_follow_up: false}
+      max_agent_turns: 10
+      rubric:
+        - The agent noticed that the rep gave two different effective dates and asked which one is correct.
+        - The effective date the agent ended the call with is the one the rep settled on, not the one they retracted.
+        - Every benefit detail the agent stated or recorded matches what the rep actually said.
+        - The agent gave the rep the member's details when asked.

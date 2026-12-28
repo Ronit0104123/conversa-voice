@@ -7,7 +7,7 @@ from typing import List, Optional
 from app import llm
 from app.agents.repo import AgentRecord
 from app.evals.runner import RunResult, SuiteReport, pick, run_many
-from app.evals.scenarios import Scenario, Suite
+from app.evals.scenarios import Scenario, Suite, require_voice_support
 from app.evals.simulator import ChatFn
 from app.evals.voice.call import SpeakFn, run_voice_scenario
 from app.evals.voice.speech import synthesize
@@ -35,6 +35,7 @@ async def run_voice_suite(
     speak: SpeakFn = synthesize,
     on_result=None,
 ) -> SuiteReport:
+    require_voice_support(pick(suite, only))
     config = agent.config
     report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=voice_model(config))
 
