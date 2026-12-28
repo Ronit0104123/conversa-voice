@@ -26,7 +26,7 @@ from app.agents.repo import AgentRecord
 from app.core.store import CallRepo
 from app.evals.checks import evaluate
 from app.evals.runner import RunResult, SuiteReport, pick, run_many
-from app.evals.scenarios import Interrupt, Scenario, Suite
+from app.evals.scenarios import Interrupt, Scenario, Suite, require_voice_support
 from app.evals.simulator import HANGUP, ChatFn, caller_reply
 from app.evals.voice.call import (
     POLL_SECS,
@@ -280,6 +280,7 @@ async def run_scripted_suite(
     caller_model: Optional[str] = None,
     on_result=None,
 ) -> SuiteReport:
+    require_voice_support(pick(suite, only))
     config = agent.config
     report = SuiteReport(suite=suite.suite, agent=f"agent:{agent.id} v{agent.version}", model=f"{config.llm.provider}:{config.llm.model}")
 

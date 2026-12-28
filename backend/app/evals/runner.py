@@ -18,6 +18,7 @@ from app.agents.templates import get_template
 from app.analysis import analyze_call
 from app.api.demo_tools.local import DemoToolsTransport
 from app.evals.checks import Check, evaluate
+from app.evals.judge import judge_rubric, rubric_checks
 from app.evals.scenarios import Scenario, Suite
 from app.evals.simulator import ChatFn, Simulation
 
@@ -38,6 +39,15 @@ class RunResult:
     error: Optional[str] = None
     call_id: Optional[str] = None  # voice tests: the saved call
     line_gaps_ms: List[Optional[float]] = field(default_factory=list)  # scripted calls only
+    # What a scripted counterparty really said: {turn, step, type, text}, turn = index in transcript.
+    ground_truth: List[Dict[str, Any]] = field(default_factory=list)
+    rubric: List[Dict[str, str]] = field(default_factory=list)  # {item, verdict, reason} per expect.rubric item
+
+
+def _run_dict(run: RunResult) -> Dict[str, Any]:
+    """Runs without a script or a rubric keep the report shape they always had."""
+    unused = {key for key in ("ground_truth", "rubric") if not getattr(run, key)}
+    return {k: v for k, v in asdict(run).items() if k not in unused}
 
 
 @dataclass
@@ -80,7 +90,7 @@ class SuiteReport:
                 }
                 for name, runs in self.by_scenario().items()
             },
-            "runs": [asdict(r) for r in self.runs],
+            "runs": [_run_dict(r) for r in self.runs],
         }
 
 
@@ -121,12 +131,20 @@ async def run_scenario(
         caller_model=caller_model,
         tool_transport=transport,
         call_id=f"eval-{scenario.id}-{run}-{uuid.uuid4().hex[:8]}",  # its own demo calendar
+        counterparty=scenario.counterparty,
     )
     convo = await sim.run()
     analysis = None
     if scenario.expect.analysis and not convo.error:
         analysis = await analyze_call(config, convo.transcript, sim.call["variables"])
     checks: List[Check] = evaluate(scenario.expect, convo, analysis, today=today)
+    rubric: List[Dict[str, str]] = []
+    if scenario.expect.rubric and not convo.error:
+        rubric = await judge_rubric(
+            scenario.expect.rubric, convo.transcript, convo.ground_truth, analysis=analysis, chat_fn=chat_fn
+        )
+        # Also as checks, so the pass rate and the prompt loop see them.
+        checks += rubric_checks(rubric)
     return RunResult(
         scenario=scenario.id,
         run=run,
@@ -140,6 +158,8 @@ async def run_scenario(
         agent_latencies_ms=convo.agent_latencies_ms,
         seconds=round(time.perf_counter() - started, 1),
         error=convo.error,
+        ground_truth=convo.ground_truth,
+        rubric=rubric,
     )
 
 

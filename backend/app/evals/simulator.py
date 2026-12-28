@@ -1,7 +1,8 @@
 """
-Text-only simulated calls: an LLM plays the caller, the agent runs on its
-real prompt and tools, and we keep a transcript in the same shape as a live
-call's, so post-call analysis runs on it unchanged.
+Text-only simulated calls: an LLM plays the caller (or a fixed script does,
+app/evals/counterparty.py), the agent runs on its real prompt and tools, and
+we keep a transcript in the same shape as a live call's, so post-call analysis
+runs on it unchanged.
 
 What matches a live call: the rendered system prompt and first message, the
 webhook tools (really called), "say" replies that skip the second LLM round,
@@ -27,6 +28,8 @@ from app.agent.tools import (
 )
 from app.agents.prompting import builtin_variables, call_variables, render_first_message, render_system_prompt
 from app.agents.schema import AgentConfig
+from app.evals.counterparty import ScriptedCounterparty
+from app.evals.scenarios import Counterparty
 
 ChatFn = Callable[..., Awaitable[llm.ChatResult]]
 
@@ -117,6 +120,12 @@ class Conversation:
     def agent_lines(self) -> List[str]:
         return [line["text"] for line in self.transcript if line["role"] == "assistant"]
 
+    @property
+    def ground_truth(self) -> List[Dict[str, Any]]:
+        """What a scripted counterparty really said, in order; `turn` is the
+        line's index in the transcript. Empty for an LLM persona."""
+        return [{"turn": i, **line["ground_truth"]} for i, line in enumerate(self.transcript) if "ground_truth" in line]
+
 
 def openai_tools(config: AgentConfig) -> List[Dict[str, Any]]:
     tools = []
@@ -170,11 +179,13 @@ class Simulation:
         caller_model: Optional[str] = None,
         tool_transport: Optional[httpx.AsyncBaseTransport] = None,
         call_id: str = "eval",
+        counterparty: Optional[Counterparty] = None,
     ) -> None:
         self.config = config
         self.persona = f"{persona}\nToday is {builtin_variables(config)['today']}. Use this date for all relative days."
         self.overrides = variables or {}
         self.max_turns = max_turns
+        self.script = ScriptedCounterparty(counterparty) if counterparty and counterparty.kind == "scripted" else None
         self.chat = chat_fn
         self.caller_model = caller_model or config.llm.model
         self.tool_transport = tool_transport
@@ -199,8 +210,11 @@ class Simulation:
         self.conversation.transcript.append(line)
         self.agent_messages.append({"role": "assistant", "content": text})
 
-    def _hear(self, text: str) -> None:
-        self.conversation.transcript.append({"role": "user", "text": text})
+    def _hear(self, text: str, truth: Optional[Dict[str, str]] = None) -> None:
+        line: Dict[str, Any] = {"role": "user", "text": text}
+        if truth:
+            line["ground_truth"] = truth
+        self.conversation.transcript.append(line)
         self.agent_messages.append({"role": "user", "content": text})
 
     def _last_caller_text(self) -> str:
@@ -211,6 +225,30 @@ class Simulation:
         return await caller_reply(
             self.chat, self.persona, self.conversation.transcript, provider=self.config.llm.provider, model=self.caller_model
         )
+
+    def _since_other_side(self) -> str:
+        """What the agent said since the other side last spoke."""
+        said: List[str] = []
+        for line in reversed(self.conversation.transcript):
+            if line["role"] == "user":
+                break
+            if line["role"] == "assistant":
+                said.append(line["text"])
+        return " ".join(reversed(said))
+
+    async def _other_side_turn(self) -> Tuple[bool, bool]:
+        """The other side's turn, put in the transcript. Returns whether they
+        said anything and whether they hung up after it."""
+        if self.script:
+            said = self.script.turn(self._since_other_side())
+            for line in said:
+                self._hear(line["text"], line)
+            return bool(said), self.script.hung_up
+        caller = await self._caller_turn()
+        words = _words(caller)
+        if words:
+            self._hear(words)
+        return bool(words), HANGUP in caller
 
     # ── the agent ─────────────────────────────────────────────────────────────
     async def _run_tool(self, call: Dict[str, Any]) -> Optional[Tuple[str, Optional[str]]]:
@@ -313,19 +351,17 @@ class Simulation:
                 else:
                     await self._agent_turn()
             for _ in range(self.max_turns):
-                caller = await self._caller_turn()
-                words = _words(caller)
-                if words:
+                spoke, hung_up = await self._other_side_turn()
+                if spoke:
                     # Callers often say their last line and hang up in one reply;
                     # the agent still hears it and gets to act on it.
-                    self._hear(words)
                     await self._agent_turn()
-                if HANGUP in caller and convo.ended_by != "end_call":
+                if hung_up and convo.ended_by != "end_call":
                     convo.ended_by = "caller_hangup"
                 if convo.ended_by in ("end_call", "caller_hangup"):
                     break
                 last = convo.agent_lines()[-1] if convo.agent_lines() else ""
-                if self.config.call.end_call_enabled and mutual_goodbye(last, caller):
+                if self.config.call.end_call_enabled and mutual_goodbye(last, self._last_caller_text()):
                     convo.ended_by = "goodbye"
                     break
         except llm.LLMUnavailable as e:
