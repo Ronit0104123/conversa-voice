@@ -52,6 +52,13 @@ second_pass:
 prompt_loop:
   model: gpt-4.1
 
+# ── Rubric judge (app/evals/judge.py) ──────────────────────────────────────────
+# Marks a test call's `expect.rubric` items pass, needs_review or fail. One
+# call per simulated call that has a rubric; stronger than the agents' own
+# model, which would be marking its own work.
+rubric_judge:
+  model: gpt-4.1
+
 # ── Feature flags (platform-wide) ─────────────────────────────────────────────
 features: {}
 

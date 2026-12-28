@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from app.agents.schema import AgentConfig
 from app.agents.templates import (
     appointment_booking,
+    benefits_verification,
     cod_confirmation,
     customer_support,
     demo,
@@ -51,7 +52,10 @@ TEMPLATES: List[Dict[str, Any]] = [
     restaurant.TEMPLATE,
 ]
 
-_BY_ID = {t["id"]: t for t in TEMPLATES}
+# Agents that eval suites run but the Studio's picker and the public site don't offer.
+EVAL_ONLY: List[Dict[str, Any]] = [benefits_verification.TEMPLATE]
+
+_BY_ID = {t["id"]: t for t in [*TEMPLATES, *EVAL_ONLY]}
 
 
 def get_template(template_id: str) -> Optional[Dict[str, Any]]:
